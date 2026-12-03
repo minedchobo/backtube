@@ -511,6 +511,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onResume() {
+        // 귤튜브: 업데이트 창 되살리기 / '이 출처 허용' 후 바로 받기
+        org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.onResume(this);
         // Change the date format to match the selected language on resume
         Localization.initPrettyTime(Localization.resolvePrettyTime());
         super.onResume();

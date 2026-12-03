@@ -51,8 +51,8 @@ configure<ApplicationExtension> {
         }
 
         // 귤튜브 자체 버전 (업데이트할 때마다 올린다)
-        versionCode = 2004
-        versionName = "1.1.0"
+        versionCode = 2010
+        versionName = "1.2.0"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -245,6 +245,7 @@ dependencies {
 
     // AndroidX
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.browser) // 귤튜브: 구글 웹 로그인 탭
     implementation(libs.androidx.cardview)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core)

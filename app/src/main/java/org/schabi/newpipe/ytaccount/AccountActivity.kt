@@ -33,6 +33,7 @@ class AccountActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private lateinit var loginBtn: TextView
+    private lateinit var quickBtn: TextView
     private lateinit var accountRows: LinearLayout
     private var busy = false
 
@@ -84,6 +85,7 @@ class AccountActivity : AppCompatActivity() {
         progress = ProgressBar(c).apply { visibility = View.GONE }
         head.addView(progress, LinearLayout.LayoutParams(dp(36), dp(36)).apply { topMargin = dp(10) })
         root.addView(head)
+        head.setOnClickListener { if (YtAccount.isLoggedIn(c)) YtAccount.openMyChannel(c) }
 
         // 로그인 버튼 (그린 알약 모양)
         loginBtn = BtUi.text(c, "구글 계정으로 로그인", 18f, bold = true).apply {
@@ -99,10 +101,24 @@ class AccountActivity : AppCompatActivity() {
             setMargins(dp(24), dp(24), dp(24), 0)
             gravity = Gravity.CENTER_HORIZONTAL
         })
+        // 비밀번호 없이: 휴대폰에 등록된 구글 계정으로 (브랜드 채널은 못 고름)
+        quickBtn = BtUi.text(c, "휴대폰에 있는 계정으로 바로 로그인\n(비밀번호 없이 · 기본 채널만)", 14f, alpha = 0.85f).apply {
+            gravity = Gravity.CENTER
+            setTextColor(BtUi.ACCENT)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        BtUi.clickable(quickBtn) { if (!busy) login(quick = true) }
+        root.addView(quickBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(8)
+        })
 
         // 로그인 후 메뉴
         accountRows = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         accountRows.addView(BtUi.section(c, "내 유튜브"))
+        accountRows.addView(BtUi.navRow(c, R.drawable.ic_person, "내 채널 보기", "내 영상·재생목록") {
+            YtAccount.openMyChannel(c)
+        })
         accountRows.addView(BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", null) {
             YtListActivity.openLiked(c)
         })
@@ -137,6 +153,7 @@ class AccountActivity : AppCompatActivity() {
 
         setContentView(BtUi.withTopBar(c, "유튜브 계정", ScrollView(c).apply { addView(root) }))
         refresh()
+        handleWebResult(intent)
     }
 
     private fun refresh(message: String? = null) {
@@ -153,6 +170,7 @@ class AccountActivity : AppCompatActivity() {
             "로그인하면 내 구독·좋아요·재생목록을 볼 수 있어요"
         }
         loginBtn.visibility = if (loggedIn) View.GONE else View.VISIBLE
+        quickBtn.visibility = loginBtn.visibility
         accountRows.visibility = if (loggedIn) View.VISIBLE else View.GONE
         progress.visibility = if (busy) View.VISIBLE else View.GONE
         accountRows.alpha = if (busy) 0.5f else 1f
@@ -163,7 +181,62 @@ class AccountActivity : AppCompatActivity() {
         refresh(message)
     }
 
-    private fun login() {
+    /** 로그인: 먼저 안내 카드 → 브라우저 탭에서 구글 로그인(계정·채널 고르기). */
+    private fun login(quick: Boolean = false) {
+        org.schabi.newpipe.backtube.BtUi.guideDialog(
+            this,
+            "구글 로그인 안내",
+            listOf(
+                if (quick) "휴대폰에 등록된 계정 중 하나를 고르세요. (채널을 고르려면 위의 큰 버튼으로 로그인)"
+                else "계정을 고르세요. 채널이 여러 개면 '채널 선택'에서 쓸 채널을 누르세요.",
+                "'Google에서 확인하지 않은 앱'이 나오면 [고급] → 맨 아래 [귤튜브(으)로 이동]을 누르세요. 개인이 만든 앱이라 나오는 안내예요.",
+                "권한 화면에서 [모두 선택]에 체크하고 [계속]을 누르면 앱으로 돌아와요. (체크 안 하면 구독·댓글이 안 돼요)"
+            ),
+            "로그인하기"
+        ) {
+            if (quick) {
+                loginNative()
+            } else {
+                setBusy(true, "구글 로그인 화면을 여는 중…")
+                WebLogin.start(this)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWebResult(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 로그인 탭을 그냥 닫고 돌아온 경우 '여는 중' 상태 풀기
+        if (busy && !finishing) {
+            window.decorView.postDelayed({ if (busy && !finishing) setBusy(false, "로그인을 끝내지 않았어요.") }, 1500)
+        }
+    }
+
+    private var finishing = false
+
+    /** 브라우저에서 돌아온 결과 처리. */
+    private fun handleWebResult(i: Intent?) {
+        val raw = i?.getStringExtra(EXTRA_WEB_RESULT) ?: return
+        i.removeExtra(EXTRA_WEB_RESULT)
+        finishing = true
+        setBusy(true, "로그인 마무리 중…")
+        Thread {
+            try {
+                val token = WebLogin.finish(applicationContext, android.net.Uri.parse(raw))
+                runOnUiThread { finishing = false; onAuthorized(token) }
+            } catch (e: Exception) {
+                runOnUiThread { finishing = false; setBusy(false, errorText(e)) }
+            }
+        }.start()
+    }
+
+    /** 빠른 로그인: 기기에 등록된 구글 계정 선택 (비밀번호 입력 없음, 브랜드 채널 선택 불가). */
+    private fun loginNative() {
         setBusy(true, "로그인 중…")
         Identity.getAuthorizationClient(this).authorize(YtAccount.request())
             .addOnSuccessListener { r ->
@@ -185,6 +258,7 @@ class AccountActivity : AppCompatActivity() {
                 val api = YtApi(token)
                 val (title, pic) = api.myChannel()
                 YtAccount.saveLogin(applicationContext, title, pic)
+                YtAccount.saveChannelId(applicationContext, api.lastChannelId)
                 val added = YtAccount.importSubscriptions(applicationContext, api)
                 runOnUiThread { setBusy(false, "로그인했어요. 구독 채널 ${added}개를 가져왔어요.") }
             } catch (e: Exception) {
@@ -224,10 +298,14 @@ class AccountActivity : AppCompatActivity() {
         setBusy(true, "연결을 끊는 중…")
         Thread {
             try {
-                val token = YtAccount.tokenBlocking(applicationContext)
-                if (token != null) {
-                    runCatching { YtApi.revoke(token) }
-                    runCatching { GoogleAuthUtil.clearToken(applicationContext, token) }
+                if (WebLogin.hasLogin(applicationContext)) {
+                    WebLogin.revokeAndClear(applicationContext)
+                } else {
+                    val token = YtAccount.tokenBlocking(applicationContext)
+                    if (token != null) {
+                        runCatching { YtApi.revoke(token) }
+                        runCatching { GoogleAuthUtil.clearToken(applicationContext, token) }
+                    }
                 }
             } catch (_: Exception) {
                 // 끊기 실패해도 다시 로그인은 시도한다
@@ -238,12 +316,16 @@ class AccountActivity : AppCompatActivity() {
     }
 
     private fun logout() {
+        val app = applicationContext
+        Thread { runCatching { WebLogin.revokeAndClear(app) } }.start()
         YtAccount.logout(this)
         Toast.makeText(this, "로그아웃했어요. 앱 구독 목록은 그대로 남아요.", Toast.LENGTH_LONG).show()
         refresh()
     }
 
     companion object {
+        const val EXTRA_WEB_RESULT = "web_login_result"
+
         fun errorText(e: Throwable): String {
             val cause = if (e is java.util.concurrent.ExecutionException) e.cause ?: e else e
             if (cause is ApiException && cause.statusCode == 10) {

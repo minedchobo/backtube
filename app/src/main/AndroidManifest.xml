@@ -99,6 +99,7 @@
 
         <activity
             android:name=".ytaccount.AccountActivity"
+            android:launchMode="singleTop"
             android:exported="false"
             android:label="유튜브 계정" />
         <activity
@@ -107,6 +108,22 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity android:name=".backtube.ChannelListActivity" android:exported="false" />
+        <activity
+            android:name=".ytaccount.OAuthRedirectActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.googleusercontent.apps.936756786326-8i9v70aknqhc4o4ail65q9am31tpiuk0"
+                    android:path="/oauth2redirect" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ytaccount.YtListActivity"
             android:exported="false" />

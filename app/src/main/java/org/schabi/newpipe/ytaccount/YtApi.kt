@@ -73,10 +73,14 @@ class YtApi(private val token: String) {
     }
 
     /** 로그인한 채널의 (이름, 프로필 사진). */
+    /** myChannel() 이 마지막으로 본 내 채널 ID */
+    var lastChannelId: String? = null
+
     fun myChannel(): Pair<String, String?> {
         val items = call("GET", "channels?part=snippet&mine=true").optJSONArray("items")
         val s = items?.optJSONObject(0)?.getJSONObject("snippet")
         val title = s?.optString("title")?.ifEmpty { null } ?: "(채널 없음)"
+        lastChannelId = items?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
         return title to s?.let { thumb(it) }
     }
 
@@ -143,6 +147,32 @@ class YtApi(private val token: String) {
         }
     }
 
+    /** 영상에 새 댓글. */
+    fun postComment(videoId: String, text: String) {
+        val body = JSONObject().put(
+            "snippet", JSONObject().put("videoId", videoId).put(
+                "topLevelComment", JSONObject().put("snippet", JSONObject().put("textOriginal", text))
+            )
+        )
+        call("POST", "commentThreads?part=snippet", body.toString())
+    }
+
+    /** 댓글에 답글. */
+    fun reply(parentId: String, text: String) {
+        val body = JSONObject().put("snippet", JSONObject().put("parentId", parentId).put("textOriginal", text))
+        call("POST", "comments?part=snippet", body.toString())
+    }
+
+    /** 이 영상에 내가 누른 것: "like" / "dislike" / "none". */
+    fun getRating(videoId: String): String =
+        call("GET", "videos/getRating?id=" + enc(videoId)).optJSONArray("items")
+            ?.optJSONObject(0)?.optString("rating") ?: "none"
+
+    /** 좋아요 누르기(like) / 취소(none). */
+    fun rate(videoId: String, rating: String) {
+        call("POST", "videos/rate?id=" + enc(videoId) + "&rating=" + enc(rating), "")
+    }
+
     fun unsubscribe(channelId: String) {
         val items = call("GET", "subscriptions?part=id&mine=true&forChannelId=" + enc(channelId))
             .optJSONArray("items") ?: return
@@ -170,6 +200,10 @@ class YtApi(private val token: String) {
 
         fun channelIdFromUrl(url: String?): String? =
             url?.let { CHANNEL_ID.find(it)?.groupValues?.get(1) }
+
+        /** watch?v=ID · shorts/ID · youtu.be/ID 에서 영상 ID. */
+        fun videoIdFromUrl(url: String?): String? =
+            url?.let { Regex("(?:v=|/shorts/|youtu\\.be/)([\\w-]{11})").find(it)?.groupValues?.get(1) }
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 

@@ -166,6 +166,55 @@ object BtUi {
         }
     }
 
+    /**
+     * 안내 카드 (업데이트 창과 같은 모양): 흰 카드 + 굵은 제목 + 번호 붙은 단계 + 귤색 버튼 + 취소.
+     */
+    fun guideDialog(a: android.app.Activity, title: String, steps: List<String>, ok: String, onOk: () -> Unit) {
+        val c: Context = a
+        val card = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 24), dp(c, 28), dp(c, 24), dp(c, 16))
+            background = rounded(Color.WHITE, dp(c, 28).toFloat())
+        }
+        card.addView(text(c, title, 21f, bold = true).apply {
+            setTextColor(0xFF111111.toInt()); gravity = Gravity.CENTER
+        })
+        steps.forEachIndexed { i, s ->
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(c, 14), 0, 0)
+            }
+            row.addView(text(c, "${i + 1}", 15f, bold = true).apply {
+                setTextColor(Color.BLACK); gravity = Gravity.CENTER
+                background = rounded(ACCENT, dp(c, 13).toFloat())
+            }, LinearLayout.LayoutParams(dp(c, 26), dp(c, 26)))
+            row.addView(text(c, s, 15f).apply { setTextColor(0xFF333333.toInt()) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(c, 12) })
+            card.addView(row)
+        }
+        val dialog = android.app.Dialog(a)
+        card.addView(text(c, ok, 18f, bold = true).apply {
+            setTextColor(Color.BLACK); gravity = Gravity.CENTER; minHeight = dp(c, 56)
+            background = rounded(ACCENT, dp(c, 16).toFloat())
+            setOnClickListener { dialog.dismiss(); onOk() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 24) })
+        card.addView(text(c, "취소", 16f).apply {
+            setTextColor(0xFF777777.toInt()); gravity = Gravity.CENTER; minHeight = dp(c, 44)
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 4) })
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.setContentView(card)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                minOf(c.resources.displayMetrics.widthPixels - dp(c, 40), dp(c, 460)),
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT
+            )
+            setDimAmount(0.6f)
+        }
+        dialog.show()
+    }
+
     fun divider(c: Context, vertical: Boolean) = View(c).apply {
         setBackgroundColor(0x40808080)
         layoutParams = if (vertical) {

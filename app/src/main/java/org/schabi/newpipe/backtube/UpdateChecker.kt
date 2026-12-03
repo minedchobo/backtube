@@ -41,6 +41,41 @@ object UpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    /** 지금 떠 있는 업데이트 창과 그 정보 (설정 갔다 와도 이어서 쓰려고 기억). */
+    private data class Pending(val code: Int, val name: String, val apk: String, val notes: String)
+    private var pending: Pending? = null
+    private var dialog: Dialog? = null
+    private var dialogOwner: Activity? = null
+    private var start: (() -> Unit)? = null
+    private var waitingPermission = false
+
+    private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)
+
+    /**
+     * 화면으로 돌아올 때마다 (MainActivity.onResume):
+     *  - 업데이트가 남아 있는데 창이 없으면 다시 띄우고 (설정 갔다 오면서 화면이 새로 만들어진 경우)
+     *  - '이 출처 허용'을 켜고 돌아왔으면 누를 필요 없이 바로 받기 시작
+     */
+    fun onResume(a: Activity) {
+        if (pending == null) {
+            val sp = prefs(a)
+            val code = sp.getInt("code", 0)
+            if (code > BuildConfig.VERSION_CODE) {
+                pending = Pending(code, sp.getString("name", "") ?: "", sp.getString("apk", "") ?: "", sp.getString("notes", "") ?: "")
+                waitingPermission = sp.getBoolean("waiting", false)
+            }
+        }
+        val p = pending ?: return
+        if (dialog?.isShowing != true || dialogOwner !== a) {
+            showDialog(a, p.code, p.name, p.apk, p.notes)
+        }
+        if (waitingPermission && a.packageManager.canRequestPackageInstalls()) {
+            waitingPermission = false
+            prefs(a).edit().putBoolean("waiting", false).apply()
+            start?.invoke()
+        }
+    }
+
     fun checkOnLaunch(activity: Activity) {
         Thread {
             try {
@@ -55,7 +90,12 @@ object UpdateChecker {
                 val apk = json.getString("apk")
                 val notes = json.optString("notes", "")
                 activity.runOnUiThread {
-                    if (!activity.isFinishing) showDialog(activity, code, name, apk, notes)
+                    pending = Pending(code, name, apk, notes)
+                    prefs(activity).edit().putInt("code", code).putString("name", name)
+                        .putString("apk", apk).putString("notes", notes).apply()
+                    if (!activity.isFinishing && (dialog?.isShowing != true || dialogOwner !== activity)) {
+                        showDialog(activity, code, name, apk, notes)
+                    }
                 }
             } catch (e: Exception) {
                 // 서버에 못 닿으면 조용히 넘어간다
@@ -110,7 +150,10 @@ object UpdateChecker {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(32) })
 
+        runCatching { dialog?.dismiss() }
         val dialog = Dialog(a)
+        this.dialog = dialog
+        dialogOwner = a
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(card)
         dialog.setCancelable(false)
@@ -121,14 +164,17 @@ object UpdateChecker {
             setDimAmount(0.6f)
         }
         var busy = false
-        button.setOnClickListener {
-            if (busy) return@setOnClickListener
-            busy = startUpdate(a, code, apk) { label, done ->
-                button.text = label
-                if (done) busy = false
+        val go = {
+            if (!busy) {
+                busy = startUpdate(a, code, apk) { label, done ->
+                    button.text = label
+                    if (done) busy = false
+                }
+                if (busy) button.text = "받는 중…"
             }
-            if (busy) button.text = "받는 중…"
         }
+        start = go
+        button.setOnClickListener { go() }
         dialog.show()
     }
 
@@ -136,7 +182,10 @@ object UpdateChecker {
     private fun startUpdate(a: Activity, code: Int, apk: String, onState: (String, Boolean) -> Unit): Boolean {
         // 처음 한 번: '이 출처의 앱 설치 허용'을 켜 달라고 안내
         if (!a.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(a, "'이 출처 허용'을 켠 뒤 뒤로 가서 다시 '업데이트하기'를 눌러 주세요.", Toast.LENGTH_LONG).show()
+            // 허용하고 돌아오면 onResume 에서 바로 받기 시작한다
+            waitingPermission = true
+            prefs(a).edit().putBoolean("waiting", true).apply()
+            Toast.makeText(a, "'이 출처 허용'을 켠 뒤 뒤로 가기를 누르면 바로 받아요.", Toast.LENGTH_LONG).show()
             a.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName))
             )

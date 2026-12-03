@@ -105,6 +105,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
     private var onSettingsChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var updateListViewModeOnResume = false
     private var isRefreshing = false
+    private var autoReloaded = false
 
     private var lastNewItemsCount = 0
 
@@ -455,6 +456,18 @@ class FeedFragment : BaseStateFragment<FeedState>() {
             handleItemsErrors(loadedState.itemsErrors)
         }
         oldestSubscriptionUpdate = loadedState.oldestUpdate
+
+        // 귤튜브: 한 번도 안 불러온 구독 채널이 있으면 (로그인 직후·새로 구독) 알아서 새 영상 불러오기
+        if (loadedState.oldestUpdate == null && !autoReloaded && !isRefreshing) {
+            autoReloaded = true
+            disposables.add(
+                Single.fromCallable {
+                    NewPipeDatabase.getInstance(requireContext()).subscriptionDAO().rowCount().blockingFirst()
+                }.subscribeOn(Schedulers.io())
+                    .observeOn(AndroidSchedulers.mainThread())
+                    .subscribe({ n -> if (n > 0 && isAdded) reloadContent() }, { })
+            )
+        }
 
         if (loadedState.items.isEmpty()) {
             showEmptyState()

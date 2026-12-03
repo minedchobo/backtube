@@ -116,9 +116,13 @@ public class CommentInfoItemHolder extends InfoItemHolder {
         itemHeartView.setVisibility(item.isHeartedByUploader() ? View.VISIBLE : View.GONE);
 
         final boolean hasReplies = item.getReplies() != null;
-        repliesButton.setOnClickListener(hasReplies ? v -> openCommentReplies(item) : null);
-        repliesButton.setVisibility(hasReplies ? View.VISIBLE : View.GONE);
-        repliesButton.setText(hasReplies
+        repliesButton.setOnClickListener(hasReplies ? v -> openCommentReplies(item)
+                : v -> writeReply(item));
+        // 귤튜브: 답글이 없어도 '답글 달기' 버튼을 보여 준다
+        repliesButton.setVisibility(View.VISIBLE);
+        if (!hasReplies) {
+            repliesButton.setText("답글 달기");
+        } else repliesButton.setText(hasReplies
                 ? Localization.replyCount(itemBuilder.getContext(), item.getReplyCount()) : "");
         ((RelativeLayout.LayoutParams) itemThumbsUpView.getLayoutParams()).topMargin =
                 hasReplies ? 0 : DeviceUtils.dpToPx(6, itemBuilder.getContext());
@@ -160,6 +164,23 @@ public class CommentInfoItemHolder extends InfoItemHolder {
         });
 
         itemView.setOnLongClickListener(view -> {
+            if (!DeviceUtils.isTv(itemBuilder.getContext())) {
+                // 귤튜브: 길게 누르면 [답글 달기 / 복사 / 작성자 채널]
+                new androidx.appcompat.app.AlertDialog.Builder(itemBuilder.getContext())
+                        .setItems(new CharSequence[]{"답글 달기", "복사", "작성자 채널"}, (d, which) -> {
+                            if (which == 0) {
+                                writeReply(item);
+                            } else if (which == 1) {
+                                final CharSequence t = itemContentView.getText();
+                                if (t != null) {
+                                    ShareUtils.copyToClipboard(itemBuilder.getContext(), t.toString());
+                                }
+                            } else {
+                                openCommentAuthor(item);
+                            }
+                        }).show();
+                return true;
+            }
             if (DeviceUtils.isTv(itemBuilder.getContext())) {
                 openCommentAuthor(item);
             } else {
@@ -175,6 +196,12 @@ public class CommentInfoItemHolder extends InfoItemHolder {
     private void openCommentAuthor(@NonNull final CommentsInfoItem item) {
         NavigationHelper.openCommentAuthorIfPresent((FragmentActivity) itemBuilder.getContext(),
                 item);
+    }
+
+    private void writeReply(@NonNull final CommentsInfoItem item) {
+        org.schabi.newpipe.backtube.DetailExtras.writeComment(
+                (android.app.Activity) itemBuilder.getContext(), item.getUrl(), item.getCommentId() == null ? null : item.getCommentId().split("\\.")[0],
+                item.getUploaderName(), null);
     }
 
     private void openCommentReplies(@NonNull final CommentsInfoItem item) {

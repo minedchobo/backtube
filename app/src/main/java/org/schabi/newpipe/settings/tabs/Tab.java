@@ -363,8 +363,9 @@ public abstract class Tab {
         }
 
         @Override
-        public FeedFragment getFragment(final Context context) {
-            return new FeedFragment();
+        public androidx.fragment.app.Fragment getFragment(final Context context) {
+            // 귤튜브: 위에 구독 채널 줄(가로로 넘기기, > 전체 보기·검색), 아래 새 영상
+            return new org.schabi.newpipe.backtube.SubsFragment();
         }
     }
 

@@ -33,15 +33,32 @@ object YtAccount {
         prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title)
             .putString("channel_avatar", avatar).apply()
 
+    fun channelId(c: Context): String? = prefs(c).getString("channel_id", null)
+    fun saveChannelId(c: Context, id: String?) = prefs(c).edit().putString("channel_id", id).apply()
+
+    /** 내 유튜브 채널 화면 열기 (유튜브 '내 페이지'처럼). */
+    fun openMyChannel(a: android.app.Activity) {
+        val id = channelId(a)
+        if (id == null) {
+            android.widget.Toast.makeText(a, "채널 정보를 다시 불러오려면 로그아웃 후 다시 로그인해 주세요", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        org.schabi.newpipe.util.NavigationHelper.openChannelFragmentUsingIntent(
+            a, youtubeServiceId, YtApi.channelUrl(id), channelTitle(a) ?: ""
+        )
+    }
+
     fun logout(c: Context) = prefs(c).edit().clear().apply()
 
     fun request(): AuthorizationRequest = AuthorizationRequest.builder()
-        .setRequestedScopes(listOf(Scope(SCOPE)))
+        .setRequestedScopes(listOf(Scope(SCOPE), Scope("https://www.googleapis.com/auth/youtube.force-ssl")))
         .build()
 
     /** 백그라운드 스레드에서만 호출. 이미 허락받은 경우 화면 없이 새 토큰을 받는다. */
     fun tokenBlocking(c: Context): String? {
         if (!isLoggedIn(c)) return null
+        // 웹 로그인(채널 선택 가능)으로 들어왔으면 그 토큰
+        if (WebLogin.hasLogin(c)) return WebLogin.accessTokenBlocking(c)
         val r = Tasks.await(
             Identity.getAuthorizationClient(c.applicationContext).authorize(request()),
             20, TimeUnit.SECONDS

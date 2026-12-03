@@ -1538,6 +1538,10 @@ public final class VideoDetailFragment
 
         animate(binding.detailThumbnailPlayButton, true, 200);
         binding.detailVideoTitleView.setText(title);
+        // 귤튜브: 유튜브처럼 구독 버튼·좋아요 누르기
+        org.schabi.newpipe.backtube.DetailExtras.bind(activity, binding.detailVideoTitleView,
+                binding.detailUploaderRootLayout, binding.detailThumbsUpImgView,
+                binding.detailThumbsUpCountView, info);
 
         binding.detailSubChannelThumbnailView.setVisibility(View.GONE);
 

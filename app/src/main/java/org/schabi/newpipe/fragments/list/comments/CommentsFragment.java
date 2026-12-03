@@ -55,7 +55,15 @@ public class CommentsFragment extends BaseListInfoFragment<CommentsInfoItem, Com
     public View onCreateView(@NonNull final LayoutInflater inflater,
                              @Nullable final ViewGroup container,
                              @Nullable final Bundle savedInstanceState) {
-        return inflater.inflate(R.layout.fragment_comments, container, false);
+        final View list = inflater.inflate(R.layout.fragment_comments, container, false);
+        // 귤튜브: 맨 위에 '댓글 추가…' 줄 (누르면 댓글 쓰기)
+        final android.widget.LinearLayout wrap = new android.widget.LinearLayout(inflater.getContext());
+        wrap.setOrientation(android.widget.LinearLayout.VERTICAL);
+        wrap.addView(org.schabi.newpipe.backtube.DetailExtras.composerBar(requireActivity(), url,
+                () -> startLoading(true)));
+        wrap.addView(list, new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return wrap;
     }
 
     @Override

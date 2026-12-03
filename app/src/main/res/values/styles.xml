@@ -18,7 +18,9 @@
         <item name="actionColor">@color/white</item>
         <item name="floatingActionButtonStyle">@style/FloatingActionButtonTheme</item>
         <item name="toolbarSearchColor">@color/white</item>
-        <item name="colorControlActivated">?attr/colorPrimary</item>
+        <item name="colorControlActivated">@color/backtube_accent</item>
+        <!-- 귤튜브: 꺼진 스위치도 보이게 -->
+        <item name="colorSwitchThumbNormal">#BDBDBD</item>
     </style>
     <style name="Base" parent="Base.V21"/>
 
