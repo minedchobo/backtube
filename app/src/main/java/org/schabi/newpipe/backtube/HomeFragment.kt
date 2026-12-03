@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ContextThemeWrapper
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -11,6 +12,8 @@ import androidx.fragment.app.Fragment
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import org.schabi.newpipe.BaseFragment
+import org.schabi.newpipe.R
+import org.schabi.newpipe.util.ThemeHelper
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.fragments.list.kiosk.KioskFragment
 import org.schabi.newpipe.util.KioskTranslator
@@ -20,10 +23,19 @@ import org.schabi.newpipe.util.ServiceHelper
 class HomeFragment : BaseFragment() {
 
     private var selectedKiosk: String? = null
-    private val containerId = View.generateViewId()
+    // 화면 회전·복원 때도 같은 자식 프래그먼트 자리를 찾도록 고정 id
+    private val containerId = R.id.backtube_home_container
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val ctx = requireContext()
+        // Chip 은 MaterialComponents 테마가 필요하다 (앱 테마는 AppCompat) → Bridge 테마를 덧씌움
+        val ctx = ContextThemeWrapper(
+            requireContext(),
+            if (ThemeHelper.isLightThemeSelected(requireContext())) {
+                com.google.android.material.R.style.Theme_MaterialComponents_Light_Bridge
+            } else {
+                com.google.android.material.R.style.Theme_MaterialComponents_Bridge
+            }
+        )
         selectedKiosk = savedInstanceState?.getString(KEY_KIOSK)
         val serviceId = ServiceHelper.getSelectedServiceId(ctx)
         val kioskList = NewPipe.getService(serviceId).kioskList
