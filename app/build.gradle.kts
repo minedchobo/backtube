@@ -51,8 +51,8 @@ configure<ApplicationExtension> {
         }
 
         // 백튜브 자체 버전 (업데이트할 때마다 올린다)
-        versionCode = 2001
-        versionName = "1.0.0"
+        versionCode = 2002
+        versionName = "1.0.1"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
