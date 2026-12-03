@@ -3,25 +3,26 @@ package org.schabi.newpipe.ytaccount
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.TextUtils
-import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import org.schabi.newpipe.R
+import org.schabi.newpipe.backtube.BtUi
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue
 import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.util.ThemeHelper
 import org.schabi.newpipe.util.image.CoilHelper
 
-/** 백튜브: 계정의 좋아요 동영상 / 재생목록 / 재생목록 안 동영상 목록. */
+/** 백튜브: 계정의 좋아요 동영상 / 재생목록 / 재생목록 안 동영상 목록 (그린튜브 모양). */
 class YtListActivity : AppCompatActivity() {
 
     private sealed class Row {
@@ -31,53 +32,81 @@ class YtListActivity : AppCompatActivity() {
 
     private val rows = ArrayList<Row>()
     private lateinit var status: TextView
+    private lateinit var countText: TextView
+    private lateinit var loading: ProgressBar
     private lateinit var actions: LinearLayout
     private val adapter = RowAdapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeHelper.setTheme(this)
         super.onCreate(savedInstanceState)
+        val c = this
+        fun dp(v: Int) = BtUi.dp(c, v)
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_LIKED
         val heading = intent.getStringExtra(EXTRA_TITLE) ?: "목록"
         title = heading
 
-        val pad = dp(12)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(TextView(this).apply {
-            text = heading
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            setPadding(pad, pad, pad, dp(4))
-        })
-        status = TextView(this).apply {
-            setPadding(pad, 0, pad, dp(4))
-            text = "불러오는 중…"
+        // 머리말: 큰 제목 / [내 채널 사진·이름 ....... 동영상 N개] / [배경 | 모두 재생 | 섞기]
+        val header = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(8))
         }
-        root.addView(status)
-
-        actions = LinearLayout(this).apply {
+        header.addView(BtUi.text(c, heading, 26f, bold = true, lines = 2))
+        val owner = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(pad, 0, pad, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val ava = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(18).toFloat())
+            clipToOutline = true
+        }
+        CoilHelper.loadAvatar(ava, YtAccount.channelAvatar(c))
+        owner.addView(ava, LinearLayout.LayoutParams(dp(36), dp(36)))
+        owner.addView(
+            BtUi.text(c, YtAccount.channelTitle(c) ?: "", 16f, lines = 1),
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) }
+        )
+        countText = BtUi.text(c, "", 16f, alpha = 0.8f)
+        owner.addView(countText)
+        header.addView(owner)
+
+        status = BtUi.text(c, "불러오는 중…", 15f, alpha = 0.7f).apply { setPadding(0, dp(8), 0, 0) }
+        header.addView(status)
+        loading = ProgressBar(c)
+        header.addView(loading, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(16)
+        })
+
+        actions = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = BtUi.rounded(0x1A808080, dp(14).toFloat())
             visibility = View.GONE
         }
-        actions.addView(Button(this).apply {
-            text = "배경"
-            setOnClickListener { playAll(background = true) }
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        actions.addView(Button(this).apply {
-            text = "모두 재생"
-            setOnClickListener { playAll(background = false) }
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        actions.addView(Button(this).apply {
-            text = "섞기"
-            setOnClickListener { playAll(background = false, shuffle = true) }
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        root.addView(actions)
+        val w = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        actions.addView(BtUi.actionButton(c, R.drawable.ic_headset, "배경") { playAll(background = true) }, w)
+        actions.addView(BtUi.divider(c, vertical = true))
+        actions.addView(BtUi.actionButton(c, R.drawable.ic_play_arrow, "모두 재생") { playAll(false) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        actions.addView(BtUi.divider(c, vertical = true))
+        actions.addView(BtUi.actionButton(c, R.drawable.ic_shuffle, "섞기") { playAll(false, shuffle = true) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 
-        val list = ListView(this)
-        list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> onRowClick(pos) }
-        root.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        setContentView(root)
+        val list = ListView(c).apply {
+            divider = null
+            addHeaderView(header, null, false)
+            adapter = this@YtListActivity.adapter
+            setOnItemClickListener { _, _, pos, _ -> onRowClick(pos - headerViewsCount) }
+        }
+        val topTitle = when (mode) {
+            MODE_PLAYLIST -> "재생목록"
+            else -> heading
+        }
+        setContentView(BtUi.withTopBar(c, topTitle, list))
 
         load(mode, intent.getStringExtra(EXTRA_PLAYLIST_ID))
     }
@@ -86,7 +115,7 @@ class YtListActivity : AppCompatActivity() {
         Thread {
             try {
                 val token = YtAccount.tokenBlocking(applicationContext)
-                    ?: throw IllegalStateException("유튜브 계정 화면에서 다시 로그인해 주세요.")
+                    ?: throw IllegalStateException("보관함 → 계정에서 다시 로그인해 주세요.")
                 val api = YtApi(token)
                 val result: List<Row> = when (mode) {
                     MODE_PLAYLISTS -> api.playlists().map { Row.Pl(it) }
@@ -97,12 +126,18 @@ class YtListActivity : AppCompatActivity() {
                     rows.clear()
                     rows.addAll(result)
                     adapter.notifyDataSetChanged()
-                    status.text = if (result.isEmpty()) "비어 있어요." else "${result.size}개"
-                    actions.visibility =
-                        if (result.any { it is Row.Vid }) View.VISIBLE else View.GONE
+                    loading.visibility = View.GONE
+                    val videos = result.any { it is Row.Vid }
+                    countText.text = if (videos) "동영상 ${result.size}개" else "재생목록 ${result.size}개"
+                    status.visibility = if (result.isEmpty()) View.VISIBLE else View.GONE
+                    status.text = "아직 아무것도 없어요."
+                    actions.visibility = if (videos) View.VISIBLE else View.GONE
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = AccountActivity.errorText(e) }
+                runOnUiThread {
+                    loading.visibility = View.GONE
+                    status.text = AccountActivity.errorText(e)
+                }
             }
         }.start()
     }
@@ -121,6 +156,7 @@ class YtListActivity : AppCompatActivity() {
     }
 
     private fun onRowClick(pos: Int) {
+        if (pos !in rows.indices) return
         when (val r = rows[pos]) {
             is Row.Pl -> openPlaylist(this, r.p.id, r.p.title)
             is Row.Vid -> {
@@ -132,59 +168,60 @@ class YtListActivity : AppCompatActivity() {
         }
     }
 
+    private class Holder(val view: LinearLayout, val thumb: ImageView, val count: TextView?,
+                         val t1: TextView, val t2: TextView)
+
     private inner class RowAdapter : BaseAdapter() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (rows[position] is Row.Pl) 0 else 1
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val row = (convertView as? LinearLayout) ?: makeRowView()
-            val thumb = row.getChildAt(0) as ImageView
-            val texts = row.getChildAt(1) as LinearLayout
-            val t1 = texts.getChildAt(0) as TextView
-            val t2 = texts.getChildAt(1) as TextView
-            when (val r = rows[position]) {
+            val r = rows[position]
+            val h = (convertView?.tag as? Holder) ?: makeRow(r is Row.Pl)
+            when (r) {
                 is Row.Pl -> {
-                    t1.text = r.p.title
-                    t2.text = "동영상 ${r.p.count}개"
-                    CoilHelper.loadThumbnail(thumb, r.p.thumbnail)
+                    h.t1.text = r.p.title
+                    h.t2.text = "동영상 ${r.p.count}개"
+                    h.count?.text = r.p.count.toString()
+                    CoilHelper.loadThumbnail(h.thumb, r.p.thumbnail)
                 }
                 is Row.Vid -> {
-                    t1.text = r.v.title
-                    t2.text = r.v.channel ?: ""
-                    CoilHelper.loadThumbnail(thumb, r.v.thumbnail)
+                    h.t1.text = r.v.title
+                    h.t2.text = r.v.channel ?: ""
+                    CoilHelper.loadThumbnail(h.thumb, r.v.thumbnail)
                 }
             }
-            return row
+            return h.view
         }
 
-        private fun makeRowView(): LinearLayout {
+        private fun makeRow(playlist: Boolean): Holder {
             val c = this@YtListActivity
-            return LinearLayout(c).apply {
+            val tablet = resources.configuration.smallestScreenWidthDp >= 600
+            val (box, img, count) = BtUi.thumbBox(c, if (tablet) 240 else 168, playlist)
+            val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                addView(ImageView(c).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                }, LinearLayout.LayoutParams(dp(128), dp(72)))
-                addView(LinearLayout(c).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(10), 0, 0, 0)
-                    addView(TextView(c).apply {
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    })
-                    addView(TextView(c).apply {
-                        maxLines = 1
-                        alpha = 0.7f
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    })
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                setPadding(BtUi.dp(c, 16), BtUi.dp(c, 8), BtUi.dp(c, 16), BtUi.dp(c, 8))
+                layoutParams = android.widget.AbsListView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
             }
+            row.addView(box)
+            val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            val t1 = BtUi.text(c, "", if (tablet) 18f else 16f, lines = 2)
+            val t2 = BtUi.text(c, "", 14f, alpha = 0.65f, lines = 1).apply {
+                setPadding(0, BtUi.dp(c, 4), 0, 0)
+            }
+            texts.addView(t1)
+            texts.addView(t2)
+            row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                marginStart = BtUi.dp(c, 12)
+            })
+            val h = Holder(row, img, count, t1, t2)
+            row.tag = h
+            return h
         }
     }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val EXTRA_MODE = "mode"

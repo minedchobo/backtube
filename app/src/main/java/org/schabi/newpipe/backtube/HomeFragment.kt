@@ -54,6 +54,19 @@ class HomeFragment : BaseFragment() {
                 id = View.generateViewId()
                 text = KioskTranslator.getTranslatedKioskName(k, ctx)
                 isCheckable = true
+                isCheckedIconVisible = false
+                // 그린튜브처럼: 고른 칩은 초록 바탕 + 검은 글씨, 나머지는 옅은 회색
+                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                chipBackgroundColor = android.content.res.ColorStateList(
+                    states, intArrayOf(BtUi.GREEN, 0x33808080)
+                )
+                setTextColor(
+                    android.content.res.ColorStateList(
+                        states, intArrayOf(android.graphics.Color.BLACK, BtUi.textColor(ctx))
+                    )
+                )
+                chipStrokeWidth = 0f
+                textSize = 15f
                 isChecked = k == selectedKiosk
                 tag = k
                 setOnClickListener { select(serviceId, k) }

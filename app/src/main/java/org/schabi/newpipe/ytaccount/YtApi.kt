@@ -72,10 +72,12 @@ class YtApi(private val token: String) {
         } while (pageToken != null)
     }
 
-    fun myChannelTitle(): String {
+    /** 로그인한 채널의 (이름, 프로필 사진). */
+    fun myChannel(): Pair<String, String?> {
         val items = call("GET", "channels?part=snippet&mine=true").optJSONArray("items")
-        return items?.optJSONObject(0)?.getJSONObject("snippet")?.optString("title")
-            ?.ifEmpty { null } ?: "(채널 없음)"
+        val s = items?.optJSONObject(0)?.getJSONObject("snippet")
+        val title = s?.optString("title")?.ifEmpty { null } ?: "(채널 없음)"
+        return title to s?.let { thumb(it) }
     }
 
     fun subscriptions(): List<Sub> {
@@ -157,6 +159,15 @@ class YtApi(private val token: String) {
         private val CHANNEL_ID = Regex("/channel/(UC[\\w-]{10,})")
 
         fun channelUrl(id: String) = "https://www.youtube.com/channel/$id"
+        /** 토큰의 허락을 구글에서 지운다 → 다음 로그인 때 계정·채널 선택 화면이 다시 나온다. */
+        fun revoke(token: String) {
+            val req = Request.Builder()
+                .url("https://oauth2.googleapis.com/revoke")
+                .post(okhttp3.FormBody.Builder().add("token", token).build())
+                .build()
+            http.newCall(req).execute().close()
+        }
+
         fun channelIdFromUrl(url: String?): String? =
             url?.let { CHANNEL_ID.find(it)?.groupValues?.get(1) }
 

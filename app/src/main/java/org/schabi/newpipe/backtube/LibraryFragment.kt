@@ -1,102 +1,247 @@
 package org.schabi.newpipe.backtube
 
 import android.os.Bundle
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.annotation.DrawableRes
 import org.schabi.newpipe.BaseFragment
 import org.schabi.newpipe.R
+import org.schabi.newpipe.database.stream.model.StreamEntity
+import org.schabi.newpipe.local.history.HistoryRecordManager
 import org.schabi.newpipe.util.NavigationHelper
-import org.schabi.newpipe.util.ThemeHelper
+import org.schabi.newpipe.util.image.CoilHelper
 import org.schabi.newpipe.ytaccount.AccountActivity
 import org.schabi.newpipe.ytaccount.YtAccount
+import org.schabi.newpipe.ytaccount.YtApi
 import org.schabi.newpipe.ytaccount.YtListActivity
 
-/** 백튜브 보관함: 기록·저장한 재생목록·다운로드·구독 채널·계정(좋아요·내 재생목록). */
+/**
+ * 백튜브 보관함 (그린튜브 '도서관' 모양):
+ * 계정 머리말 → 최근 본 동영상(가로 줄) → 기록·좋아요·다운로드… → 내 재생목록 → 설정
+ */
 class LibraryFragment : BaseFragment() {
 
-    private lateinit var accountRow: TextView
+    private lateinit var accountAvatar: ImageView
+    private lateinit var accountName: TextView
+    private lateinit var accountSub: TextView
+    private lateinit var recentBox: LinearLayout
+    private lateinit var recentRow: LinearLayout
+    private lateinit var playlistBox: LinearLayout
+    private var shownPlaylistsFor: String? = null
+
+    private fun dp(v: Int) = BtUi.dp(requireContext(), v)
+    private val tablet get() = resources.configuration.smallestScreenWidthDp >= 600
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val ctx = requireContext()
+        val c = requireContext()
         val fm = { requireActivity().supportFragmentManager }
-        val list = LinearLayout(ctx).apply {
+        val list = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(24))
+            setPadding(0, dp(8), 0, dp(32))
         }
 
-        accountRow = row(list, R.drawable.ic_person, "") { AccountActivity.open(requireActivity()) }
-        header(list, "내 보관함")
-        row(list, R.drawable.ic_history, "시청 기록") { NavigationHelper.openStatisticFragment(fm()) }
-        row(list, R.drawable.ic_bookmark, "저장한 재생목록") { NavigationHelper.openBookmarksFragment(fm()) }
-        row(list, R.drawable.ic_file_download, "다운로드") { NavigationHelper.openDownloads(requireActivity()) }
-        row(list, R.drawable.ic_tv, "구독 채널") { NavigationHelper.openSubscriptionFragment(fm()) }
-        header(list, "유튜브 계정")
-        row(list, R.drawable.ic_thumb_up, "좋아요 표시한 동영상") { needLogin { YtListActivity.openLiked(ctx) } }
-        row(list, R.drawable.ic_playlist_play, "내 재생목록") { needLogin { YtListActivity.openPlaylists(ctx) } }
-        header(list, "")
-        row(list, R.drawable.ic_settings, "설정") { NavigationHelper.openSettings(ctx) }
+        // 계정 머리말
+        val acc = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(12), dp(12))
+        }
+        accountAvatar = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(28).toFloat())
+            clipToOutline = true
+        }
+        acc.addView(accountAvatar, LinearLayout.LayoutParams(dp(56), dp(56)))
+        val accTexts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        accountName = BtUi.text(c, "", 20f, bold = true, lines = 1)
+        accountSub = BtUi.text(c, "", 14f, alpha = 0.65f, lines = 1)
+        accTexts.addView(accountName)
+        accTexts.addView(accountSub)
+        acc.addView(accTexts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(16) })
+        acc.addView(BtUi.icon(c, R.drawable.ic_chevron_right, 26).apply { alpha = 0.6f })
+        BtUi.clickable(acc) { AccountActivity.open(requireActivity()) }
+        list.addView(acc)
 
-        return ScrollView(ctx).apply { addView(list) }
+        // 최근 본 동영상 (가로로 넘기기)
+        recentBox = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        recentBox.addView(BtUi.section(c, "최근 본 동영상"))
+        recentRow = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        recentBox.addView(HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(recentRow)
+        })
+        list.addView(recentBox)
+
+        list.addView(BtUi.divider(c, vertical = false))
+        list.addView(BtUi.navRow(c, R.drawable.ic_history, "기록", "내가 본 동영상") {
+            NavigationHelper.openStatisticFragment(fm())
+        })
+        list.addView(BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", "유튜브 계정") {
+            needLogin { YtListActivity.openLiked(c) }
+        })
+        list.addView(BtUi.navRow(c, R.drawable.ic_bookmark, "저장한 재생목록", "이 기기에 저장") {
+            NavigationHelper.openBookmarksFragment(fm())
+        })
+        list.addView(BtUi.navRow(c, R.drawable.ic_file_download, "다운로드", "인터넷 없이 보기") {
+            NavigationHelper.openDownloads(requireActivity())
+        })
+        list.addView(BtUi.navRow(c, R.drawable.ic_tv, "구독 채널", "채널 목록 보기·정리") {
+            NavigationHelper.openSubscriptionFragment(fm())
+        })
+
+        list.addView(BtUi.section(c, "재생목록"))
+        playlistBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(playlistBox)
+
+        list.addView(BtUi.divider(c, vertical = false))
+        list.addView(BtUi.navRow(c, R.drawable.ic_settings, "설정", null) { NavigationHelper.openSettings(c) })
+
+        return ScrollView(c).apply { addView(list) }
     }
 
     override fun onResume() {
         super.onResume()
         val c = requireContext()
-        accountRow.text = if (YtAccount.isLoggedIn(c)) {
-            "${YtAccount.channelTitle(c)}  (계정 관리)"
+        val loggedIn = YtAccount.isLoggedIn(c)
+        if (loggedIn) {
+            accountName.text = YtAccount.channelTitle(c)
+            accountSub.text = "계정 관리"
+            CoilHelper.loadAvatar(accountAvatar, YtAccount.channelAvatar(c))
         } else {
-            "구글 계정으로 로그인"
+            accountName.text = "로그인"
+            accountSub.text = "구글 계정으로 내 구독·재생목록 보기"
+            accountAvatar.setImageResource(R.drawable.placeholder_person)
         }
+        loadRecent()
+        loadPlaylists(loggedIn)
     }
 
     private fun needLogin(action: () -> Unit) {
         if (YtAccount.isLoggedIn(requireContext())) action() else AccountActivity.open(requireActivity())
     }
 
-    private fun header(parent: LinearLayout, text: String) {
-        parent.addView(TextView(requireContext()).apply {
-            this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(dp(18), dp(if (text.isEmpty()) 4 else 18), dp(18), dp(6))
-        })
+    // ---------- 최근 본 동영상 ----------
+
+    private fun loadRecent() {
+        val app = requireContext().applicationContext
+        Thread {
+            val items = runCatching {
+                HistoryRecordManager(app).getStreamHistorySortedById().blockingFirst()
+                    .sortedByDescending { it.accessDate }
+                    .distinctBy { it.streamId }
+                    .take(15)
+                    .map { it.streamEntity }
+            }.getOrDefault(emptyList())
+            view?.post { showRecent(items) }
+        }.start()
     }
 
-    private fun row(parent: LinearLayout, @DrawableRes icon: Int, label: String, onClick: () -> Unit): TextView {
-        val ctx = requireContext()
-        val tv = TextView(ctx).apply {
-            text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        }
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPadding(dp(18), dp(6), dp(18), dp(6))
-            isClickable = true
-            background = ThemeHelper.resolveDrawable(ctx, android.R.attr.selectableItemBackground)
-            setOnClickListener { onClick() }
-            addView(ImageView(ctx).apply {
-                setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    ThemeHelper.resolveColorFromAttr(ctx, android.R.attr.textColorPrimary)
+    private fun showRecent(items: List<StreamEntity>) {
+        if (!isAdded) return
+        val c = requireContext()
+        recentRow.removeAllViews()
+        recentBox.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        val w = if (tablet) 260 else 180
+        for (s in items) {
+            val card = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), 0, dp(6), dp(4))
+            }
+            val (box, img, _) = BtUi.thumbBox(c, w, playlist = false)
+            CoilHelper.loadThumbnail(img, s.thumbnailUrl)
+            card.addView(box)
+            card.addView(BtUi.text(c, s.title, 15f, lines = 2).apply {
+                setPadding(0, dp(6), 0, 0)
+            }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            card.addView(BtUi.text(c, s.uploader, 13f, alpha = 0.65f, lines = 1),
+                LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            BtUi.clickable(card) {
+                NavigationHelper.openVideoDetailFragment(
+                    c, requireActivity().supportFragmentManager,
+                    s.serviceId, s.url, s.title, null, false
                 )
-            }, LinearLayout.LayoutParams(dp(26), dp(26)))
-            addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(22)
-            })
+            }
+            recentRow.addView(card)
         }
-        parent.addView(row)
-        return tv
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    // ---------- 내 재생목록 (유튜브 계정) ----------
+
+    private fun loadPlaylists(loggedIn: Boolean) {
+        val c = requireContext()
+        if (!loggedIn) {
+            shownPlaylistsFor = null
+            playlistBox.removeAllViews()
+            playlistBox.addView(BtUi.navRow(c, R.drawable.ic_playlist_play, "내 재생목록 보기", "구글 계정으로 로그인하면 보여요") {
+                AccountActivity.open(requireActivity())
+            })
+            return
+        }
+        val who = YtAccount.channelTitle(c)
+        if (shownPlaylistsFor == who) return // 이미 보여 줌
+        shownPlaylistsFor = who
+        playlistBox.removeAllViews()
+        playlistBox.addView(BtUi.text(c, "불러오는 중…", 15f, alpha = 0.6f).apply {
+            setPadding(dp(18), dp(4), dp(18), dp(8))
+        })
+        val app = c.applicationContext
+        Thread {
+            val result = runCatching {
+                val token = YtAccount.tokenBlocking(app) ?: error("다시 로그인해 주세요.")
+                YtApi(token).playlists()
+            }
+            view?.post { showPlaylists(result) }
+        }.start()
+    }
+
+    private fun showPlaylists(result: Result<List<YtApi.Playlist>>) {
+        if (!isAdded) return
+        val c = requireContext()
+        playlistBox.removeAllViews()
+        val lists = result.getOrElse {
+            shownPlaylistsFor = null
+            playlistBox.addView(BtUi.text(c, AccountActivity.errorText(it), 15f, alpha = 0.7f).apply {
+                setPadding(dp(18), dp(4), dp(18), dp(8))
+            })
+            return
+        }
+        if (lists.isEmpty()) {
+            playlistBox.addView(BtUi.text(c, "유튜브에 만든 재생목록이 없어요.", 15f, alpha = 0.6f).apply {
+                setPadding(dp(18), dp(4), dp(18), dp(8))
+            })
+            return
+        }
+        for (p in lists) {
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+            }
+            val (box, img, count) = BtUi.thumbBox(c, if (tablet) 220 else 160, playlist = true)
+            CoilHelper.loadThumbnail(img, p.thumbnail)
+            count?.text = p.count.toString()
+            row.addView(box)
+            val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(BtUi.text(c, p.title, 17f, lines = 2))
+            texts.addView(BtUi.text(c, "동영상 ${p.count}개", 14f, alpha = 0.65f).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+            row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+            BtUi.clickable(row) { YtListActivity.openPlaylist(c, p.id, p.title) }
+            playlistBox.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
 }

@@ -21,7 +21,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.RelativeLayout;
 
-import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
@@ -250,12 +249,20 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
         tabLayout.setBackgroundColor(ThemeHelper.resolveColorFromAttr(requireContext(),
                 bottom ? android.R.attr.windowBackground : R.attr.colorPrimary));
 
-        @ColorInt final int iconColor = bottom
-                ? ThemeHelper.resolveColorFromAttr(requireContext(), android.R.attr.colorAccent)
-                : Color.WHITE;
-        tabLayout.setTabRippleColor(ColorStateList.valueOf(iconColor).withAlpha(32));
-        tabLayout.setTabIconTint(ColorStateList.valueOf(iconColor));
-        tabLayout.setSelectedTabIndicatorColor(iconColor);
+        // 백튜브: 그린튜브처럼 고른 탭만 초록색, 나머지는 회색 (밑줄 없음)
+        final int green = org.schabi.newpipe.backtube.BtUi.GREEN;
+        final int idle = bottom ? 0xFF9E9E9E : 0xCCFFFFFF;
+        final ColorStateList tint = new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_selected}, new int[]{}},
+                new int[]{green, idle});
+        if (bottom) {
+            tabLayout.setBackgroundColor(ThemeHelper.resolveColorFromAttr(requireContext(),
+                    R.attr.card_item_background_color));
+        }
+        tabLayout.setTabRippleColor(ColorStateList.valueOf(green).withAlpha(32));
+        tabLayout.setTabIconTint(tint);
+        tabLayout.setTabTextColors(tint);
+        tabLayout.setSelectedTabIndicatorColor(bottom ? Color.TRANSPARENT : green);
     }
 
     @Override

@@ -27,8 +27,11 @@ object YtAccount {
     fun isLoggedIn(c: Context) = prefs(c).getBoolean("logged_in", false)
     fun channelTitle(c: Context): String? = prefs(c).getString("channel_title", null)
 
-    fun saveLogin(c: Context, title: String) =
-        prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title).apply()
+    fun channelAvatar(c: Context): String? = prefs(c).getString("channel_avatar", null)
+
+    fun saveLogin(c: Context, title: String, avatar: String?) =
+        prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title)
+            .putString("channel_avatar", avatar).apply()
 
     fun logout(c: Context) = prefs(c).edit().clear().apply()
 
