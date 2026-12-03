@@ -195,7 +195,7 @@ public class MainActivity extends AppCompatActivity {
             // if this is enabled by the user.
             NotificationWorker.initialize(this);
         }
-        // 백튜브: 업데이트 확인·안내 팝업 대신, 처음 한 번만 계정 연결을 묻는다
+        // 귤튜브: 업데이트 확인·안내 팝업 대신, 처음 한 번만 계정 연결을 묻는다
         showAccountPromptOnce();
         org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.checkOnLaunch(this);
 
@@ -393,7 +393,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setupDrawerHeader() {
-        // 백튜브: 유튜브만 쓰므로 서비스 전환 메뉴를 열지 않는다
+        // 귤튜브: 유튜브만 쓰므로 서비스 전환 메뉴를 열지 않는다
         drawerHeaderBinding.drawerHeaderActionButton.setOnClickListener(null);
         drawerHeaderBinding.drawerHeaderActionButton.setClickable(false);
 
@@ -991,7 +991,7 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("유튜브 계정 연결")
                 .setMessage("유튜브에서 구독한 채널을 여기서도 그대로 볼 수 있어요.\n"
                         + "지금 구글 계정을 연결할까요?\n\n"
-                        + "(나중에 왼쪽 메뉴 → '유튜브 계정'에서도 할 수 있어요)")
+                        + "(나중에 보관함 → 맨 위 '로그인'에서도 할 수 있어요)")
                 .setPositiveButton("연결하기", (d, w) ->
                         org.schabi.newpipe.ytaccount.AccountActivity.Companion.open(this))
                 .setNegativeButton("나중에", null)

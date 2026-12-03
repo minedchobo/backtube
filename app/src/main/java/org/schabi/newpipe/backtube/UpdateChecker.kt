@@ -27,7 +27,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * 백튜브 자동 업데이트: 앱을 켤 때 서버의 version.json 을 보고, 새 버전이면
+ * 귤튜브 자동 업데이트: 앱을 켤 때 서버의 version.json 을 보고, 새 버전이면
  * "새 버전이 나왔습니다" 창 → [업데이트] 누르면 앱 안에서 받아 설치 화면을 연다.
  *
  * version.json 예: {"versionCode":2002,"versionName":"1.0.1","apk":"https://…/backtube.apk","notes":"…"}
@@ -150,7 +150,7 @@ object UpdateChecker {
         val dm = a.getSystemService(DownloadManager::class.java)
         val id = dm.enqueue(
             DownloadManager.Request(Uri.parse(apk))
-                .setTitle("백튜브 업데이트")
+                .setTitle("귤튜브 업데이트")
                 .setMimeType("application/vnd.android.package-archive")
                 .setDestinationUri(Uri.fromFile(file))
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)

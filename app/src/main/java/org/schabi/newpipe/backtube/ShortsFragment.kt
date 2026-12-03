@@ -43,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * 백튜브 Shorts 탭: 구독 채널들의 최신 쇼츠를 세로로 넘기며 본다.
+ * 귤튜브 Shorts 탭: 구독 채널들의 최신 쇼츠를 세로로 넘기며 본다.
  * 화면 왼쪽·오른쪽 가장자리를 꾹 누르고 있으면 2배속, 가운데 짧게 누르면 멈춤/재생.
  */
 class ShortsFragment : BaseFragment() {
@@ -95,6 +95,7 @@ class ShortsFragment : BaseFragment() {
     }
 
     override fun onDestroyView() {
+        view?.removeCallbacks(tick)
         super.onDestroyView()
         player?.release()
         player = null
@@ -256,7 +257,22 @@ class ShortsFragment : BaseFragment() {
         )
     }
 
+    private val tick = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val h = holderAt(current)
+            if (h != null && p.duration > 0) h.progress.progress = (p.currentPosition * 1000 / p.duration).toInt()
+            view?.postDelayed(this, 200L)
+        }
+    }
+
     private fun start(p: ExoPlayer, info: StreamInfo) {
+        // 채널 탭 목록의 제목은 유튜브가 영어로 바꿔 줄 때가 있어 → 영상 정보의 제목으로 교체
+        if (current in items.indices && items[current].url == info.url) {
+            holderAt(current)?.title?.text = info.name
+        }
+        view?.removeCallbacks(tick)
+        view?.post(tick)
         val source = runCatching { resolver.resolve(info) }
             .onFailure { android.util.Log.w("BtShorts", "resolve source failed", it) }.getOrNull()
         if (source == null) {
@@ -297,11 +313,16 @@ class ShortsFragment : BaseFragment() {
         val channel = BtUi.text(root.context, "", 14f, lines = 1).apply { setTextColor(Color.WHITE); alpha = 0.85f }
         val speedBadge = BtUi.text(root.context, "2배속 ▶▶", 15f, bold = true).apply {
             setTextColor(Color.BLACK)
-            background = BtUi.rounded(BtUi.GREEN, BtUi.dp(root.context, 16).toFloat())
+            background = BtUi.rounded(BtUi.ACCENT, BtUi.dp(root.context, 16).toFloat())
             setPadding(BtUi.dp(root.context, 14), BtUi.dp(root.context, 6), BtUi.dp(root.context, 14), BtUi.dp(root.context, 6))
             visibility = View.GONE
         }
         val loading = ProgressBar(root.context)
+        val progress = ProgressBar(root.context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(BtUi.ACCENT)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+        }
     }
 
     private inner class PageAdapter : RecyclerView.Adapter<PageHolder>() {
@@ -349,6 +370,7 @@ class ShortsFragment : BaseFragment() {
             sideBtn(R.drawable.ic_comment, "댓글") { openFull(h.bindingAdapterPosition) }
             root.addView(side, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.BOTTOM))
             root.side = side
+            root.addView(h.progress, FrameLayout.LayoutParams(MATCH_PARENT, BtUi.dp(c, 4), Gravity.BOTTOM))
             root.addView(h.speedBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = BtUi.dp(c, 24)
             })

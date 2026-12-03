@@ -11,7 +11,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * 백튜브: 유튜브 뮤직 '새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
+ * 귤튜브: 유튜브 뮤직 '새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
  * 지역은 기기 설정 그대로 보낸다(우회하지 않음). 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
  * 서버가 'Premium 전용' 안내를 돌려주므로 그 사실을 그대로 보여 준다.
  */

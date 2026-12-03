@@ -19,9 +19,10 @@ import androidx.annotation.DrawableRes
 import org.schabi.newpipe.R
 import org.schabi.newpipe.util.ThemeHelper
 
-/** 백튜브 화면 공통 모양 (그린 강조색, 큰 글씨, 둥근 모서리). */
+/** 귤튜브 화면 공통 모양 (귤색 강조, 큰 글씨, 둥근 모서리). */
 object BtUi {
-    const val GREEN = 0xFF2BD45E.toInt()
+    /** 귤색 강조 (로고가 귤로 바뀜, 2026-12-03) */
+    const val ACCENT = 0xFFFF9500.toInt()
 
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 

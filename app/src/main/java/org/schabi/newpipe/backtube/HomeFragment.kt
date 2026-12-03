@@ -19,7 +19,7 @@ import org.schabi.newpipe.fragments.list.kiosk.KioskFragment
 import org.schabi.newpipe.util.KioskTranslator
 import org.schabi.newpipe.util.ServiceHelper
 
-/** 백튜브 홈: 위쪽 분류 칩(라이브·음악·게임…) + 아래 목록. */
+/** 귤튜브 홈: 위쪽 분류 칩(라이브·음악·게임…) + 아래 목록. */
 class HomeFragment : BaseFragment() {
 
     private var selectedKiosk: String? = null
@@ -63,10 +63,10 @@ class HomeFragment : BaseFragment() {
                     .ifEmpty { KioskTranslator.getTranslatedKioskName(k, ctx) }
                 isCheckable = true
                 isCheckedIconVisible = false
-                // 그린튜브처럼: 고른 칩은 초록 바탕 + 검은 글씨, 나머지는 옅은 회색
+                // 그린튜브처럼: 고른 칩은 귤색 바탕 + 검은 글씨, 나머지는 옅은 회색
                 val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
                 chipBackgroundColor = android.content.res.ColorStateList(
-                    states, intArrayOf(BtUi.GREEN, 0x33808080)
+                    states, intArrayOf(BtUi.ACCENT, 0x33808080)
                 )
                 setTextColor(
                     android.content.res.ColorStateList(

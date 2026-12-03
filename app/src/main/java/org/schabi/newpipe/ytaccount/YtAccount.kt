@@ -14,7 +14,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.local.subscription.SubscriptionManager
 import java.util.concurrent.TimeUnit
 
-/** 백튜브: 구글(유튜브) 계정 연동 상태와 토큰. */
+/** 귤튜브: 구글(유튜브) 계정 연동 상태와 토큰. */
 object YtAccount {
     private const val TAG = "YtAccount"
     private const val SCOPE = "https://www.googleapis.com/auth/youtube"

@@ -506,7 +506,7 @@ public final class Player implements PlaybackListener, Listener {
             simpleExoPlayer.setPlayWhenReady(playWhenReady);
 
         } else if (intent.getBooleanExtra(RESUME_PLAYBACK, false)
-                // 백튜브: 음악 큐는 첫 곡도 예전 위치가 아니라 처음부터
+                // 귤튜브: 음악 큐는 첫 곡도 예전 위치가 아니라 처음부터
                 && !(newQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)
                 && DependentPreferenceHelper.getResumePlaybackEnabled(context)
                 // !samePlayQueue
@@ -1682,7 +1682,7 @@ public final class Player implements PlaybackListener, Listener {
 
         currentItem = item;
 
-        // 백튜브: 음악이면 '이어 듣기'용으로 지금 몇 번째 곡인지 기억
+        // 귤튜브: 음악이면 '이어 듣기'용으로 지금 몇 번째 곡인지 기억
         if (playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
             org.schabi.newpipe.backtube.MusicResume.INSTANCE.onSongChanged(context,
                     (org.schabi.newpipe.player.playqueue.MusicPlayQueue) playQueue, playQueueIndex);
@@ -1903,7 +1903,7 @@ public final class Player implements PlaybackListener, Listener {
         }
         // Save current position. It will help to restore this position once a user
         // wants to play prev or next stream from the queue
-        // 백튜브: 음악(MusicPlayQueue)은 곡을 오갈 때 늘 처음부터 → 큐 안의 위치를 기억하지 않음
+        // 귤튜브: 음악(MusicPlayQueue)은 곡을 오갈 때 늘 처음부터 → 큐 안의 위치를 기억하지 않음
         if (!(playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)) {
             playQueue.setRecovery(playQueue.getIndex(), simpleExoPlayer.getContentPosition());
         }

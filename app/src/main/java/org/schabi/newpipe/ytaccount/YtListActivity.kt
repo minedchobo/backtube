@@ -20,7 +20,7 @@ import org.schabi.newpipe.backtube.BtUi
 import org.schabi.newpipe.util.ThemeHelper
 import org.schabi.newpipe.util.image.CoilHelper
 
-/** 백튜브: 계정의 좋아요 동영상 / 재생목록 / 재생목록 안 동영상 목록 (그린튜브 모양). */
+/** 귤튜브: 계정의 좋아요 동영상 / 재생목록 / 재생목록 안 동영상 목록 (그린튜브 모양). */
 class YtListActivity : AppCompatActivity() {
 
     private sealed class Row {

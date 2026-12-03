@@ -23,7 +23,7 @@ import org.schabi.newpipe.ytaccount.YtApi
 import org.schabi.newpipe.ytaccount.YtListActivity
 
 /**
- * 백튜브 '음악' 탭: 이어 듣기 카드 + 섞어 듣기 스위치 + 내 재생목록 타일.
+ * 귤튜브 '음악' 탭: 이어 듣기 카드 + 섞어 듣기 스위치 + 내 재생목록 타일.
  * 타일을 누르면 일반 플레이어로 재생(뮤비 보임), 꾹 누르면 곡 목록.
  */
 class MusicFragment : BaseFragment() {
@@ -103,7 +103,7 @@ class MusicFragment : BaseFragment() {
         page = i
         pills.forEachIndexed { n, t ->
             val on = n == i
-            t.background = BtUi.rounded(if (on) BtUi.GREEN else 0x33808080, dp(22).toFloat())
+            t.background = BtUi.rounded(if (on) BtUi.ACCENT else 0x33808080, dp(22).toFloat())
             t.setTextColor(if (on) Color.BLACK else BtUi.textColor(requireContext()))
         }
         mine.visibility = if (i == 0) View.VISIBLE else View.GONE
@@ -145,7 +145,7 @@ class MusicFragment : BaseFragment() {
                     setPadding(dp(20), dp(20), dp(20), dp(20))
                     background = BtUi.rounded(0x22808080, dp(18).toFloat())
                 }
-                card.addView(BtUi.icon(c, R.drawable.ic_music_note, 40, BtUi.GREEN))
+                card.addView(BtUi.icon(c, R.drawable.ic_music_note, 40, BtUi.ACCENT))
                 card.addView(BtUi.text(c, "이 지역에서는 지원되지 않아요", 19f, bold = true).apply { setPadding(0, dp(12), 0, dp(6)) })
                 card.addView(BtUi.text(
                     c,
@@ -234,7 +234,7 @@ class MusicFragment : BaseFragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(12), dp(16), dp(12))
-            background = BtUi.rounded(0x332BD45E, dp(18).toFloat())
+            background = BtUi.rounded(0x33FF9500, dp(18).toFloat())
         }
         val (box, img, _) = BtUi.thumbBox(c, 120, playlist = false)
         CoilHelper.loadThumbnail(img, s.songs[s.index].thumbnail ?: s.thumb)
@@ -247,7 +247,7 @@ class MusicFragment : BaseFragment() {
         card.addView(ImageView(c).apply {
             setImageResource(R.drawable.ic_play_arrow)
             imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
-            background = BtUi.rounded(BtUi.GREEN, dp(26).toFloat())
+            background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }, LinearLayout.LayoutParams(dp(52), dp(52)))
         BtUi.clickable(card) { MusicResume.resume(c) }
@@ -267,11 +267,13 @@ class MusicFragment : BaseFragment() {
         val btn = BtUi.text(c, "구글 계정으로 로그인", 18f, bold = true).apply {
             gravity = Gravity.CENTER
             setTextColor(Color.BLACK)
-            background = BtUi.rounded(BtUi.GREEN, dp(28).toFloat())
+            background = BtUi.rounded(BtUi.ACCENT, dp(28).toFloat())
             minHeight = dp(56)
         }
         BtUi.clickable(btn) { AccountActivity.open(requireActivity()) }
-        body.addView(btn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+        // 넓은 화면에서 버튼이 끝까지 늘어나지 않게
+        val w = minOf(resources.configuration.screenWidthDp - 36, 480)
+        body.addView(btn, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT).apply {
             setMargins(dp(18), 0, dp(18), 0)
         })
     }
@@ -344,7 +346,7 @@ class MusicFragment : BaseFragment() {
         if (p == null) {
             img.setImageResource(R.drawable.ic_thumb_up)
             img.scaleType = ImageView.ScaleType.CENTER
-            img.imageTintList = android.content.res.ColorStateList.valueOf(BtUi.GREEN)
+            img.imageTintList = android.content.res.ColorStateList.valueOf(BtUi.ACCENT)
         } else {
             CoilHelper.loadThumbnail(img, p.thumbnail)
         }
@@ -352,7 +354,7 @@ class MusicFragment : BaseFragment() {
         square.addView(ImageView(c).apply {
             setImageResource(R.drawable.ic_play_arrow)
             imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
-            background = BtUi.rounded(BtUi.GREEN, dp(20).toFloat())
+            background = BtUi.rounded(BtUi.ACCENT, dp(20).toFloat())
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }, android.widget.FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.BOTTOM).apply {
             setMargins(0, 0, dp(8), dp(8))

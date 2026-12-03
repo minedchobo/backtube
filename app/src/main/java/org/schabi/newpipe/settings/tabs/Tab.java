@@ -186,7 +186,7 @@ public abstract class Tab {
         }
     }
 
-    /** 백튜브: 분류 칩이 있는 홈. */
+    /** 귤튜브: 분류 칩이 있는 홈. */
     public static class HomeTab extends Tab {
         public static final int ID = 100;
 
@@ -212,7 +212,7 @@ public abstract class Tab {
         }
     }
 
-    /** 백튜브: Shorts (세로로 넘기기, 가장자리 꾹 = 2배속). */
+    /** 귤튜브: Shorts (세로로 넘기기, 가장자리 꾹 = 2배속). */
     public static class ShortsTab extends Tab {
         public static final int ID = 103;
 
@@ -238,7 +238,7 @@ public abstract class Tab {
         }
     }
 
-    /** 백튜브: 음악 (내 재생목록 + 이어 듣기 + 유튜브 뮤직 새 릴리스·차트). */
+    /** 귤튜브: 음악 (내 재생목록 + 이어 듣기 + 유튜브 뮤직 새 릴리스·차트). */
     public static class MusicTab extends Tab {
         public static final int ID = 102;
 
@@ -264,7 +264,7 @@ public abstract class Tab {
         }
     }
 
-    /** 백튜브: 보관함. */
+    /** 귤튜브: 보관함. */
     public static class LibraryTab extends Tab {
         public static final int ID = 101;
 

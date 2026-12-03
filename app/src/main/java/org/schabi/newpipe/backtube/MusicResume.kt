@@ -11,7 +11,7 @@ import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.ytaccount.YtApi
 
 /**
- * 백튜브 음악 듣기:
+ * 귤튜브 음악 듣기:
  *  - 재생목록을 일반 플레이어로 재생(뮤비 보임, 앱 나가면 소리만). 곡은 늘 처음부터.
  *  - 마지막으로 듣던 재생목록과 '몇 번째 곡'만 기억 → 이어 듣기 (그 곡도 처음부터).
  */

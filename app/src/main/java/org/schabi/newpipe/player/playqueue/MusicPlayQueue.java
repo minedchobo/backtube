@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 백튜브: 음악 재생목록용 큐. 곡을 오가도 늘 처음(0:00)부터 재생하고(Player.saveStreamProgressState),
+ * 귤튜브: 음악 재생목록용 큐. 곡을 오가도 늘 처음(0:00)부터 재생하고(Player.saveStreamProgressState),
  * 몇 번째 곡인지는 '이어 듣기'를 위해 기억한다(MusicResume).
  */
 public final class MusicPlayQueue extends PlayQueue {

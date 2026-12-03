@@ -15,7 +15,6 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import org.schabi.newpipe.App;
-import org.schabi.newpipe.R;
 import org.schabi.newpipe.settings.NewPipeSettings;
 
 public final class PermissionHelper {
@@ -115,20 +114,23 @@ public final class PermissionHelper {
      **/
     public static boolean checkSystemAlertWindowPermission(final Context context) {
         if (!Settings.canDrawOverlays(context)) {
-            // 백튜브: 설명 창 없이 바로 '백튜브' 항목 화면으로 (삼성 등은 package 주소를 따라감)
-            android.widget.Toast.makeText(context,
-                    "'백튜브' 스위치를 켠 뒤 뒤로 가기를 눌러 주세요",
-                    android.widget.Toast.LENGTH_LONG).show();
-            final Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + context.getPackageName()));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try {
-                context.startActivity(i);
-            } catch (final ActivityNotFoundException e) {
+            // 귤튜브: 바로 '귤튜브' 한 줄짜리 권한 화면으로 (안 되면 전체 목록)
+            Toast.makeText(context,
+                    "'권한 허용'을 켠 뒤 뒤로 가기를 눌러 주세요",
+                    Toast.LENGTH_LONG).show();
+            final Uri pkg = Uri.parse("package:" + context.getPackageName());
+            final Intent[] tries = {
+                    new Intent("android.settings.MANAGE_APP_OVERLAY_PERMISSION", pkg),
+                    new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
+                            // 목록 화면이면 귤튜브 줄로 스크롤해 강조 (삼성 등)
+                            .putExtra(":settings:fragment_args_key", context.getPackageName()),
+                    new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)};
+            for (final Intent i : tries) {
                 try {
-                    context.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                } catch (final ActivityNotFoundException ignored) {
+                    context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    break;
+                } catch (final ActivityNotFoundException | SecurityException ignored) {
+                    // 다음 방법
                 }
             }
             return false;
@@ -150,8 +152,7 @@ public final class PermissionHelper {
         if (checkSystemAlertWindowPermission(context)) {
             return true;
         } else {
-            Toast.makeText(context, R.string.msg_popup_permission, Toast.LENGTH_LONG).show();
-            return false;
+            return false; // 안내는 위에서 한 번만
         }
     }
 }

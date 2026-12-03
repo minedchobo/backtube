@@ -208,7 +208,7 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
                 final Tab tab = tabsList.get(i);
                 tabToSet.setIcon(tab.getTabIconRes(requireContext()));
                 tabToSet.setContentDescription(tab.getTabName(requireContext()));
-                // 백튜브: 아래 탭에 글자도 보이게 (피드 탭은 '구독')
+                // 귤튜브: 아래 탭에 글자도 보이게 (피드 탭은 '구독')
                 tabToSet.setText(tab instanceof Tab.FeedTab ? "구독" : tab.getTabName(requireContext()));
             }
         }
@@ -248,8 +248,8 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
         tabLayout.setBackgroundColor(ThemeHelper.resolveColorFromAttr(requireContext(),
                 bottom ? android.R.attr.windowBackground : R.attr.colorPrimary));
 
-        // 백튜브: 그린튜브처럼 고른 탭만 초록색, 나머지는 회색 (밑줄 없음)
-        final int green = org.schabi.newpipe.backtube.BtUi.GREEN;
+        // 귤튜브: 그린튜브처럼 고른 탭만 귤색, 나머지는 회색 (밑줄 없음)
+        final int green = org.schabi.newpipe.backtube.BtUi.ACCENT;
         final int idle = bottom ? 0xFF9E9E9E : 0xCCFFFFFF;
         final ColorStateList tint = new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_selected}, new int[]{}},

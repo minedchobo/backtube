@@ -42,7 +42,7 @@ configure<ApplicationExtension> {
 
     defaultConfig {
         applicationId = "com.mabu.backtube"
-        resValue("string", "app_name", "백튜브")
+        resValue("string", "app_name", "귤튜브")
         minSdk {
             version = release(NEWPIPE_VERSION_SDK_MIN)
         }
@@ -50,7 +50,7 @@ configure<ApplicationExtension> {
             version = release(NEWPIPE_VERSION_SDK_TARGET)
         }
 
-        // 백튜브 자체 버전 (업데이트할 때마다 올린다)
+        // 귤튜브 자체 버전 (업데이트할 때마다 올린다)
         versionCode = 2004
         versionName = "1.1.0"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
@@ -283,7 +283,7 @@ dependencies {
 
     // HTTP client
     implementation(libs.squareup.okhttp)
-    implementation("com.google.android.gms:play-services-auth:21.3.0") // 백튜브: 구글 계정 연동
+    implementation("com.google.android.gms:play-services-auth:21.3.0") // 귤튜브: 구글 계정 연동
     implementation(libs.squareup.okhttp.brotli)
 
     // Media player

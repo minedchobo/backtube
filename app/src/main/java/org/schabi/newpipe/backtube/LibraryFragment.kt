@@ -24,7 +24,7 @@ import org.schabi.newpipe.ytaccount.YtApi
 import org.schabi.newpipe.ytaccount.YtListActivity
 
 /**
- * 백튜브 보관함 (그린튜브 '도서관' 모양):
+ * 귤튜브 보관함 (그린튜브 '도서관' 모양):
  * 계정 머리말 → 최근 본 동영상(가로 줄) → 기록·좋아요·다운로드… → 내 재생목록 → 설정
  */
 class LibraryFragment : BaseFragment() {

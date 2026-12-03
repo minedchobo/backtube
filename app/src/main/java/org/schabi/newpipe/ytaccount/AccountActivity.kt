@@ -25,7 +25,7 @@ import org.schabi.newpipe.backtube.BtUi
 import org.schabi.newpipe.util.ThemeHelper
 import org.schabi.newpipe.util.image.CoilHelper
 
-/** 백튜브: 유튜브 계정 화면 (로그인 / 채널 바꾸기 / 구독 가져오기 / 좋아요 / 재생목록). */
+/** 귤튜브: 유튜브 계정 화면 (로그인 / 채널 바꾸기 / 구독 가져오기 / 좋아요 / 재생목록). */
 class AccountActivity : AppCompatActivity() {
 
     private lateinit var avatar: ImageView
@@ -89,12 +89,15 @@ class AccountActivity : AppCompatActivity() {
         loginBtn = BtUi.text(c, "구글 계정으로 로그인", 18f, bold = true).apply {
             gravity = Gravity.CENTER
             setTextColor(Color.BLACK)
-            background = BtUi.rounded(BtUi.GREEN, dp(28).toFloat())
+            background = BtUi.rounded(BtUi.ACCENT, dp(28).toFloat())
             minHeight = dp(56)
         }
         BtUi.clickable(loginBtn) { if (!busy) login() }
-        root.addView(loginBtn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+        root.addView(loginBtn, LinearLayout.LayoutParams(
+            dp(minOf(resources.configuration.screenWidthDp - 48, 480)), WRAP_CONTENT
+        ).apply {
             setMargins(dp(24), dp(24), dp(24), 0)
+            gravity = Gravity.CENTER_HORIZONTAL
         })
 
         // 로그인 후 메뉴

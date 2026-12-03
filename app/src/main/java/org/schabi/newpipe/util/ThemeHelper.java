@@ -374,7 +374,7 @@ public final class ThemeHelper {
         } else {
             // Auto mode - evaluate whether to use Grid based on screen real estate.
             final Configuration configuration = context.getResources().getConfiguration();
-            // 백튜브: 태블릿(가로 600dp 이상)·가로 화면은 여러 칸 그리드, 폰은 큰 카드
+            // 귤튜브: 태블릿(가로 600dp 이상)·가로 화면은 여러 칸 그리드, 폰은 큰 카드
             final boolean useGrid = configuration.smallestScreenWidthDp >= 600
                     || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE;
             if (useGrid) {

@@ -1,4 +1,4 @@
-# 백튜브 (BackTube)
+# 귤튜브 (GyulTube, 옛 이름 귤튜브)
 
 화면을 꺼도 계속 재생되는 유튜브 앱. [NewPipe](https://github.com/TeamNewPipe/NewPipe) v0.29.3 을 바탕으로 만들었으며, NewPipe 와 같은 GPLv3 라이선스를 따른다.
 
