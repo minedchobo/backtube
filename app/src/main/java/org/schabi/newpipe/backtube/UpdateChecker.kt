@@ -44,7 +44,7 @@ object UpdateChecker {
     fun checkOnLaunch(activity: Activity) {
         Thread {
             try {
-                val text = http.newCall(Request.Builder().url(VERSION_URL).build()).execute().use {
+                val text = http.newCall(Request.Builder().url(VERSION_URL + "?t=" + System.currentTimeMillis()).header("Cache-Control", "no-cache").build()).execute().use {
                     if (!it.isSuccessful) return@Thread
                     it.body.string()
                 }

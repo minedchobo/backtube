@@ -15,4 +15,6 @@
 1. `app/build.gradle.kts` 의 `versionCode`(+1)·`versionName` 올리기
 2. `gradlew :app:assembleRelease`
 3. 새 Release 에 `BackTube.apk` 와 `version.json` 을 올린다
-   (`{"versionCode":N,"versionName":"x.y.z","apk":"https://github.com/minedchobo/backtube/releases/latest/download/BackTube.apk","notes":"…"}`)
+   (`{"versionCode":N,"versionName":"x.y.z","apk":"https://github.com/minedchobo/backtube/releases/download/vX.Y.Z/BackTube.apk","notes":"…"}`)
+   - apk 주소는 꼭 **태그 주소**(download/vX.Y.Z/)로. latest 주소는 GitHub 가 몇 분 캐시해서 옛 파일이 받아질 수 있음
+   - 몇 버전을 건너뛴 사용자도 항상 latest 의 version.json 을 보므로 최신으로 바로 올라감
