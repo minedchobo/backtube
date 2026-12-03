@@ -1,0 +1,173 @@
+package org.schabi.newpipe.ytaccount
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/** YouTube Data API v3 (로그인 토큰 사용). 모든 함수는 백그라운드 스레드에서 호출. */
+class YtApi(private val token: String) {
+
+    data class Sub(val channelId: String, val title: String, val description: String?, val thumbnail: String?)
+    data class Playlist(val id: String, val title: String, val count: Int, val thumbnail: String?)
+    data class Video(val id: String, val title: String, val channel: String?, val thumbnail: String?) {
+        val url get() = "https://www.youtube.com/watch?v=$id"
+
+        fun toStreamInfoItem(): StreamInfoItem {
+            val item = StreamInfoItem(YtAccount.youtubeServiceId, url, title, StreamType.VIDEO_STREAM)
+            item.uploaderName = channel
+            if (thumbnail != null) {
+                item.thumbnails = listOf(
+                    Image(thumbnail, Image.HEIGHT_UNKNOWN, Image.WIDTH_UNKNOWN, Image.ResolutionLevel.UNKNOWN)
+                )
+            }
+            return item
+        }
+    }
+
+    private fun call(method: String, path: String, body: String? = null): JSONObject {
+        val b = Request.Builder()
+            .url("$BASE/$path")
+            .header("Authorization", "Bearer $token")
+        when (method) {
+            "POST" -> b.post((body ?: "{}").toRequestBody("application/json".toMediaType()))
+            "DELETE" -> b.delete()
+            else -> b.get()
+        }
+        http.newCall(b.build()).execute().use { res ->
+            val text = res.body.string()
+            if (!res.isSuccessful) {
+                val msg = runCatching {
+                    JSONObject(text).getJSONObject("error").getString("message")
+                }.getOrDefault(text.take(200))
+                throw IOException("HTTP ${res.code}: $msg")
+            }
+            return if (text.isBlank()) JSONObject() else JSONObject(text)
+        }
+    }
+
+    /** pageToken 을 따라가며 items 를 모은다. */
+    private fun paged(path: String, limit: Int, each: (JSONObject) -> Unit) {
+        var pageToken: String? = null
+        var n = 0
+        do {
+            val sep = if (path.contains('?')) '&' else '?'
+            val p = path + sep + "maxResults=50" + (pageToken?.let { "&pageToken=" + enc(it) } ?: "")
+            val json = call("GET", p)
+            val items = json.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    each(items.getJSONObject(i))
+                    if (++n >= limit) return
+                }
+            }
+            pageToken = json.optString("nextPageToken").ifEmpty { null }
+        } while (pageToken != null)
+    }
+
+    fun myChannelTitle(): String {
+        val items = call("GET", "channels?part=snippet&mine=true").optJSONArray("items")
+        return items?.optJSONObject(0)?.getJSONObject("snippet")?.optString("title")
+            ?.ifEmpty { null } ?: "(채널 없음)"
+    }
+
+    fun subscriptions(): List<Sub> {
+        val out = ArrayList<Sub>()
+        paged("subscriptions?part=snippet&mine=true&order=alphabetical", 5000) { it ->
+            val s = it.getJSONObject("snippet")
+            val id = s.optJSONObject("resourceId")?.optString("channelId").orEmpty()
+            if (id.isNotEmpty()) {
+                out += Sub(id, s.optString("title"), s.optString("description"), thumb(s))
+            }
+        }
+        return out
+    }
+
+    fun playlists(): List<Playlist> {
+        val out = ArrayList<Playlist>()
+        paged("playlists?part=snippet,contentDetails&mine=true", 1000) {
+            val s = it.getJSONObject("snippet")
+            val count = it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0
+            out += Playlist(it.getString("id"), s.optString("title"), count, thumb(s))
+        }
+        return out
+    }
+
+    fun playlistVideos(playlistId: String): List<Video> {
+        val out = ArrayList<Video>()
+        paged("playlistItems?part=snippet&playlistId=" + enc(playlistId), 1000) {
+            val s = it.getJSONObject("snippet")
+            val vid = s.optJSONObject("resourceId")?.optString("videoId").orEmpty()
+            val t = thumb(s)
+            // 삭제·비공개 영상은 썸네일이 없다
+            if (vid.isNotEmpty() && t != null) {
+                out += Video(vid, s.optString("title"), s.optString("videoOwnerChannelTitle").ifEmpty { null }, t)
+            }
+        }
+        return out
+    }
+
+    fun likedVideos(): List<Video> {
+        val out = ArrayList<Video>()
+        paged("videos?part=snippet&myRating=like", 1000) {
+            val s = it.getJSONObject("snippet")
+            out += Video(it.getString("id"), s.optString("title"), s.optString("channelTitle"), thumb(s))
+        }
+        return out
+    }
+
+    fun subscribe(channelId: String) {
+        val body = JSONObject().put(
+            "snippet",
+            JSONObject().put(
+                "resourceId",
+                JSONObject().put("kind", "youtube#channel").put("channelId", channelId)
+            )
+        )
+        try {
+            call("POST", "subscriptions?part=snippet", body.toString())
+        } catch (e: IOException) {
+            // 이미 구독 중이면 무시
+            if (e.message?.contains("subscriptionDuplicate", true) != true &&
+                e.message?.contains("already", true) != true
+            ) throw e
+        }
+    }
+
+    fun unsubscribe(channelId: String) {
+        val items = call("GET", "subscriptions?part=id&mine=true&forChannelId=" + enc(channelId))
+            .optJSONArray("items") ?: return
+        for (i in 0 until items.length()) {
+            call("DELETE", "subscriptions?id=" + enc(items.getJSONObject(i).getString("id")))
+        }
+    }
+
+    companion object {
+        private const val BASE = "https://www.googleapis.com/youtube/v3"
+        private val http = OkHttpClient.Builder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+        private val CHANNEL_ID = Regex("/channel/(UC[\\w-]{10,})")
+
+        fun channelUrl(id: String) = "https://www.youtube.com/channel/$id"
+        fun channelIdFromUrl(url: String?): String? =
+            url?.let { CHANNEL_ID.find(it)?.groupValues?.get(1) }
+
+        private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+        private fun thumb(snippet: JSONObject): String? {
+            val t = snippet.optJSONObject("thumbnails") ?: return null
+            for (k in listOf("medium", "high", "default")) {
+                t.optJSONObject(k)?.optString("url")?.ifEmpty { null }?.let { return it }
+            }
+            return null
+        }
+    }
+}

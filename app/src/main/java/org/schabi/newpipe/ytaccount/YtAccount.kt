@@ -1,0 +1,91 @@
+package org.schabi.newpipe.ytaccount
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
+import org.schabi.newpipe.database.subscription.SubscriptionEntity
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.local.subscription.SubscriptionManager
+import java.util.concurrent.TimeUnit
+
+/** 백튜브: 구글(유튜브) 계정 연동 상태와 토큰. */
+object YtAccount {
+    private const val TAG = "YtAccount"
+    private const val SCOPE = "https://www.googleapis.com/auth/youtube"
+    private const val PREFS = "yt_account"
+
+    val youtubeServiceId: Int get() = ServiceList.YouTube.serviceId
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isLoggedIn(c: Context) = prefs(c).getBoolean("logged_in", false)
+    fun channelTitle(c: Context): String? = prefs(c).getString("channel_title", null)
+
+    fun saveLogin(c: Context, title: String) =
+        prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title).apply()
+
+    fun logout(c: Context) = prefs(c).edit().clear().apply()
+
+    fun request(): AuthorizationRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(SCOPE)))
+        .build()
+
+    /** 백그라운드 스레드에서만 호출. 이미 허락받은 경우 화면 없이 새 토큰을 받는다. */
+    fun tokenBlocking(c: Context): String? {
+        if (!isLoggedIn(c)) return null
+        val r = Tasks.await(
+            Identity.getAuthorizationClient(c.applicationContext).authorize(request()),
+            20, TimeUnit.SECONDS
+        )
+        return if (r.hasResolution()) null else r.accessToken
+    }
+
+    /** 계정 구독 → 앱 구독 목록에 없는 것만 추가. 추가한 개수 반환. (백그라운드 스레드) */
+    fun importSubscriptions(c: Context, api: YtApi): Int {
+        val manager = SubscriptionManager(c)
+        val existing = manager.subscriptionTable().getAll().blockingFirst()
+            .filter { it.serviceId == youtubeServiceId }
+            .mapNotNull { YtApi.channelIdFromUrl(it.url) }
+            .toHashSet()
+        var added = 0
+        for (s in api.subscriptions()) {
+            if (s.channelId in existing) continue
+            val e = SubscriptionEntity(
+                serviceId = youtubeServiceId,
+                url = YtApi.channelUrl(s.channelId),
+                name = s.title,
+                avatarUrl = s.thumbnail,
+                description = s.description
+            )
+            manager.subscriptionTable().insert(e)
+            added++
+        }
+        return added
+    }
+
+    /** 앱에서 구독/구독취소를 누르면 계정에도 반영 (로그인했을 때만, 조용히 백그라운드). */
+    fun pushSubscription(context: Context, serviceId: Int, url: String?, subscribe: Boolean) {
+        val c = context.applicationContext
+        if (!isLoggedIn(c) || serviceId != youtubeServiceId) return
+        val channelId = YtApi.channelIdFromUrl(url) ?: return
+        Thread {
+            try {
+                val token = tokenBlocking(c) ?: return@Thread
+                val api = YtApi(token)
+                if (subscribe) api.subscribe(channelId) else api.unsubscribe(channelId)
+            } catch (e: Exception) {
+                Log.w(TAG, "pushSubscription failed", e)
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(c, "유튜브 계정에 구독 반영 실패: ${e.message}", Toast.LENGTH_LONG)
+                        .show()
+                }
+            }
+        }.start()
+    }
+}
