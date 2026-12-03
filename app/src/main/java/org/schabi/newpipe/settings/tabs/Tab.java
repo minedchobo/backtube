@@ -168,7 +168,8 @@ public abstract class Tab {
         FEEDGROUP(new FeedGroupTab()),
         HOME(new HomeTab()),
         LIBRARY(new LibraryTab()),
-        MUSIC(new MusicTab());
+        MUSIC(new MusicTab()),
+        SHORTS(new ShortsTab());
 
         private final Tab tab;
 
@@ -211,7 +212,33 @@ public abstract class Tab {
         }
     }
 
-    /** 백튜브: 음악 (내 재생목록을 소리만으로 듣기 + 이어 듣기). */
+    /** 백튜브: Shorts (세로로 넘기기, 가장자리 꾹 = 2배속). */
+    public static class ShortsTab extends Tab {
+        public static final int ID = 103;
+
+        @Override
+        public int getTabId() {
+            return ID;
+        }
+
+        @Override
+        public String getTabName(final Context context) {
+            return "쇼츠";
+        }
+
+        @DrawableRes
+        @Override
+        public int getTabIconRes(final Context context) {
+            return R.drawable.ic_shorts;
+        }
+
+        @Override
+        public Fragment getFragment(final Context context) {
+            return new org.schabi.newpipe.backtube.ShortsFragment();
+        }
+    }
+
+    /** 백튜브: 음악 (내 재생목록 + 이어 듣기 + 유튜브 뮤직 새 릴리스·차트). */
     public static class MusicTab extends Tab {
         public static final int ID = 102;
 

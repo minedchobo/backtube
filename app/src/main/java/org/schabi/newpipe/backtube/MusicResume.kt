@@ -12,7 +12,7 @@ import org.schabi.newpipe.ytaccount.YtApi
 
 /**
  * 백튜브 음악 듣기:
- *  - 재생목록을 '소리만'(백그라운드 플레이어)으로 재생. 곡은 늘 처음부터.
+ *  - 재생목록을 일반 플레이어로 재생(뮤비 보임, 앱 나가면 소리만). 곡은 늘 처음부터.
  *  - 마지막으로 듣던 재생목록과 '몇 번째 곡'만 기억 → 이어 듣기 (그 곡도 처음부터).
  */
 object MusicResume {
@@ -26,15 +26,18 @@ object MusicResume {
     fun setShuffle(c: Context, on: Boolean) = prefs(c).edit().putBoolean("shuffle", on).apply()
 
     /** 재생목록을 소리만으로 처음부터(또는 섞어서) 재생하고 이어 듣기용으로 저장. */
-    fun play(c: Context, key: String, title: String, thumb: String?, songs: List<YtApi.Video>, start: Int = 0) {
+    fun play(
+        c: Context, key: String, title: String, thumb: String?, songs: List<YtApi.Video>,
+        start: Int = 0, background: Boolean = false, shuffle: Boolean = shuffleOn(c)
+    ) {
         if (songs.isEmpty()) {
             Toast.makeText(c, "재생할 곡이 없어요.", Toast.LENGTH_SHORT).show()
             return
         }
-        val order = if (shuffleOn(c)) songs.shuffled() else songs
-        val first = if (shuffleOn(c)) 0 else start.coerceIn(0, order.size - 1)
+        val order = if (shuffle) songs.shuffled() else songs
+        val first = if (shuffle) 0 else start.coerceIn(0, order.size - 1)
         save(c, key, title, thumb, order, first)
-        start(c, key, order, first)
+        start(c, key, order, first, background)
     }
 
     /** 마지막으로 듣던 재생목록을 그 곡부터 이어서. 없으면 false. */
@@ -44,10 +47,15 @@ object MusicResume {
         return true
     }
 
-    private fun start(c: Context, key: String, songs: List<YtApi.Video>, index: Int) {
+    private fun start(c: Context, key: String, songs: List<YtApi.Video>, index: Int, background: Boolean = false) {
         val queue = MusicPlayQueue(songs.map { it.toStreamInfoItem() }, index, key)
-        // resumePlayback=false: 첫 곡도 예전 위치가 아니라 처음부터
-        NavigationHelper.playOnBackgroundPlayer(c, queue, false)
+        if (background) {
+            NavigationHelper.playOnBackgroundPlayer(c, queue, false)
+            return
+        }
+        // 뮤비도 보이게 일반 플레이어로. 앱을 나가거나 화면을 끄면 소리만 계속(기본 설정).
+        // 곡은 늘 처음부터 (Player 가 MusicPlayQueue 는 이어보기 안 함)
+        NavigationHelper.playOnMainPlayer(c, queue, false)
     }
 
     /** Player 가 곡이 바뀔 때 부른다. */

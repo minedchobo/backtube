@@ -24,7 +24,7 @@ import org.schabi.newpipe.ytaccount.YtListActivity
 
 /**
  * 백튜브 '음악' 탭: 이어 듣기 카드 + 섞어 듣기 스위치 + 내 재생목록 타일.
- * 타일을 누르면 소리만(화면 꺼도 계속) 재생, 꾹 누르면 곡 목록.
+ * 타일을 누르면 일반 플레이어로 재생(뮤비 보임), 꾹 누르면 곡 목록.
  */
 class MusicFragment : BaseFragment() {
 
@@ -32,15 +32,40 @@ class MusicFragment : BaseFragment() {
     private lateinit var body: LinearLayout
     private var shownFor: String? = null
     private var busy = false
+    private lateinit var mine: LinearLayout
+    private lateinit var ytm: LinearLayout
+    private var page = 0
+    private val ytmCache = HashMap<String, YtMusic.Result>()
 
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val c = requireContext()
-        val root = LinearLayout(c).apply {
+        val outer = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(32))
         }
+        // 위쪽: [내 음악 | 새 릴리스 | 차트]
+        val tabs = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+        }
+        val names = listOf("내 음악", "새 릴리스", "차트")
+        val pills = names.mapIndexed { i, n ->
+            BtUi.text(c, n, 16f, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                BtUi.clickable(this) { selectPage(i) }
+            }
+        }
+        pills.forEach { tabs.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) }) }
+        this.pills = pills
+        outer.addView(tabs)
+        val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        mine = root
+        outer.addView(root)
+        ytm = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        outer.addView(ytm)
         resumeBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         root.addView(resumeBox)
 
@@ -62,13 +87,128 @@ class MusicFragment : BaseFragment() {
         root.addView(shuffleRow)
 
         root.addView(BtUi.section(c, "내 재생목록"))
-        root.addView(BtUi.text(c, "누르면 소리만 재생돼요 (화면을 꺼도 계속) · 꾹 누르면 곡 목록", 14f, alpha = 0.6f).apply {
+        root.addView(BtUi.text(c, "누르면 처음 곡부터 재생 (앱을 나가도 소리는 계속) · 꾹 누르면 곡 목록", 14f, alpha = 0.6f).apply {
             setPadding(dp(18), 0, dp(18), dp(8))
         })
         body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body)
 
-        return ScrollView(c).apply { addView(BtUi.centered(c, root, maxDp = 1100, wrapHeight = true)) }
+        selectPage(page)
+        return ScrollView(c).apply { addView(BtUi.centered(c, outer, maxDp = 1100, wrapHeight = true)) }
+    }
+
+    private var pills: List<TextView> = emptyList()
+
+    private fun selectPage(i: Int) {
+        page = i
+        pills.forEachIndexed { n, t ->
+            val on = n == i
+            t.background = BtUi.rounded(if (on) BtUi.GREEN else 0x33808080, dp(22).toFloat())
+            t.setTextColor(if (on) Color.BLACK else BtUi.textColor(requireContext()))
+        }
+        mine.visibility = if (i == 0) View.VISIBLE else View.GONE
+        ytm.visibility = if (i == 0) View.GONE else View.VISIBLE
+        if (i != 0) loadYtm(if (i == 1) YtMusic.NEW_RELEASES else YtMusic.CHARTS)
+    }
+
+    // ---------- 유튜브 뮤직 (새 릴리스·차트) ----------
+
+    private fun loadYtm(id: String) {
+        val c = requireContext()
+        ytmCache[id]?.let { showYtm(it); return }
+        ytm.removeAllViews()
+        ytm.addView(BtUi.text(c, "불러오는 중…", 15f, alpha = 0.6f).apply { setPadding(dp(18), dp(8), dp(18), dp(8)) })
+        val app = c.applicationContext
+        Thread {
+            val r = runCatching { YtMusic.browse(app, id) }
+            view?.post {
+                if (!isAdded) return@post
+                r.onSuccess { ytmCache[id] = it; if (page != 0) showYtm(it) }
+                    .onFailure {
+                        ytm.removeAllViews()
+                        ytm.addView(BtUi.text(c, "불러오지 못했어요: ${it.message}", 15f, alpha = 0.7f).apply {
+                            setPadding(dp(18), dp(8), dp(18), dp(8))
+                        })
+                    }
+            }
+        }.start()
+    }
+
+    private fun showYtm(r: YtMusic.Result) {
+        val c = requireContext()
+        ytm.removeAllViews()
+        when (r) {
+            is YtMusic.Result.Unavailable -> {
+                val kr = YtMusic.country(c) == "KR"
+                val card = LinearLayout(c).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(20), dp(20), dp(20))
+                    background = BtUi.rounded(0x22808080, dp(18).toFloat())
+                }
+                card.addView(BtUi.icon(c, R.drawable.ic_music_note, 40, BtUi.GREEN))
+                card.addView(BtUi.text(c, "이 지역에서는 지원되지 않아요", 19f, bold = true).apply { setPadding(0, dp(12), 0, dp(6)) })
+                card.addView(BtUi.text(
+                    c,
+                    (if (kr) "대한민국에서는 YouTube Premium을 구매해야 YouTube Music 차트·새 릴리스가 지원돼요.\n"
+                    else "현재 지역에서는 YouTube Music이 Premium 회원에게만 제공돼요.\n") +
+                        "'내 음악'의 재생목록과 홈·검색의 뮤직비디오는 그대로 들을 수 있어요.",
+                    15f, alpha = 0.8f
+                ))
+                ytm.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), dp(8), dp(14), 0) })
+            }
+            is YtMusic.Result.Ok -> {
+                if (r.sections.isEmpty()) {
+                    ytm.addView(BtUi.text(c, "아직 보여 줄 게 없어요.", 15f, alpha = 0.7f).apply { setPadding(dp(18), dp(8), dp(18), dp(8)) })
+                }
+                for (sec in r.sections) {
+                    if (sec.title.isNotBlank()) ytm.addView(BtUi.section(c, sec.title))
+                    val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
+                    sec.items.forEach { row.addView(ytmTile(it)) }
+                    ytm.addView(android.widget.HorizontalScrollView(c).apply {
+                        isHorizontalScrollBarEnabled = false
+                        addView(row)
+                    })
+                }
+            }
+        }
+    }
+
+    private fun ytmTile(it: YtMusic.Item): View {
+        val c = requireContext()
+        val w = if (resources.configuration.smallestScreenWidthDp >= 600) 190 else 150
+        val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(12).toFloat())
+            clipToOutline = true
+        }
+        CoilHelper.loadThumbnail(img, it.thumb)
+        t.addView(img, LinearLayout.LayoutParams(dp(w), dp(w)))
+        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        BtUi.clickable(t) { openYtm(it) }
+        return t
+    }
+
+    private fun openYtm(it: YtMusic.Item) {
+        val fm = requireActivity().supportFragmentManager
+        val yt = YtAccount.youtubeServiceId
+        when {
+            it.videoId != null -> MusicResume.play(
+                requireContext(), "ytm:" + it.videoId, it.title, it.thumb,
+                listOf(YtApi.Video(it.videoId, it.title, it.subtitle, it.thumb)), shuffle = false
+            )
+            it.playlistId != null -> org.schabi.newpipe.util.NavigationHelper.openPlaylistFragment(
+                fm, yt, "https://www.youtube.com/playlist?list=" + it.playlistId, it.title
+            )
+            it.browseId?.startsWith("VL") == true -> org.schabi.newpipe.util.NavigationHelper.openPlaylistFragment(
+                fm, yt, "https://www.youtube.com/playlist?list=" + it.browseId.removePrefix("VL"), it.title
+            )
+            it.browseId?.startsWith("UC") == true -> org.schabi.newpipe.util.NavigationHelper.openChannelFragment(
+                fm, yt, "https://www.youtube.com/channel/" + it.browseId, it.title
+            )
+            else -> Toast.makeText(requireContext(), "이 항목은 열 수 없어요.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onResume() {

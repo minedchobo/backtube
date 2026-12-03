@@ -506,6 +506,8 @@ public final class Player implements PlaybackListener, Listener {
             simpleExoPlayer.setPlayWhenReady(playWhenReady);
 
         } else if (intent.getBooleanExtra(RESUME_PLAYBACK, false)
+                // 백튜브: 음악 큐는 첫 곡도 예전 위치가 아니라 처음부터
+                && !(newQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)
                 && DependentPreferenceHelper.getResumePlaybackEnabled(context)
                 // !samePlayQueue
                 && (playQueue == null || !playQueue.equalStreamsAndIndex(newQueue))

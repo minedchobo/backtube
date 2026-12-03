@@ -1,0 +1,170 @@
+package org.schabi.newpipe.backtube
+
+import android.content.Context
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * 백튜브: 유튜브 뮤직 '새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
+ * 지역은 기기 설정 그대로 보낸다(우회하지 않음). 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
+ * 서버가 'Premium 전용' 안내를 돌려주므로 그 사실을 그대로 보여 준다.
+ */
+object YtMusic {
+    const val NEW_RELEASES = "FEmusic_new_releases_albums"
+    const val CHARTS = "FEmusic_charts"
+
+    data class Item(
+        val title: String, val subtitle: String, val thumb: String?,
+        val videoId: String?, val playlistId: String?, val browseId: String?
+    )
+    data class Section(val title: String, val items: List<Item>)
+    sealed class Result {
+        data class Ok(val sections: List<Section>) : Result()
+        data class Unavailable(val serverMessage: String) : Result()
+    }
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+
+    /** 기기 지역(국가) — 설정 언어의 국가, 없으면 KR. */
+    fun country(c: Context): String =
+        c.resources.configuration.locales[0].country.ifEmpty { Locale.getDefault().country }.ifEmpty { "KR" }
+
+    /** 백그라운드 스레드에서 호출. */
+    fun browse(c: Context, browseId: String): Result {
+        val body = JSONObject().put(
+            "context", JSONObject().put(
+                "client", JSONObject()
+                    .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
+                    .put("hl", "ko").put("gl", country(c))
+            )
+        ).put("browseId", browseId)
+        val req = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .header("Origin", "https://music.youtube.com")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        val json = http.newCall(req).execute().use {
+            if (!it.isSuccessful) throw IllegalStateException("유튜브 뮤직 응답 오류 (${it.code})")
+            JSONObject(it.body.string())
+        }
+        // 'Premium 전용' 같은 안내
+        findFirst(json, "messageRenderer")?.let { m ->
+            val text = runs(m.optJSONObject("text"))
+            if (m.optJSONObject("icon")?.optString("iconType") == "MUSIC_UNAVAILABLE" || text.contains("Premium")) {
+                return Result.Unavailable(text)
+            }
+        }
+        val sections = ArrayList<Section>()
+        walk(json) { key, obj ->
+            when (key) {
+                "musicCarouselShelfRenderer" -> {
+                    val h = obj.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                    val items = items(obj.optJSONArray("contents"))
+                    if (items.isNotEmpty()) sections += Section(runs(h?.optJSONObject("title")), items)
+                    true
+                }
+                "gridRenderer" -> {
+                    val h = obj.optJSONObject("header")?.optJSONObject("gridHeaderRenderer")
+                    val items = items(obj.optJSONArray("items"))
+                    if (items.isNotEmpty()) sections += Section(runs(h?.optJSONObject("title")).ifEmpty { "새 릴리스" }, items)
+                    true
+                }
+                "musicShelfRenderer" -> {
+                    val items = items(obj.optJSONArray("contents"))
+                    if (items.isNotEmpty()) sections += Section(runs(obj.optJSONObject("title")), items)
+                    true
+                }
+                else -> false
+            }
+        }
+        return Result.Ok(sections)
+    }
+
+    private fun items(arr: JSONArray?): List<Item> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Item>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            o.optJSONObject("musicTwoRowItemRenderer")?.let { r ->
+                val nav = r.optJSONObject("navigationEndpoint")
+                out += Item(
+                    runs(r.optJSONObject("title")),
+                    runs(r.optJSONObject("subtitle")),
+                    thumb(r.optJSONObject("thumbnailRenderer")),
+                    nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null },
+                    overlayPlaylist(r.optJSONObject("thumbnailOverlay"))
+                        ?: nav?.optJSONObject("watchEndpoint")?.optString("playlistId")?.ifEmpty { null },
+                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null }
+                )
+            }
+            o.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
+                val cols = r.optJSONArray("flexColumns")
+                fun col(n: Int) = runs(
+                    cols?.optJSONObject(n)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
+                )
+                val nav = r.optJSONObject("navigationEndpoint")
+                val vid = r.optJSONObject("playlistItemData")?.optString("videoId")?.ifEmpty { null }
+                    ?: findFirst(cols ?: JSONArray(), "watchEndpoint")?.optString("videoId")?.ifEmpty { null }
+                out += Item(
+                    col(0), (1 until (cols?.length() ?: 1)).map { col(it) }.filter { it.isNotBlank() }.joinToString(" · "),
+                    thumb(r.optJSONObject("thumbnail")),
+                    vid,
+                    overlayPlaylist(r.optJSONObject("overlay")),
+                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null }
+                )
+            }
+        }
+        return out.filter { it.title.isNotBlank() }
+    }
+
+    private fun overlayPlaylist(o: JSONObject?): String? {
+        val pe = o?.optJSONObject("musicItemThumbnailOverlayRenderer")?.optJSONObject("content")
+            ?.optJSONObject("musicPlayButtonRenderer")?.optJSONObject("playNavigationEndpoint") ?: return null
+        return (pe.optJSONObject("watchPlaylistEndpoint") ?: pe.optJSONObject("watchEndpoint"))
+            ?.optString("playlistId")?.ifEmpty { null }
+    }
+
+    private fun thumb(o: JSONObject?): String? {
+        val arr = o?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            ?: return null
+        if (arr.length() == 0) return null
+        return arr.optJSONObject(arr.length() - 1)?.optString("url")?.ifEmpty { null }
+    }
+
+    private fun runs(o: JSONObject?): String {
+        val r = o?.optJSONArray("runs") ?: return o?.optString("simpleText").orEmpty()
+        return (0 until r.length()).joinToString("") { r.optJSONObject(it)?.optString("text").orEmpty() }
+    }
+
+    /** 키 이름으로 처음 나오는 객체. */
+    private fun findFirst(node: Any?, key: String): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject(key)?.let { return it }
+                for (k in node.keys()) findFirst(node.opt(k), key)?.let { return it }
+            }
+            is JSONArray -> for (i in 0 until node.length()) findFirst(node.opt(i), key)?.let { return it }
+        }
+        return null
+    }
+
+    /** 트리를 돌며 visit(key, obj) 가 true 면 그 아래는 더 보지 않음. */
+    private fun walk(node: Any?, visit: (String, JSONObject) -> Boolean) {
+        when (node) {
+            is JSONObject -> for (k in node.keys()) {
+                val v = node.opt(k)
+                if (v is JSONObject && visit(k, v)) continue
+                walk(v, visit)
+            }
+            is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i), visit)
+        }
+    }
+}

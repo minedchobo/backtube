@@ -17,8 +17,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.schabi.newpipe.R
 import org.schabi.newpipe.backtube.BtUi
-import org.schabi.newpipe.player.playqueue.SinglePlayQueue
-import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.util.ThemeHelper
 import org.schabi.newpipe.util.image.CoilHelper
 
@@ -142,33 +140,25 @@ class YtListActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun videoItems() = rows.filterIsInstance<Row.Vid>().map { it.v.toStreamInfoItem() }
+    // 재생목록 곡은 모두 음악 방식: 곡은 늘 처음부터, '이어 듣기'에 기억
+    private fun songs() = rows.filterIsInstance<Row.Vid>().map { it.v }
+    private fun listKey() = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: "__liked__"
 
-    private fun playAll(background: Boolean, shuffle: Boolean = false) {
-        val items = videoItems().let { if (shuffle) it.shuffled() else it }
-        if (items.isEmpty()) return
-        val queue = SinglePlayQueue(items, 0)
-        if (background) {
-            // 소리만 듣기 = 음악 방식(곡은 늘 처음부터, 이어 듣기에 기억)
-            val songs = rows.filterIsInstance<Row.Vid>().map { it.v }
-            val key = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: "__liked__"
-            org.schabi.newpipe.backtube.MusicResume.play(this, key, title.toString(),
-                songs.firstOrNull()?.thumbnail, songs)
-        } else {
-            NavigationHelper.playOnMainPlayer(this, queue, false)
-        }
+    private fun playAll(background: Boolean, shuffle: Boolean = false, start: Int = 0) {
+        val songs = songs()
+        if (songs.isEmpty()) return
+        org.schabi.newpipe.backtube.MusicResume.play(
+            this, listKey(), title.toString(), songs.firstOrNull()?.thumbnail, songs,
+            start = start, background = background, shuffle = shuffle
+        )
     }
 
     private fun onRowClick(pos: Int) {
         if (pos !in rows.indices) return
         when (val r = rows[pos]) {
             is Row.Pl -> openPlaylist(this, r.p.id, r.p.title)
-            is Row.Vid -> {
-                // 누른 영상부터 목록 끝까지 이어서 재생
-                val items = videoItems()
-                val index = rows.filterIsInstance<Row.Vid>().indexOf(r)
-                NavigationHelper.playOnMainPlayer(this, SinglePlayQueue(items, index), false)
-            }
+            // 누른 곡부터 목록 끝까지
+            is Row.Vid -> playAll(background = false, start = songs().indexOf(r.v))
         }
     }
 
