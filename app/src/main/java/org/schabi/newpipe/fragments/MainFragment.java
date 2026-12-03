@@ -10,7 +10,6 @@ import static com.google.android.material.tabs.TabLayout.INDICATOR_GRAVITY_TOP;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -262,7 +261,10 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
         tabLayout.setTabRippleColor(ColorStateList.valueOf(green).withAlpha(32));
         tabLayout.setTabIconTint(tint);
         tabLayout.setTabTextColors(tint);
-        tabLayout.setSelectedTabIndicatorColor(bottom ? Color.TRANSPARENT : green);
+        // 투명 색은 TabLayout 이 무시하므로 밑줄 높이를 0 으로
+        tabLayout.setSelectedTabIndicatorColor(green);
+        tabLayout.setSelectedTabIndicatorHeight(bottom ? 0
+                : (int) (3 * getResources().getDisplayMetrics().density));
     }
 
     @Override

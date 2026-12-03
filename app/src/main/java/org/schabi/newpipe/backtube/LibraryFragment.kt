@@ -110,7 +110,7 @@ class LibraryFragment : BaseFragment() {
         list.addView(BtUi.divider(c, vertical = false))
         list.addView(BtUi.navRow(c, R.drawable.ic_settings, "설정", null) { NavigationHelper.openSettings(c) })
 
-        return ScrollView(c).apply { addView(list) }
+        return ScrollView(c).apply { addView(BtUi.centered(c, list, maxDp = 900, wrapHeight = true)) }
     }
 
     override fun onResume() {

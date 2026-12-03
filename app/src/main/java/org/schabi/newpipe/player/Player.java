@@ -1680,6 +1680,12 @@ public final class Player implements PlaybackListener, Listener {
 
         currentItem = item;
 
+        // 백튜브: 음악이면 '이어 듣기'용으로 지금 몇 번째 곡인지 기억
+        if (playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+            org.schabi.newpipe.backtube.MusicResume.INSTANCE.onSongChanged(context,
+                    (org.schabi.newpipe.player.playqueue.MusicPlayQueue) playQueue, playQueueIndex);
+        }
+
         if (playQueueIndex != playQueue.getIndex()) {
             // wrong window (this should be impossible, as this method is called with
             // `item=playQueue.getItem()`, so the index of that item must be equal to `getIndex()`)
@@ -1895,7 +1901,10 @@ public final class Player implements PlaybackListener, Listener {
         }
         // Save current position. It will help to restore this position once a user
         // wants to play prev or next stream from the queue
-        playQueue.setRecovery(playQueue.getIndex(), simpleExoPlayer.getContentPosition());
+        // 백튜브: 음악(MusicPlayQueue)은 곡을 오갈 때 늘 처음부터 → 큐 안의 위치를 기억하지 않음
+        if (!(playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)) {
+            playQueue.setRecovery(playQueue.getIndex(), simpleExoPlayer.getContentPosition());
+        }
         saveStreamProgressState(simpleExoPlayer.getCurrentPosition());
     }
 

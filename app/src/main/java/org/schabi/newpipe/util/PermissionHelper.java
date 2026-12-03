@@ -9,10 +9,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
-import android.text.Html;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -117,46 +115,23 @@ public final class PermissionHelper {
      **/
     public static boolean checkSystemAlertWindowPermission(final Context context) {
         if (!Settings.canDrawOverlays(context)) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                final Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + context.getPackageName()));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // 백튜브: 설명 창 없이 바로 '백튜브' 항목 화면으로 (삼성 등은 package 주소를 따라감)
+            android.widget.Toast.makeText(context,
+                    "'백튜브' 스위치를 켠 뒤 뒤로 가기를 눌러 주세요",
+                    android.widget.Toast.LENGTH_LONG).show();
+            final Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + context.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                context.startActivity(i);
+            } catch (final ActivityNotFoundException e) {
                 try {
-                    context.startActivity(i);
+                    context.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } catch (final ActivityNotFoundException ignored) {
                 }
-                return false;
-            // from Android R the ACTION_MANAGE_OVERLAY_PERMISSION will only point to the menu,
-            // so let’s add a dialog that points the user to the right setting.
-            } else {
-                final String appName = context.getApplicationInfo()
-                        .loadLabel(context.getPackageManager()).toString();
-                final String title = context.getString(R.string.permission_display_over_apps);
-                final String permissionName =
-                        context.getString(R.string.permission_display_over_apps_permission_name);
-                final String appNameItalic = "<i>" + appName + "</i>";
-                final String permissionNameItalic = "<i>" + permissionName + "</i>";
-                final String message =
-                        context.getString(R.string.permission_display_over_apps_message,
-                                appNameItalic,
-                                permissionNameItalic
-                        );
-                new AlertDialog.Builder(context)
-                        .setTitle(title)
-                        .setMessage(Html.fromHtml(message, Html.FROM_HTML_MODE_COMPACT))
-                        .setPositiveButton("OK", (dialog, which) -> {
-                            // we don’t need the package name here, since it won’t do anything on >R
-                            final Intent intent =
-                                    new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
-                            try {
-                                context.startActivity(intent);
-                            } catch (final ActivityNotFoundException ignored) {
-                            }
-                        })
-                        .setCancelable(true)
-                        .show();
-                return false;
             }
+            return false;
 
         } else {
             return true;

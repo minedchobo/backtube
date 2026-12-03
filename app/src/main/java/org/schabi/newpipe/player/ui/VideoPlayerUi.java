@@ -63,7 +63,6 @@ import com.google.android.exoplayer2.video.VideoSize;
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.PlayerBinding;
-import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamSegment;
@@ -1169,8 +1168,9 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
         for (int i = 0; i < availableStreams.size(); i++) {
             final VideoStream videoStream = availableStreams.get(i);
-            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE, MediaFormat
-                    .getNameById(videoStream.getFormatId()) + " " + videoStream.getResolution());
+            // 백튜브: "MPEG-4 1080p" 대신 "1080p 고화질" 처럼 쉬운 말로
+            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE,
+                    friendlyQuality(videoStream.getResolution()));
         }
         qualityPopupMenu.setOnMenuItemClickListener(this);
         qualityPopupMenu.setOnDismissListener(this);
@@ -1306,12 +1306,34 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     protected abstract void onPlaybackSpeedClicked();
 
+    /** "1080p60" → "1080p 고화질", "360p" → "360p 데이터 절약". */
+    static String friendlyQuality(final String resolution) {
+        if (resolution == null) {
+            return "";
+        }
+        int height = 0;
+        final java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("^(\\d+)p").matcher(resolution);
+        if (m.find()) {
+            height = Integer.parseInt(m.group(1));
+        }
+        final String base = height > 0 ? height + "p" : resolution;
+        if (height >= 1080) {
+            return base + " 고화질";
+        } else if (height >= 720) {
+            return base + " 선명";
+        } else if (height > 0 && height <= 360) {
+            return base + " 데이터 절약";
+        }
+        return base;
+    }
+
     private void onQualityClicked() {
         qualityPopupMenu.show();
         isSomePopupMenuVisible = true;
 
         player.getSelectedVideoStream()
-                .map(s -> MediaFormat.getNameById(s.getFormatId()) + " " + s.getResolution())
+                .map(s -> friendlyQuality(s.getResolution()))
                 .ifPresent(binding.qualityTextView::setText);
     }
 

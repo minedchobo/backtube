@@ -1,14 +1,23 @@
 package org.schabi.newpipe.backtube
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.app.DownloadManager
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
 import android.util.Log
-import android.widget.ProgressBar
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.Window
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,32 +64,89 @@ object UpdateChecker {
         }.start()
     }
 
+    /**
+     * "업데이트가 필요해요" 카드 (흰 카드 + 굵은 제목 + 검은 버튼). 닫을 수 없다(필수 업데이트).
+     * 받는 동안에는 같은 버튼에 진행률을 보여 준다.
+     */
     private fun showDialog(a: Activity, code: Int, name: String, apk: String, notes: String) {
-        val msg = buildString {
-            append("백튜브 새 버전($name)이 나왔습니다.\n지금 업데이트할까요?")
-            if (notes.isNotBlank()) append("\n\n").append(notes)
+        fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
+        val card = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(32), dp(24), dp(24))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(28).toFloat()
+            }
         }
-        AlertDialog.Builder(a)
-            .setTitle("새 버전이 나왔습니다")
-            .setMessage(msg)
-            .setPositiveButton("업데이트") { _, _ -> startUpdate(a, code, apk) }
-            .setNegativeButton("나중에", null)
-            .show()
+        card.addView(TextView(a).apply {
+            text = "업데이트가 필요해요"
+            setTextColor(0xFF111111.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        card.addView(TextView(a).apply {
+            text = "최신 버전($name)으로 업데이트한 후 이용해주세요." +
+                if (notes.isNotBlank()) "\n\n$notes" else ""
+            setTextColor(0xFF555555.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
+        val button = TextView(a).apply {
+            text = "업데이트하기"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = dp(60)
+            background = GradientDrawable().apply {
+                setColor(0xFF1A1A1A.toInt())
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+        card.addView(button, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(32) })
+
+        val dialog = Dialog(a)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(card)
+        dialog.setCancelable(false)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            val w = minOf(a.resources.displayMetrics.widthPixels - dp(40), dp(440))
+            setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.6f)
+        }
+        var busy = false
+        button.setOnClickListener {
+            if (busy) return@setOnClickListener
+            busy = startUpdate(a, code, apk) { label, done ->
+                button.text = label
+                if (done) busy = false
+            }
+            if (busy) button.text = "받는 중…"
+        }
+        dialog.show()
     }
 
-    private fun startUpdate(a: Activity, code: Int, apk: String) {
+    /** 반환값: 받기를 시작했으면 true. onState(버튼 글자, 끝났는지). */
+    private fun startUpdate(a: Activity, code: Int, apk: String, onState: (String, Boolean) -> Unit): Boolean {
         // 처음 한 번: '이 출처의 앱 설치 허용'을 켜 달라고 안내
         if (!a.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(a, "'이 출처 허용'을 켠 뒤 뒤로 가서 다시 '업데이트'를 눌러 주세요.", Toast.LENGTH_LONG).show()
+            Toast.makeText(a, "'이 출처 허용'을 켠 뒤 뒤로 가서 다시 '업데이트하기'를 눌러 주세요.", Toast.LENGTH_LONG).show()
             a.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName))
             )
-            return
+            return false
         }
 
         val dir = a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: a.filesDir
+        // 예전 업데이트 파일만 지운다 (영상 다운로드는 다른 곳에 있어 건드리지 않음)
+        dir.listFiles { f -> f.name.startsWith("backtube-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
         val file = File(dir, "backtube-$code.apk")
-        file.delete()
         val dm = a.getSystemService(DownloadManager::class.java)
         val id = dm.enqueue(
             DownloadManager.Request(Uri.parse(apk))
@@ -90,31 +156,22 @@ object UpdateChecker {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
         )
 
-        val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            val p = (24 * a.resources.displayMetrics.density).toInt()
-            setPadding(p, p, p, p)
-        }
-        val dialog = AlertDialog.Builder(a)
-            .setTitle("새 버전 받는 중…")
-            .setView(bar)
-            .setCancelable(false)
-            .setNegativeButton("취소") { _, _ -> dm.remove(id) }
-            .show()
-
         Thread {
             while (true) {
-                Thread.sleep(500)
+                Thread.sleep(400)
                 val c = dm.query(DownloadManager.Query().setFilterById(id)) ?: break
                 c.use {
-                    if (!it.moveToFirst()) return@Thread
+                    if (!it.moveToFirst()) {
+                        a.runOnUiThread { onState("업데이트하기", true) }
+                        return@Thread
+                    }
                     val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                     val done = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                     val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
                     when (status) {
                         DownloadManager.STATUS_SUCCESSFUL -> {
                             a.runOnUiThread {
-                                dialog.dismiss()
+                                onState("업데이트하기", true)
                                 val uri = dm.getUriForDownloadedFile(id)
                                 a.startActivity(
                                     Intent(Intent.ACTION_VIEW)
@@ -126,15 +183,19 @@ object UpdateChecker {
                         }
                         DownloadManager.STATUS_FAILED -> {
                             a.runOnUiThread {
-                                dialog.dismiss()
+                                onState("다시 시도", true)
                                 Toast.makeText(a, "업데이트를 받지 못했어요. 인터넷 연결을 확인해 주세요.", Toast.LENGTH_LONG).show()
                             }
                             return@Thread
                         }
-                        else -> if (total > 0) a.runOnUiThread { bar.progress = (done * 100 / total).toInt() }
+                        else -> if (total > 0) {
+                            val pct = (done * 100 / total).toInt()
+                            a.runOnUiThread { onState("받는 중… $pct%", false) }
+                        }
                     }
                 }
             }
         }.start()
+        return true
     }
 }

@@ -39,8 +39,14 @@ class HomeFragment : BaseFragment() {
         selectedKiosk = savedInstanceState?.getString(KEY_KIOSK)
         val serviceId = ServiceHelper.getSelectedServiceId(ctx)
         val kioskList = NewPipe.getService(serviceId).kioskList
-        val kiosks = kioskList.availableKiosks.toList()
-        if (selectedKiosk == null || selectedKiosk !in kiosks) selectedKiosk = kioskList.defaultKioskId
+        // 2026-12 A32 실측: 유튜브가 페이지를 없애서 '인기 급상승'은 오류, '음악'·'영화 및 쇼'는 늘 빈 목록
+        // → 되는 것(라이브·게임·팟캐스트)만 보여 준다. 기본 = 원래 기본(라이브).
+        val all = kioskList.availableKiosks.toList()
+        val broken = setOf("trending", "trending_music", "trending_movies_and_shows")
+        val usable = all.filter { it.lowercase() !in broken }.ifEmpty { all }
+        val first = kioskList.defaultKioskId.takeIf { it in usable } ?: usable.first()
+        val kiosks = listOf(first) + usable.filter { it != first }
+        if (selectedKiosk == null || selectedKiosk !in kiosks) selectedKiosk = first
 
         val pad = (8 * resources.displayMetrics.density).toInt()
         val chips = ChipGroup(ctx).apply {
@@ -52,7 +58,9 @@ class HomeFragment : BaseFragment() {
         for (k in kiosks) {
             chips.addView(Chip(ctx).apply {
                 id = View.generateViewId()
-                text = KioskTranslator.getTranslatedKioskName(k, ctx)
+                // "인기 급상승 게임" → "게임" 처럼 짧게
+                text = KioskTranslator.getTranslatedKioskName(k, ctx).removePrefix("인기 급상승").trim()
+                    .ifEmpty { KioskTranslator.getTranslatedKioskName(k, ctx) }
                 isCheckable = true
                 isCheckedIconVisible = false
                 // 그린튜브처럼: 고른 칩은 초록 바탕 + 검은 글씨, 나머지는 옅은 회색

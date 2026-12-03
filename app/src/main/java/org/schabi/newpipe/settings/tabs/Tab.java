@@ -167,7 +167,8 @@ public abstract class Tab {
         PLAYLIST(new PlaylistTab()),
         FEEDGROUP(new FeedGroupTab()),
         HOME(new HomeTab()),
-        LIBRARY(new LibraryTab());
+        LIBRARY(new LibraryTab()),
+        MUSIC(new MusicTab());
 
         private final Tab tab;
 
@@ -207,6 +208,32 @@ public abstract class Tab {
         @Override
         public Fragment getFragment(final Context context) {
             return new org.schabi.newpipe.backtube.HomeFragment();
+        }
+    }
+
+    /** 백튜브: 음악 (내 재생목록을 소리만으로 듣기 + 이어 듣기). */
+    public static class MusicTab extends Tab {
+        public static final int ID = 102;
+
+        @Override
+        public int getTabId() {
+            return ID;
+        }
+
+        @Override
+        public String getTabName(final Context context) {
+            return "음악";
+        }
+
+        @DrawableRes
+        @Override
+        public int getTabIconRes(final Context context) {
+            return R.drawable.ic_music_note;
+        }
+
+        @Override
+        public Fragment getFragment(final Context context) {
+            return new org.schabi.newpipe.backtube.MusicFragment();
         }
     }
 

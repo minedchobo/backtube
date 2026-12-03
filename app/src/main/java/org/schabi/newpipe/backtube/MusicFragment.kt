@@ -1,0 +1,260 @@
+package org.schabi.newpipe.backtube
+
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import org.schabi.newpipe.BaseFragment
+import org.schabi.newpipe.R
+import org.schabi.newpipe.util.image.CoilHelper
+import org.schabi.newpipe.ytaccount.AccountActivity
+import org.schabi.newpipe.ytaccount.YtAccount
+import org.schabi.newpipe.ytaccount.YtApi
+import org.schabi.newpipe.ytaccount.YtListActivity
+
+/**
+ * 백튜브 '음악' 탭: 이어 듣기 카드 + 섞어 듣기 스위치 + 내 재생목록 타일.
+ * 타일을 누르면 소리만(화면 꺼도 계속) 재생, 꾹 누르면 곡 목록.
+ */
+class MusicFragment : BaseFragment() {
+
+    private lateinit var resumeBox: LinearLayout
+    private lateinit var body: LinearLayout
+    private var shownFor: String? = null
+    private var busy = false
+
+    private fun dp(v: Int) = BtUi.dp(requireContext(), v)
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        val c = requireContext()
+        val root = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(32))
+        }
+        resumeBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(resumeBox)
+
+        // 섞어 듣기 스위치
+        val shuffleRow = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(4))
+        }
+        shuffleRow.addView(BtUi.icon(c, R.drawable.ic_shuffle, 26))
+        shuffleRow.addView(
+            BtUi.text(c, "섞어서 듣기", 17f, bold = true),
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) }
+        )
+        val sw = Switch(c).apply { isChecked = MusicResume.shuffleOn(c) }
+        sw.setOnCheckedChangeListener { _, on -> MusicResume.setShuffle(c, on) }
+        shuffleRow.addView(sw)
+        BtUi.clickable(shuffleRow) { sw.toggle() }
+        root.addView(shuffleRow)
+
+        root.addView(BtUi.section(c, "내 재생목록"))
+        root.addView(BtUi.text(c, "누르면 소리만 재생돼요 (화면을 꺼도 계속) · 꾹 누르면 곡 목록", 14f, alpha = 0.6f).apply {
+            setPadding(dp(18), 0, dp(18), dp(8))
+        })
+        body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(body)
+
+        return ScrollView(c).apply { addView(BtUi.centered(c, root, maxDp = 1100, wrapHeight = true)) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showResume()
+        val c = requireContext()
+        if (!YtAccount.isLoggedIn(c)) {
+            shownFor = null
+            showLogin()
+        } else if (shownFor != YtAccount.channelTitle(c)) {
+            shownFor = YtAccount.channelTitle(c)
+            loadPlaylists()
+        }
+    }
+
+    // ---------- 이어 듣기 ----------
+
+    private fun showResume() {
+        val c = requireContext()
+        resumeBox.removeAllViews()
+        val s = MusicResume.load(c) ?: return
+        val card = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(16), dp(12))
+            background = BtUi.rounded(0x332BD45E, dp(18).toFloat())
+        }
+        val (box, img, _) = BtUi.thumbBox(c, 120, playlist = false)
+        CoilHelper.loadThumbnail(img, s.songs[s.index].thumbnail ?: s.thumb)
+        card.addView(box)
+        val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(BtUi.text(c, "이어 듣기", 20f, bold = true))
+        texts.addView(BtUi.text(c, s.title, 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
+        texts.addView(BtUi.text(c, "${s.index + 1}번째 곡 · ${s.songs[s.index].title}", 13f, alpha = 0.7f, lines = 1))
+        card.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+        card.addView(ImageView(c).apply {
+            setImageResource(R.drawable.ic_play_arrow)
+            imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
+            background = BtUi.rounded(BtUi.GREEN, dp(26).toFloat())
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        BtUi.clickable(card) { MusicResume.resume(c) }
+        resumeBox.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(14), dp(8), dp(14), dp(4))
+        })
+    }
+
+    // ---------- 재생목록 타일 ----------
+
+    private fun showLogin() {
+        val c = requireContext()
+        body.removeAllViews()
+        body.addView(BtUi.text(c, "구글 계정으로 로그인하면 내 유튜브 재생목록이 여기에 나와요.", 16f, alpha = 0.8f).apply {
+            setPadding(dp(18), dp(8), dp(18), dp(12))
+        })
+        val btn = BtUi.text(c, "구글 계정으로 로그인", 18f, bold = true).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            background = BtUi.rounded(BtUi.GREEN, dp(28).toFloat())
+            minHeight = dp(56)
+        }
+        BtUi.clickable(btn) { AccountActivity.open(requireActivity()) }
+        body.addView(btn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(18), 0, dp(18), 0)
+        })
+    }
+
+    private fun loadPlaylists() {
+        val c = requireContext()
+        body.removeAllViews()
+        body.addView(BtUi.text(c, "불러오는 중…", 15f, alpha = 0.6f).apply { setPadding(dp(18), dp(8), dp(18), dp(8)) })
+        val app = c.applicationContext
+        Thread {
+            val r = runCatching {
+                val token = YtAccount.tokenBlocking(app) ?: error("보관함 → 계정에서 다시 로그인해 주세요.")
+                YtApi(token).playlists()
+            }
+            view?.post { showPlaylists(r) }
+        }.start()
+    }
+
+    private fun showPlaylists(r: Result<List<YtApi.Playlist>>) {
+        if (!isAdded) return
+        val c = requireContext()
+        body.removeAllViews()
+        val lists = r.getOrElse {
+            shownFor = null
+            body.addView(BtUi.text(c, AccountActivity.errorText(it), 15f, alpha = 0.7f).apply {
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+            })
+            return
+        }
+        // 맨 앞에 '좋아요 표시한 동영상'
+        val tiles = ArrayList<Triple<String, String, YtApi.Playlist?>>()
+        tiles += Triple(LIKED, "좋아요 표시한 동영상", null)
+        lists.forEach { tiles += Triple(it.id, it.title, it) }
+
+        val widthDp = minOf(resources.configuration.screenWidthDp, 1100)
+        val cols = (widthDp / 190).coerceIn(2, 6)
+        var row: LinearLayout? = null
+        tiles.forEachIndexed { i, t ->
+            if (i % cols == 0) {
+                row = LinearLayout(c).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(10), 0, dp(10), 0)
+                }
+                body.addView(row)
+            }
+            row!!.addView(tile(t.first, t.second, t.third), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        // 마지막 줄 빈칸 채우기 (타일 크기 맞춤)
+        val rest = (cols - tiles.size % cols) % cols
+        repeat(rest) { row!!.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f)) }
+    }
+
+    private fun tile(id: String, title: String, p: YtApi.Playlist?): View {
+        val c = requireContext()
+        val t = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(10))
+        }
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(14).toFloat())
+            clipToOutline = true
+            adjustViewBounds = true
+        }
+        // 정사각형 앨범 느낌
+        val square = object : android.widget.FrameLayout(c) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, w)
+        }
+        square.addView(img, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (p == null) {
+            img.setImageResource(R.drawable.ic_thumb_up)
+            img.scaleType = ImageView.ScaleType.CENTER
+            img.imageTintList = android.content.res.ColorStateList.valueOf(BtUi.GREEN)
+        } else {
+            CoilHelper.loadThumbnail(img, p.thumbnail)
+        }
+        // 오른쪽 아래 재생 동그라미
+        square.addView(ImageView(c).apply {
+            setImageResource(R.drawable.ic_play_arrow)
+            imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
+            background = BtUi.rounded(BtUi.GREEN, dp(20).toFloat())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }, android.widget.FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.BOTTOM).apply {
+            setMargins(0, 0, dp(8), dp(8))
+        })
+        t.addView(square, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        t.addView(BtUi.text(c, title, 16f, bold = true, lines = 2).apply { setPadding(dp(2), dp(8), dp(2), 0) })
+        if (p != null) t.addView(BtUi.text(c, "${p.count}곡", 13f, alpha = 0.65f).apply { setPadding(dp(2), 0, dp(2), 0) })
+
+        BtUi.clickable(t) { playList(id, title, p?.thumbnail) }
+        t.setOnLongClickListener {
+            if (p == null) YtListActivity.openLiked(c) else YtListActivity.openPlaylist(c, id, title)
+            true
+        }
+        return t
+    }
+
+    private fun playList(id: String, title: String, thumb: String?) {
+        if (busy) return
+        busy = true
+        val c = requireContext()
+        Toast.makeText(c, "'$title' 불러오는 중…", Toast.LENGTH_SHORT).show()
+        val app = c.applicationContext
+        Thread {
+            val r = runCatching {
+                val token = YtAccount.tokenBlocking(app) ?: error("다시 로그인해 주세요.")
+                val api = YtApi(token)
+                if (id == LIKED) api.likedVideos() else api.playlistVideos(id)
+            }
+            view?.post {
+                busy = false
+                if (!isAdded) return@post
+                r.onSuccess { songs ->
+                    MusicResume.play(requireContext(), id, title, thumb ?: songs.firstOrNull()?.thumbnail, songs)
+                    showResume()
+                }.onFailure {
+                    Toast.makeText(requireContext(), AccountActivity.errorText(it), Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    companion object {
+        private const val LIKED = "__liked__"
+    }
+}

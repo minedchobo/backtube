@@ -151,8 +151,19 @@ object BtUi {
             orientation = LinearLayout.VERTICAL
             addView(topBar(a, title))
             addView(View(a).apply { setBackgroundColor(0x30808080) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(a, 1)))
-            addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(centered(a, content), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
+
+    /**
+     * 태블릿·가로 화면에서 내용이 양 끝까지 늘어나지 않게 가운데 최대 720dp 로.
+     * (화면을 돌리면 액티비티가 다시 만들어지므로 그때 다시 계산됨)
+     */
+    fun centered(c: Context, content: View, maxDp: Int = 720, wrapHeight: Boolean = false): View {
+        if (c.resources.configuration.screenWidthDp <= maxDp + 40) return content
+        return FrameLayout(c).apply {
+            addView(content, FrameLayout.LayoutParams(dp(c, maxDp), if (wrapHeight) WRAP_CONTENT else MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
+        }
+    }
 
     fun divider(c: Context, vertical: Boolean) = View(c).apply {
         setBackgroundColor(0x40808080)

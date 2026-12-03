@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 백튜브: 앱 아이콘 꾹 누르기 → 이어 듣기 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_music_resume"
+        android:shortcutId="music_resume"
+        android:shortcutLongLabel="@string/backtube_shortcut_resume_long"
+        android:shortcutShortLabel="@string/backtube_shortcut_resume">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="org.schabi.newpipe.backtube.MusicResumeActivity"
+            android:targetPackage="com.mabu.backtube" />
+    </shortcut>
+</shortcuts>

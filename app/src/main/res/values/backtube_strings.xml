@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backtube_shortcut_resume" translatable="false">이어 듣기</string>
+    <string name="backtube_shortcut_resume_long" translatable="false">듣던 재생목록 이어 듣기</string>
+</resources>

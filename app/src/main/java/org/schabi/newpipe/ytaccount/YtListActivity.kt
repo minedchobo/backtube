@@ -149,7 +149,11 @@ class YtListActivity : AppCompatActivity() {
         if (items.isEmpty()) return
         val queue = SinglePlayQueue(items, 0)
         if (background) {
-            NavigationHelper.playOnBackgroundPlayer(this, queue, false)
+            // 소리만 듣기 = 음악 방식(곡은 늘 처음부터, 이어 듣기에 기억)
+            val songs = rows.filterIsInstance<Row.Vid>().map { it.v }
+            val key = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: "__liked__"
+            org.schabi.newpipe.backtube.MusicResume.play(this, key, title.toString(),
+                songs.firstOrNull()?.thumbnail, songs)
         } else {
             NavigationHelper.playOnMainPlayer(this, queue, false)
         }

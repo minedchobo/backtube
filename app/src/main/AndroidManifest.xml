@@ -52,6 +52,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/backtube_shortcuts" />
         </activity>
 
         <receiver
@@ -98,6 +101,12 @@
             android:name=".ytaccount.AccountActivity"
             android:exported="false"
             android:label="유튜브 계정" />
+        <activity
+            android:name=".backtube.MusicResumeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".ytaccount.YtListActivity"
             android:exported="false" />
