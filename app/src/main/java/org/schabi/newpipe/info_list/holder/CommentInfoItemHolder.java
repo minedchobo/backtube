@@ -46,6 +46,7 @@ public class CommentInfoItemHolder extends InfoItemHolder {
     private final ImageView itemHeartView;
     private final ImageView itemPinnedView;
     private final Button repliesButton;
+    private final TextView translateView;
 
     @NonNull
     private final TextEllipsizer textEllipsizer;
@@ -63,6 +64,7 @@ public class CommentInfoItemHolder extends InfoItemHolder {
         itemHeartView = itemView.findViewById(R.id.detail_heart_image_view);
         itemPinnedView = itemView.findViewById(R.id.detail_pinned_view);
         repliesButton = itemView.findViewById(R.id.replies_button);
+        translateView = itemView.findViewById(R.id.itemTranslateView);
 
         commentHorizontalPadding = (int) infoItemBuilder.getContext()
                 .getResources().getDimension(R.dimen.comments_horizontal_padding);
@@ -133,6 +135,20 @@ public class CommentInfoItemHolder extends InfoItemHolder {
         textEllipsizer.setStreamUrl(item.getUrl());
         textEllipsizer.setContent(item.getCommentText());
         textEllipsizer.ellipsize();
+        // 귤튜브: 한국어가 아니면 '번역하기'
+        final String plain = androidx.core.text.HtmlCompat.fromHtml(
+                item.getCommentText().content(), androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
+                .toString().trim();
+        org.schabi.newpipe.backtube.BtTranslate.bind(translateView, plain, text -> {
+            if (text.toString().equals(plain)) {
+                textEllipsizer.setContent(item.getCommentText());
+                textEllipsizer.ellipsize();
+            } else {
+                itemContentView.setMaxLines(Integer.MAX_VALUE);
+                itemContentView.setText(text);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
 
         //noinspection ClickableViewAccessibility
         itemContentView.setOnTouchListener((v, event) -> {

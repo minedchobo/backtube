@@ -285,6 +285,9 @@ dependencies {
     // HTTP client
     implementation(libs.squareup.okhttp)
     implementation("com.google.android.gms:play-services-auth:21.3.0") // 귤튜브: 구글 계정 연동
+    // 귤튜브: 댓글 번역 (폰 안에서, 무료) — 언어 알아내기 + 번역
+    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation(libs.squareup.okhttp.brotli)
 
     // Media player

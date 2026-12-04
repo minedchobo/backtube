@@ -44,7 +44,9 @@ object BtSheet {
         }
         build(root, d)
         // 가로 화면처럼 높이가 모자라면 창 안에서 위아래로 넘겨 볼 수 있게
-        d.setContentView(android.widget.ScrollView(a).apply { addView(root); isVerticalScrollBarEnabled = false })
+        val scroll = android.widget.ScrollView(a).apply { addView(root); isVerticalScrollBarEnabled = false }
+        // 아래로 쓸어내리면 닫힘 (안쪽 목록이 맨 위일 때)
+        d.setContentView(SwipeDownFrame(a) { d.dismiss() }.apply { addView(scroll) })
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
@@ -55,6 +57,74 @@ object BtSheet {
         }
         d.show()
         return d
+    }
+
+    /**
+     * 아래로 쓸어 닫는 틀. 손가락 아래의 목록들이 모두 맨 위일 때 아래로 끌면 창이 따라 내려가고,
+     * 높이의 1/4 넘게 내리거나 빠르게 내리면 닫힘.
+     */
+    class SwipeDownFrame(a: Activity, private val onClose: () -> Unit) : android.widget.FrameLayout(a) {
+        private val slop = android.view.ViewConfiguration.get(a).scaledTouchSlop
+        private var downY = 0f
+        private var downX = 0f
+        private var lastY = 0f
+        private var lastT = 0L
+        private var speed = 0f
+        private var dragging = false
+        private var blocked = false
+
+        /** (x, y) 아래에 아직 위로 더 넘길 수 있는 목록이 있으면 그걸 먼저 넘겨야 함 */
+        private fun canScrollUpAt(v: View, x: Float, y: Float): Boolean {
+            if (v.canScrollVertically(-1)) return true
+            if (v is android.view.ViewGroup) {
+                for (i in v.childCount - 1 downTo 0) {
+                    val ch = v.getChildAt(i)
+                    if (ch.visibility != View.VISIBLE) continue
+                    val loc = IntArray(2); ch.getLocationOnScreen(loc)
+                    if (x >= loc[0] && x < loc[0] + ch.width && y >= loc[1] && y < loc[1] + ch.height) {
+                        if (canScrollUpAt(ch, x, y)) return true
+                    }
+                }
+            }
+            return false
+        }
+
+        override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY; downX = e.rawX; lastY = e.rawY; lastT = e.eventTime; dragging = false
+                    blocked = canScrollUpAt(this, e.rawX, e.rawY)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = e.rawY - downY
+                    if (!dragging && !blocked && dy > slop && dy > kotlin.math.abs(e.rawX - downX)) {
+                        dragging = true; lastY = e.rawY; lastT = e.eventTime
+                    }
+                }
+            }
+            return dragging
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> return true
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dt = (e.eventTime - lastT).coerceAtLeast(1)
+                    speed = (e.rawY - lastY) / dt   // px/ms
+                    lastY = e.rawY; lastT = e.eventTime
+                    translationY = (e.rawY - downY).coerceAtLeast(0f)
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    if (translationY > height / 4f || speed > 1.2f) {
+                        animate().translationY(height.toFloat()).setDuration(150).withEndAction { onClose() }.start()
+                    } else {
+                        animate().translationY(0f).setDuration(150).start()
+                    }
+                }
+            }
+            return true
+        }
     }
 
     /** 메뉴 한 줄: [아이콘] 글자 (+ 작은 설명) (+ 오른쪽 체크) */

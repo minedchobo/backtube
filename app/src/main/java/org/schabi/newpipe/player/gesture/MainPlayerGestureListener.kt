@@ -30,9 +30,26 @@ class MainPlayerGestureListener(
     private val playerUi: MainPlayerUi
 ) : BasePlayerGestureListener(playerUi), OnTouchListener {
     private var isMoving = false
+    /** 귤튜브: 꾹 누르는 동안 2배속 (손 떼면 원래 속도) */
+    private var boostFrom = -1f
+
+    override fun onLongPress(e: MotionEvent) {
+        if (isMoving || player.playQueue == null || playerUi.isSomePopupMenuVisible) return
+        boostFrom = player.playbackSpeed
+        player.setPlaybackSpeed(2f)
+        binding.root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        android.widget.Toast.makeText(binding.root.context, "2배속  ▶▶  (손 떼면 원래대로)", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun endBoost() {
+        if (boostFrom <= 0f) return
+        player.setPlaybackSpeed(boostFrom)
+        boostFrom = -1f
+    }
 
     override fun onTouch(v: View, event: MotionEvent): Boolean {
         super.onTouch(v, event)
+        if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) endBoost()
         if (event.action == MotionEvent.ACTION_UP && isMoving) {
             isMoving = false
             onScrollEnd(event)

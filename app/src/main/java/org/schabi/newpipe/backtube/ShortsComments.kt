@@ -383,6 +383,10 @@ class ShortsComments(
             setTextColor(Color.WHITE); maxLines = 6; ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(3), 0, 0); id = android.R.id.text2
         })
+        // 한국어가 아닌 댓글 번역
+        col.addView(BtUi.text(c, "번역하기", 13f, bold = true).apply {
+            setTextColor(BtUi.ACCENT); setPadding(0, dp(4), 0, 0); id = android.R.id.button3; visibility = View.GONE
+        })
         val acts = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, 0)
@@ -424,6 +428,8 @@ class ShortsComments(
             listOf(it.uploaderName ?: "", date).filter { s -> s.isNotBlank() }.joinToString(" · ")
         val body = v.findViewById<TextView>(android.R.id.text2)
         body.text = edited[it.commentId] ?: text(it.commentText)
+        val orig = body.text.toString()
+        BtTranslate.bind(v.findViewById(android.R.id.button3), orig) { t -> body.text = t }
         body.maxLines = 6
         body.setOnClickListener { body.maxLines = if (body.maxLines == 6) Int.MAX_VALUE else 6 }
         v.findViewById<TextView>(android.R.id.summary).text = if (it.likeCount > 0) shortCount(it.likeCount.toLong()) else ""

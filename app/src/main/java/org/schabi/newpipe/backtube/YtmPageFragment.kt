@@ -44,7 +44,12 @@ class YtmPageFragment : BaseFragment() {
     private val ui by lazy { YtmUi(this) { NowPlayingPanel.collapsePlayerIfWide(requireActivity()) } }
     private val browseId get() = arguments?.getString(ARG_ID)
     private val titleArg get() = arguments?.getString(ARG_TITLE).orEmpty()
-    private var loaded = false
+    /** 받아 둔 화면 (뒤로 가기로 돌아오면 화면이 새로 만들어지므로 이걸로 다시 그림 — 예전엔 검은 화면) */
+    private var pageData: YtMusic.Page? = null
+    private var topSongs: List<YtMusic.Item>? = null
+    /** 검색 화면: 돌아왔을 때 같은 검색을 다시 보여 주기 */
+    private var lastQuery: String? = null
+    private var lastFilter: String? = null
 
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
@@ -77,7 +82,7 @@ class YtmPageFragment : BaseFragment() {
     // ---------------- 아티스트 · 앨범 · 재생목록 ----------------
 
     private fun load(id: String) {
-        if (loaded) return
+        pageData?.let { show(it); return }
         body.removeAllViews()
         body.addView(loading())
         val app = requireContext().applicationContext
@@ -85,7 +90,7 @@ class YtmPageFragment : BaseFragment() {
             val r = runCatching { YtMusic.page(app, id) }
             main.post {
                 if (!isAdded || view == null) return@post
-                r.onSuccess { loaded = true; show(it) }.onFailure {
+                r.onSuccess { pageData = it; show(it) }.onFailure {
                     body.removeAllViews()
                     body.addView(BtUi.text(requireContext(), "불러오지 못했어요.\n${BtErrors.friendly(it.message)}", 15f, alpha = 0.7f).apply {
                         setPadding(dp(18), dp(20), dp(18), dp(20))
@@ -162,6 +167,10 @@ class YtmPageFragment : BaseFragment() {
         body.addView(row)
         body.addView(topBox)
         val app = c.applicationContext
+        topSongs?.let { items ->
+            if (items.isNotEmpty()) { val sec = YtMusic.Section("인기곡", items); top = sec; topBox.addView(ui.shelf(sec)) }
+            return
+        }
         bg {
             val r = runCatching {
                 val key = h.title.lowercase()
@@ -173,6 +182,7 @@ class YtmPageFragment : BaseFragment() {
             main.post {
                 if (!isAdded || view == null) return@post
                 val items = r.getOrNull().orEmpty()
+                if (r.isSuccess) topSongs = items
                 if (items.isNotEmpty()) {
                     val sec = YtMusic.Section("인기곡", items)
                     top = sec
@@ -283,6 +293,7 @@ class YtmPageFragment : BaseFragment() {
             val q = box.text.toString().trim()
             if (q.isEmpty()) return
             val f = filter
+            lastQuery = q; lastFilter = f
             (c.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(box.windowToken, 0)
             box.clearFocus()   // 재생 화면에서 돌아올 때 키보드가 다시 뜨지 않게
             results.removeAllViews()
@@ -316,6 +327,14 @@ class YtmPageFragment : BaseFragment() {
         goRef = { go() }
         box.setOnEditorActionListener { _, action, ev ->
             if (action == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { go(); true } else false
+        }
+        val again = lastQuery
+        if (again != null) {
+            // 뒤로 가기로 돌아옴: 같은 검색·같은 칩으로 다시
+            box.setText(again)
+            val idx = kinds.indexOfFirst { it.second == lastFilter }.coerceAtLeast(0)
+            chips[idx].performClick()
+            return
         }
         box.requestFocus()
         box.postDelayed({

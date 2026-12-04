@@ -24,7 +24,9 @@ import java.util.concurrent.Executors
 
 /** '저장 위치': 내 유튜브 재생목록에 영상 넣기/빼기 (유튜브 앱처럼). */
 object SaveToPlaylist {
-    private val io = Executors.newFixedThreadPool(4)
+    private val io = Executors.newFixedThreadPool(8)
+    /** 재생목록 목록은 10분 기억 (두 번째부터 바로 뜸) */
+    @Volatile private var cached: Pair<Long, List<YtApi.Playlist>>? = null
 
     @JvmStatic
     fun show(a: Activity, videoUrl: String, thumbs: List<Image>?) {
@@ -54,14 +56,18 @@ object SaveToPlaylist {
             body.addView(add, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), dp(10), dp(14), 0) })
 
             io.execute {
+                // 1) 재생목록 이름부터 바로 보여 줌 (기억해 둔 게 있으면 즉시)
                 val r = runCatching {
                     val api = YtApi(YtAccount.tokenBlocking(app) ?: error("로그인이 필요해요"))
-                    val pls = api.playlists()
-                    // 각 재생목록에 이 영상이 들었는지 (동시에)
-                    val inMap = ConcurrentHashMap<String, String>()
-                    pls.map { p -> io.submit { runCatching { api.playlistItemId(p.id, videoId) }.getOrNull()?.let { inMap[p.id] = it } } }
-                        .forEach { runCatching { it.get() } }
-                    Triple(api, pls, inMap)
+                    val pls = cached?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000 }?.second
+                        ?: api.playlists().also { cached = System.currentTimeMillis() to it }
+                    api to pls
+                }
+                val inMap = ConcurrentHashMap<String, String>()
+                fun render(api: YtApi, pls: List<YtApi.Playlist>) {
+                    list.removeAllViews()
+                    if (pls.isEmpty()) list.addView(BtUi.text(a, "아직 재생목록이 없어요", 15f).apply { setPadding(dp(22), dp(16), dp(22), dp(16)) })
+                    pls.forEach { p -> list.addView(row(a, api, p, videoId, inMap)) }
                 }
                 a.runOnUiThread {
                     list.removeView(loading)
@@ -69,10 +75,13 @@ object SaveToPlaylist {
                         list.addView(BtUi.text(a, "재생목록을 불러오지 못했어요\n${e.message ?: ""}", 14f).apply {
                             setPadding(dp(22), dp(16), dp(22), dp(16))
                         })
-                    }.onSuccess { (api, pls, inMap) ->
-                        if (pls.isEmpty()) list.addView(BtUi.text(a, "아직 재생목록이 없어요", 15f).apply { setPadding(dp(22), dp(16), dp(22), dp(16)) })
-                        pls.forEach { p -> list.addView(row(a, api, p, videoId, inMap)) }
-                    }
+                    }.onSuccess { (api, pls) -> render(api, pls) }
+                }
+                // 2) 이 영상이 어디에 들었는지는 동시에 확인해서 체크 표시만 다시 그림
+                r.onSuccess { (api, pls) ->
+                    pls.map { p -> io.submit { runCatching { api.playlistItemId(p.id, videoId) }.getOrNull()?.let { inMap[p.id] = it } } }
+                        .forEach { runCatching { it.get() } }
+                    if (inMap.isNotEmpty()) a.runOnUiThread { if (dialog.isShowing) render(api, pls) }
                 }
             }
         }
@@ -173,6 +182,7 @@ object SaveToPlaylist {
                 io.execute {
                     val r = runCatching {
                         val api = YtApi(YtAccount.tokenBlocking(app) ?: error("로그인이 필요해요"))
+                        cached = null   // 새 재생목록이 다음에 바로 보이게
                         val id = api.createPlaylist(t, privacy)
                         if (videoId != null) api.addToPlaylist(id, videoId)
                     }

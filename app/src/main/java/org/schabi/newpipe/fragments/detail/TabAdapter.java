@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
+import androidx.fragment.app.FragmentTransaction;
 import androidx.fragment.app.FragmentPagerAdapter;
 
 import java.util.ArrayList;
@@ -50,8 +51,28 @@ public class TabAdapter extends FragmentPagerAdapter {
     }
 
     public void clearAllItems() {
+        // 귤튜브: 화면마다 고유 번호를 쓰므로 버린 화면은 직접 떼어 내야 쌓이지 않음
+        // (안 떼면 영상을 넘길수록 옛 탭이 쌓여 앱을 내릴 때 TransactionTooLarge 로 꺼짐)
+        removeFromManager(new ArrayList<>(mFragmentList));
         mFragmentList.clear();
         mFragmentTitleList.clear();
+    }
+
+    private void removeFromManager(final List<Fragment> old) {
+        if (old.isEmpty() || fragmentManager.isDestroyed()) {
+            return;
+        }
+        final FragmentTransaction tx = fragmentManager.beginTransaction();
+        boolean any = false;
+        for (final Fragment f : old) {
+            if (f != null && f.isAdded()) {
+                tx.remove(f);
+                any = true;
+            }
+        }
+        if (any) {
+            tx.commitAllowingStateLoss();
+        }
     }
 
     public void removeItem(final int position) {
@@ -60,7 +81,11 @@ public class TabAdapter extends FragmentPagerAdapter {
     }
 
     public void updateItem(final int position, final Fragment fragment) {
+        final Fragment old = mFragmentList.get(position);
         mFragmentList.set(position, fragment);
+        if (old != null && old != fragment) {
+            removeFromManager(java.util.Collections.singletonList(old));
+        }
     }
 
     public void updateItem(final String title, final Fragment fragment) {
