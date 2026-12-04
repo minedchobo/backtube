@@ -11,11 +11,12 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * 귤튜브: 유튜브 뮤직 '새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
- * 지역은 기기 설정 그대로 보낸다(우회하지 않음). 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
- * 서버가 'Premium 전용' 안내를 돌려주므로 그 사실을 그대로 보여 준다.
+ * 귤튜브: 유튜브 뮤직 '둘러보기(홈)'·'새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
+ * 지역은 기기(통신망) 설정 그대로 보낸다 — 우회하지 않음. 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
+ * 서버가 'Premium 전용'을 돌려주므로 그대로 안내한다. 새로고침 버튼으로 (예: VPN 접속 시) 다시 시도할 수 있다.
  */
 object YtMusic {
+    const val HOME = "FEmusic_home"
     const val NEW_RELEASES = "FEmusic_new_releases_albums"
     const val CHARTS = "FEmusic_charts"
 
@@ -34,10 +35,13 @@ object YtMusic {
 
     /**
      * 위치(국가). 유튜브 앱 설정의 '위치'와 같은 것.
-     * 사용자가 고른 게 있으면 그것, 없으면 실제로 접속한 통신망의 나라(외국에 사는 한국인도 맞게),
-     * 그다음 유심 나라, 마지막으로 휴대폰 언어의 나라.
+     * 사용자가 고른 게 있으면 그것, 없으면 실제로 접속한 통신망/유심/언어의 나라.
+     * (VPN 등으로 다른 나라에서 접속하면 '위치'를 직접 고르고 새로고침.)
      */
     fun country(c: Context): String = chosenRegion(c) ?: autoRegion(c)
+
+    /** 요청에 쓸 언어. 위치가 한국이면 한국어, 그 밖에는 영국 영어. */
+    fun lang(c: Context): String = if (country(c) == "KR") "ko" else "en-GB"
 
     fun chosenRegion(c: Context): String? =
         c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null)
@@ -70,12 +74,14 @@ object YtMusic {
             "context", JSONObject().put(
                 "client", JSONObject()
                     .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
-                    .put("hl", "ko").put("gl", country(c))
+                    .put("hl", lang(c)).put("gl", country(c))
             )
         ).put("browseId", browseId)
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("Accept-Language", if (country(c) == "KR") "ko-KR,ko;q=0.9" else "en-GB,en;q=0.9")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()

@@ -50,7 +50,7 @@ class MusicFragment : BaseFragment() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(12), dp(4), dp(12), dp(8))
         }
-        val names = listOf("내 음악", "새 릴리스", "차트")
+        val names = listOf("내 음악", "둘러보기", "새 릴리스", "차트")
         val pills = names.mapIndexed { i, n ->
             BtUi.text(c, n, 16f, bold = true).apply {
                 gravity = Gravity.CENTER
@@ -60,7 +60,11 @@ class MusicFragment : BaseFragment() {
         }
         pills.forEach { tabs.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) }) }
         this.pills = pills
-        outer.addView(tabs)
+        // 탭이 4개라 좁은 화면에서 넘칠 수 있으니 가로 스크롤
+        outer.addView(android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabs)
+        })
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         mine = root
         outer.addView(root)
@@ -108,7 +112,11 @@ class MusicFragment : BaseFragment() {
         }
         mine.visibility = if (i == 0) View.VISIBLE else View.GONE
         ytm.visibility = if (i == 0) View.GONE else View.VISIBLE
-        if (i != 0) loadYtm(if (i == 1) YtMusic.NEW_RELEASES else YtMusic.CHARTS)
+        if (i != 0) loadYtm(when (i) {
+            1 -> YtMusic.HOME
+            2 -> YtMusic.NEW_RELEASES
+            else -> YtMusic.CHARTS
+        })
     }
 
     // ---------- 유튜브 뮤직 (새 릴리스·차트) ----------
@@ -126,6 +134,7 @@ class MusicFragment : BaseFragment() {
                 r.onSuccess { ytmCache[id] = it; if (page != 0) showYtm(it) }
                     .onFailure {
                         ytm.removeAllViews()
+                        ytm.addView(regionBar())
                         ytm.addView(BtUi.text(c, "불러오지 못했어요: ${it.message}", 15f, alpha = 0.7f).apply {
                             setPadding(dp(18), dp(8), dp(18), dp(8))
                         })
@@ -156,9 +165,18 @@ class MusicFragment : BaseFragment() {
                 }
             }
         }
+        // 새로고침 (VPN 등으로 다른 나라에서 접속한 사람이 다시 시도)
+        val refresh = BtUi.text(c, "새로고침  ⟳", 14f, bold = true).apply {
+            background = BtUi.rounded(0x33808080, dp(18).toFloat())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        BtUi.clickable(refresh) { ytmCache.clear(); selectPage(page) }
         return LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(4), dp(14), dp(4))
             addView(pill)
+            addView(refresh, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
         }
     }
 
@@ -168,20 +186,19 @@ class MusicFragment : BaseFragment() {
         ytm.addView(regionBar())
         when (r) {
             is YtMusic.Result.Unavailable -> {
-                val kr = YtMusic.country(c) == "KR"
+                val name = YtMusic.regionName(YtMusic.country(c))
                 val card = LinearLayout(c).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(20), dp(20), dp(20), dp(20))
                     background = BtUi.rounded(0x22808080, dp(18).toFloat())
                 }
                 card.addView(BtUi.icon(c, R.drawable.ic_music_note, 40, BtUi.ACCENT))
-                card.addView(BtUi.text(c, "이 지역에서는 지원되지 않아요", 19f, bold = true).apply { setPadding(0, dp(12), 0, dp(6)) })
+                card.addView(BtUi.text(c, "지금 계신 곳에서는 Premium이 필요해요", 19f, bold = true).apply { setPadding(0, dp(12), 0, dp(6)) })
                 card.addView(BtUi.text(
                     c,
-                    (if (kr) "대한민국에서는 YouTube Premium을 구매해야 YouTube Music 차트·새 릴리스가 지원돼요.\n"
-                    else "현재 지역에서는 YouTube Music이 Premium 회원에게만 제공돼요.\n") +
-                        "외국에 살고 있다면 위의 '위치'에서 사는 나라를 골라 주세요.\n" +
-                        "'내 음악'의 재생목록과 홈·검색의 뮤직비디오는 그대로 들을 수 있어요.",
+                    "‘$name’에서는 YouTube Music 차트·새 릴리스·둘러보기를 들으려면 YouTube Premium이 있어야 해요.\n" +
+                        "'내 음악'의 재생목록과 홈·검색의 뮤직비디오는 Premium 없이도 그대로 들을 수 있어요.\n" +
+                        "다른 나라에서(예: VPN) 접속한다면 위의 '위치'에서 그 나라를 고르고 '새로고침'을 눌러 주세요.",
                     15f, alpha = 0.8f
                 ))
                 ytm.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), dp(8), dp(14), 0) })
