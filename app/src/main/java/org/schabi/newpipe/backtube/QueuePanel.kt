@@ -79,8 +79,9 @@ class QueuePanel(
 
     /** 세로 창 높이 비율 = 화면 높이 대비 (기본: 영상 아래부터 끝까지) */
     private fun ratio(): Float {
+        // 3단계: 막대(닫힘) · 영상 바로 아래 · 화면 꽉. 기억하는 건 '꽉'인지 아닌지만
         val saved = prefs.getFloat(RATIO_KEY, -1f)
-        if (saved > 0f) return saved
+        if (saved >= 0.95f) return 1f
         val h = root.height
         return if (h > 0) ((h - topOf()).toFloat() / h).coerceIn(MIN_PORT, 1f) else 0.6f
     }
@@ -138,15 +139,33 @@ class QueuePanel(
         p.layoutParams = lp
     }
 
+    /** 손을 떼면 가장 가까운 단계로 착 붙음: 막대(닫힘) · 영상 바로 아래 · 화면 꽉 */
     private fun dragEnd() {
         val p = panel ?: return
         if (panelSide) return
         val total = root.height.takeIf { it > 0 } ?: return
-        val r = p.layoutParams.height.toFloat() / total
-        if (r < MIN_PORT) { closePanel(); refresh(); return }
-        // 거의 끝까지 올렸으면 맨 위에 딱 붙임
-        prefs.edit().putFloat(RATIO_KEY, if (r > 0.95f) 1f else r).apply()
-        applyLayout()
+        val h = p.layoutParams.height
+        val half = (total - topOf()).coerceIn(dp(160), total)
+        val stops = listOf(0, half, total)
+        val target = stops.minByOrNull { kotlin.math.abs(it - h) } ?: half
+        val anim = android.animation.ValueAnimator.ofInt(h, maxOf(target, 1)).setDuration(180)
+        anim.addUpdateListener {
+            if (panel !== p) return@addUpdateListener
+            val lp = p.layoutParams; lp.height = it.animatedValue as Int; p.layoutParams = lp
+        }
+        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (panel !== p) return
+                when (target) {
+                    0 -> { closePanel(); refresh() }
+                    total -> { prefs.edit().putFloat(RATIO_KEY, 1f).apply(); applyLayout() }
+                    else -> { prefs.edit().remove(RATIO_KEY).apply(); applyLayout() }
+                }
+            }
+        })
+        resizing = true
+        anim.start()
+        p.postDelayed({ resizing = false }, 200)
     }
 
     // ---- 가로 칸: 옆으로 밀어 재생목록 ↔ 추천 영상 ----
@@ -275,8 +294,9 @@ class QueuePanel(
                     if (dragging) { resizing = true; dragBy(e.rawY - lastY); lastY = e.rawY }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) { resizing = false; dragEnd() }
+                    val was = dragging
                     dragging = false; resizing = false
+                    if (was) dragEnd()
                 }
             }
             return true
@@ -356,6 +376,18 @@ class QueuePanel(
         b.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         b.addView(BtUi.icon(a, R.drawable.ic_bt_expand_less, 28))
         BtUi.clickable(b) { openPanel() }
+        // 막대를 위로 쓸어 올려도 열림 (닫힘 → 영상 아래 단계)
+        var downY = 0f
+        b.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downY = e.rawY; false }
+                MotionEvent.ACTION_MOVE -> if (downY - e.rawY > slop * 2 && panel == null) {
+                    b.isPressed = false
+                    openPanel(); true
+                } else false
+                else -> false
+            }
+        }
         root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
             setMargins(0, 0, 0, bottomOf())
         })

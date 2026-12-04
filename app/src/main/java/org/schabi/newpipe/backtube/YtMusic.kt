@@ -46,8 +46,17 @@ object YtMusic {
      */
     fun country(c: Context): String = chosenRegion(c) ?: autoRegion(c)
 
-    /** 요청에 쓸 언어. 위치가 한국이면 한국어, 그 밖에는 영국 영어. */
-    fun lang(c: Context): String = if (country(c) == "KR") "ko" else "en-GB"
+    /** 요청에 쓸 언어 = 고른 나라의 말 (일본 → 일본어처럼, 그 나라 앱에서 보는 것과 같게) */
+    fun lang(c: Context): String {
+        val cc = country(c)
+        return when (cc) {
+            "KR" -> "ko"; "JP" -> "ja"; "TW" -> "zh-TW"; "HK" -> "zh-HK"; "CN" -> "zh-CN"
+            "US", "CA", "AU", "NZ", "SG", "PH", "IN", "NG", "KE", "ZA" -> "en"
+            "GB", "IE" -> "en-GB"
+            else -> Locale.getAvailableLocales().firstOrNull { it.country == cc && it.language.isNotEmpty() }
+                ?.language ?: "en"
+        }
+    }
 
     fun chosenRegion(c: Context): String? =
         c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null)
@@ -83,11 +92,13 @@ object YtMusic {
                     .put("hl", lang(c)).put("gl", country(c))
             )
         ).put("browseId", browseId)
+        // 차트는 유튜브 뮤직 자체에 '나라 고르기'가 있음 → 고른 나라의 차트를 그대로 요청
+        if (browseId == CHARTS) body.put("formData", JSONObject().put("selectedValues", JSONArray().put(country(c))))
         val req = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
-            .header("Accept-Language", if (country(c) == "KR") "ko-KR,ko;q=0.9" else "en-GB,en;q=0.9")
+            .header("Accept-Language", lang(c) + "," + lang(c).substringBefore('-') + ";q=0.9")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()

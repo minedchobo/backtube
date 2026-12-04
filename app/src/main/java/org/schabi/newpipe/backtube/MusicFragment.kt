@@ -211,6 +211,10 @@ class MusicFragment : BaseFragment() {
         val c = requireContext()
         ytm.removeAllViews()
         ytm.addView(regionBar())
+        ytm.addView(BtUi.text(c,
+            if (page == 3) "차트는 고른 나라의 차트를 그대로 보여 줘요."
+            else "둘러보기·새 릴리스는 유튜브가 실제로 접속한 곳(인터넷 위치)을 보고 정해요. 다른 나라 것은 '차트'에서 나라를 골라 보세요.",
+            12f, alpha = 0.55f).apply { setPadding(dp(18), 0, dp(18), dp(4)) })
         when (r) {
             is YtMusic.Result.Unavailable -> {
                 val name = YtMusic.regionName(YtMusic.country(c))
