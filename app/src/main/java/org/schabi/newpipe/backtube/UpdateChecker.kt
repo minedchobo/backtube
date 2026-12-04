@@ -48,7 +48,13 @@ object UpdateChecker {
     private var dialogOwner: Activity? = null
     private var start: (() -> Unit)? = null
     private var waitingPermission = false
+    /** '나중에'를 눌렀음 → 앱을 다시 열 때까지 안 띄움 */
+    private var snoozed = false
 
+    /** 앱에서 나감 (MainActivity.onStop) → 다음에 들어오면 다시 물어봄 */
+    fun onAppHidden(a: Activity) {
+        if (!a.isChangingConfigurations) snoozed = false
+    }
     private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)
 
     /**
@@ -66,6 +72,7 @@ object UpdateChecker {
             }
         }
         val p = pending ?: return
+        if (snoozed && !waitingPermission) return
         if (dialog?.isShowing != true || dialogOwner !== a) {
             showDialog(a, p.code, p.name, p.apk, p.notes)
         }
@@ -93,7 +100,7 @@ object UpdateChecker {
                     pending = Pending(code, name, apk, notes)
                     prefs(activity).edit().putInt("code", code).putString("name", name)
                         .putString("apk", apk).putString("notes", notes).apply()
-                    if (!activity.isFinishing && (dialog?.isShowing != true || dialogOwner !== activity)) {
+                    if (!snoozed && !activity.isFinishing && (dialog?.isShowing != true || dialogOwner !== activity)) {
                         showDialog(activity, code, name, apk, notes)
                     }
                 }
@@ -105,7 +112,7 @@ object UpdateChecker {
     }
 
     /**
-     * "업데이트가 필요해요" 카드 (흰 카드 + 굵은 제목 + 검은 버튼). 닫을 수 없다(필수 업데이트).
+     * "업데이트가 필요해요" 카드 (흰 카드 + 굵은 제목 + 검은 버튼 + 나중에).
      * 받는 동안에는 같은 버튼에 진행률을 보여 준다.
      */
     private fun showDialog(a: Activity, code: Int, name: String, apk: String, notes: String) {
@@ -149,6 +156,17 @@ object UpdateChecker {
         card.addView(button, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(32) })
+        // 나중에: 이번엔 닫고, 앱을 다시 열면 또 물어봄
+        val later = TextView(a).apply {
+            text = "나중에"
+            setTextColor(0xFF777777.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        card.addView(later, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
 
         runCatching { dialog?.dismiss() }
         val dialog = Dialog(a)
@@ -175,6 +193,13 @@ object UpdateChecker {
         }
         start = go
         button.setOnClickListener { go() }
+        later.setOnClickListener {
+            if (busy) return@setOnClickListener // 받는 중엔 그대로
+            snoozed = true
+            waitingPermission = false
+            prefs(a).edit().putBoolean("waiting", false).apply()
+            runCatching { dialog.dismiss() }
+        }
         dialog.show()
     }
 

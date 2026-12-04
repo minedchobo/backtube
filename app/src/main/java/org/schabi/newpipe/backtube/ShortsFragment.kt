@@ -53,7 +53,13 @@ class ShortsFragment : BaseFragment() {
     private lateinit var pager: ViewPager2
     private lateinit var status: TextView
     private var player: ExoPlayer? = null
-    private val texture by lazy { TextureView(requireContext()) }
+    private var textureOrNull: TextureView? = null
+    private val texture: TextureView get() = textureOrNull ?: TextureView(requireContext()).also { textureOrNull = it }
+    /** 다음 쇼츠를 미리 준비해 둔 플레이어 (넘기자마자 바로 재생) */
+    private class Pre(val pos: Int, val url: String, val player: ExoPlayer, val tex: TextureView, var rendered: Boolean = false)
+    private var pre: Pre? = null
+    /** 다른 탭에 갔다 옴 → 돌아오면 다음 쇼츠 */
+    private var leftTab = false
     private val urlCache = ConcurrentHashMap<String, StreamInfo>()
     /** 재생 준비(영상 정보) 전용 — 채널 모으기에 밀리지 않게 따로 */
     private val pool = Executors.newFixedThreadPool(4)
@@ -70,6 +76,11 @@ class ShortsFragment : BaseFragment() {
     /** 영상별 좋아요 상태·개수 */
     private val liked = HashMap<String, Boolean>()
     private val likeCount = HashMap<String, Long>()
+    /** 마지막으로 튼 칸 (다른 탭 갔다 오면 그다음 새 쇼츠부터) */
+    private var lastPlayed = -1
+    private var rotating = false
+    private var rootFrame: FrameLayout? = null
+    private var comments: ShortsComments? = null
 
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
@@ -82,6 +93,7 @@ class ShortsFragment : BaseFragment() {
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
                     boostOwner?.cancelBoost()
+                    comments?.close()
                     playAt(position)
                 }
                 override fun onPageScrollStateChanged(state: Int) {
@@ -96,7 +108,13 @@ class ShortsFragment : BaseFragment() {
             gravity = Gravity.CENTER
         }
         root.addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
-        if (items.isNotEmpty()) status.visibility = View.GONE
+        if (items.isNotEmpty()) {
+            status.visibility = View.GONE
+            // 다른 탭에 갔다 돌아옴: 봤던 쇼츠 말고 그다음 것부터
+            val target = (lastPlayed + if (rotating) 0 else 1).coerceIn(0, items.size - 1)
+            pager.setCurrentItem(target, false)
+        }
+        rootFrame = root
         return root
     }
 
@@ -106,23 +124,37 @@ class ShortsFragment : BaseFragment() {
         if (!loaded) {
             loaded = true
             loadFeed()
+        } else if (leftTab && current + 1 in items.indices) {
+            // 다른 탭 보고 돌아옴: 보던 쇼츠 말고 새 쇼츠
+            leftTab = false
+            pager.setCurrentItem(current + 1, false)
         } else if (player == null || current !in items.indices) {
             if (items.isNotEmpty()) pager.post { playAt(pager.currentItem) }
         } else {
             player?.play()
         }
+        leftTab = false
     }
 
     override fun onPause() {
         super.onPause()
         player?.pause()
+        // 앱은 그대로인데 이 탭만 멈춤 = 다른 탭으로 감 (앱을 나간 거면 돌아와서 같은 쇼츠)
+        leftTab = activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
     }
 
     override fun onDestroyView() {
         view?.removeCallbacks(tick)
+        comments?.release()
+        comments = null
+        rootFrame = null
+        // 화면 회전이면 같은 쇼츠 그대로, 다른 탭에 갔다 온 거면 다음 쇼츠
+        rotating = activity?.isChangingConfigurations == true
         super.onDestroyView()
+        releasePre()
         player?.release()
         player = null
+        textureOrNull = null
         current = -1
     }
 
@@ -192,13 +224,18 @@ class ShortsFragment : BaseFragment() {
                     val ch = ChannelInfo.getInfo(yt, u)
                     val tab = ch.tabs.firstOrNull { it.contentFilters.contains(ChannelTabs.SHORTS) }
                         ?: return@runCatching emptyList<StreamInfoItem>()
-                    ChannelTabInfo.getInfo(yt, tab).relatedItems.filterIsInstance<StreamInfoItem>().take(5)
+                    ChannelTabInfo.getInfo(yt, tab).relatedItems.filterIsInstance<StreamInfoItem>().take(15)
                 }.onFailure { android.util.Log.w("BtShorts", "channel $u failed: $it") }.getOrDefault(emptyList())
             }
         }
         val perChannel = ArrayList<List<StreamInfoItem>>()
+        val seenLeft = ArrayList<StreamInfoItem>()
+        val seen = SeenShorts.load(app)
         repeat(channelUrls.size) {
-            val got = runCatching { done.take().get() }.getOrDefault(emptyList())
+            val all = runCatching { done.take().get() }.getOrDefault(emptyList())
+            // 이미 본 쇼츠는 맨 끝으로 (새 게 없을 때만 다시 보여 줌)
+            val got = all.filter { s -> SeenShorts.id(s.url) !in seen }
+            seenLeft += all.filter { s -> SeenShorts.id(s.url) in seen }
             perChannel += got
             if (got.isNotEmpty()) emit(got.take(2))
         }
@@ -217,44 +254,108 @@ class ShortsFragment : BaseFragment() {
                 .getOrNull()?.let { mixed += it }
         }
         android.util.Log.i("BtShorts", "subs=${subs.size} channels=${channelUrls.size} rest=${mixed.size}")
-        emit(mixed.distinctBy { it.url })
+        emit(mixed.filter { SeenShorts.id(it.url) !in seen }.distinctBy { it.url })
+        emit(seenLeft.shuffled())
     }
 
     // ---------- 재생 ----------
 
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val c = requireContext()
-        val load = com.google.android.exoplayer2.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2_000, 20_000, 500, 1_000)
-            .build()
-        val p = ExoPlayer.Builder(c).setLoadControl(load).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            setVideoTextureView(texture)
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
-                    android.util.Log.w("BtShorts", "player error", error)
-                }
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    showPaused(!isPlaying && playbackState == Player.STATE_READY)
-                }
-                override fun onVideoSizeChanged(size: com.google.android.exoplayer2.video.VideoSize) {
-                    fitTexture(size.width, size.height)
-                }
-                override fun onRenderedFirstFrame() {
-                    // 첫 화면이 나오면 썸네일 숨김
-                    holderAt(current)?.thumb?.visibility = View.INVISIBLE
-                }
-            })
-        }
+        val p = buildPlayer(texture)
         player = p
         return p
+    }
+
+    private fun buildPlayer(tex: TextureView): ExoPlayer {
+        val load = com.google.android.exoplayer2.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1_500, 20_000, 300, 800)
+            .build()
+        val p = ExoPlayer.Builder(requireContext()).setLoadControl(load).build()
+        p.repeatMode = Player.REPEAT_MODE_ONE
+        p.setVideoTextureView(tex)
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
+                android.util.Log.w("BtShorts", "player error", error)
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (p === player) showPaused(!isPlaying && p.playbackState == Player.STATE_READY)
+            }
+            override fun onVideoSizeChanged(size: com.google.android.exoplayer2.video.VideoSize) {
+                tex.tag = intArrayOf(size.width, size.height)
+                fitTexture(tex)
+            }
+            override fun onRenderedFirstFrame() {
+                // 첫 화면이 나오면 썸네일 숨김 (미리 준비한 다음 쇼츠도)
+                if (p === player) holderAt(current)?.thumb?.visibility = View.INVISIBLE
+                else pre?.takeIf { it.player === p }?.let { it.rendered = true; holderAt(it.pos)?.thumb?.visibility = View.INVISIBLE }
+            }
+        })
+        return p
+    }
+
+    /** 다음 쇼츠를 미리 받아 첫 화면까지 준비 (소리 없이 멈춘 채). */
+    private fun preloadNext() {
+        val pos = current + 1
+        if (pos !in items.indices || !isAdded) return
+        val url = items[pos].url
+        if (pre?.url == url) return
+        val info = urlCache[url] ?: return // 정보가 오면 다시 불림
+        releasePre()
+        val src = runCatching { resolver.resolve(info) }.getOrNull() ?: return
+        val tex = TextureView(requireContext())
+        val p = buildPlayer(tex)
+        p.setMediaSource(src)
+        p.playWhenReady = false
+        p.prepare()
+        pre = Pre(pos, url, p, tex)
+        attachPre()
+    }
+
+    private fun attachPre() {
+        val pr = pre ?: return
+        val h = holderAt(pr.pos) ?: return
+        if (pr.tex.parent === h.videoBox) return
+        (pr.tex.parent as? ViewGroup)?.removeView(pr.tex)
+        h.videoBox.addView(pr.tex, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        h.videoBox.post { fitTexture(pr.tex) }
+        if (pr.rendered) h.thumb.visibility = View.INVISIBLE
+    }
+
+    private fun releasePre() {
+        pre?.let { it.player.release(); (it.tex.parent as? ViewGroup)?.removeView(it.tex) }
+        pre = null
     }
 
     private fun playAt(pos: Int) {
         if (pos !in items.indices || !isAdded) return
         current = pos
+        lastPlayed = pos
         val item = items[pos]
+        SeenShorts.mark(requireContext(), item.url)
+        val pr = pre
+        if (pr != null && pr.url == item.url) {
+            // 미리 준비해 둔 것으로 바꿔 끼우고 바로 재생
+            pre = null
+            player?.release()
+            textureOrNull?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            player = pr.player
+            textureOrNull = pr.tex
+            pr.player.setPlaybackParameters(PlaybackParameters(1f))
+            pr.player.seekTo(0)
+            pr.player.playWhenReady = isResumed
+            (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
+                for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
+            }
+            attachTexture(pos)
+            if (pr.rendered) holderAt(pos)?.thumb?.visibility = View.INVISIBLE
+            urlCache[item.url]?.let { info -> holderAt(pos)?.title?.text = info.name; onInfo(info) }
+            view?.removeCallbacks(tick)
+            view?.post(tick)
+            prefetchAround(pos)
+            preloadNext()
+            return
+        }
         val p = ensurePlayer()
         p.stop()
         p.setPlaybackParameters(PlaybackParameters(1f))
@@ -270,13 +371,16 @@ class ShortsFragment : BaseFragment() {
             start(p, cached)
         } else {
             pool.execute {
-                val stream = runCatching { resolve(url) }
-                    .onFailure { android.util.Log.w("BtShorts", "resolve failed $url", it) }.getOrNull()
+                val res = runCatching { resolve(url) }
+                    .onFailure { android.util.Log.w("BtShorts", "resolve failed $url", it) }
+                val stream = res.getOrNull()
+                val why = (res.exceptionOrNull() as? org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException)
+                    ?.let { BtErrors.friendly(it.message) }
 
                 view?.post {
                     if (current != pos || !isAdded) return@post
                     if (stream == null) {
-                        Toast.makeText(requireContext(), "이 쇼츠는 재생할 수 없어요. 넘겨 주세요.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), (why ?: "이 쇼츠는 재생할 수 없어요.") + " 넘겨 주세요.", Toast.LENGTH_LONG).show()
                     } else {
                         urlCache[url] = stream
                         start(p, stream)
@@ -299,6 +403,8 @@ class ShortsFragment : BaseFragment() {
             pool.execute {
                 runCatching { resolve(u) }.getOrNull()?.let { urlCache[u] = it }
                 inFlight.remove(u)
+                // 바로 다음 쇼츠 정보가 왔으면 영상까지 미리 준비
+                view?.post { if (current + 1 in items.indices && items[current + 1].url == u) preloadNext() }
             }
         }
     }
@@ -350,14 +456,17 @@ class ShortsFragment : BaseFragment() {
         p.setMediaSource(source)
         p.prepare()
         if (isResumed) p.play()
+        preloadNext()
     }
 
     /** 영상 비율 그대로 화면 안에 맞춤 (늘어나지 않게). */
-    private fun fitTexture(vw: Int, vh: Int) {
-        val box = texture.parent as? View ?: return
+    private fun fitTexture(tex: TextureView) {
+        val size = tex.tag as? IntArray ?: return
+        val (vw, vh) = size[0] to size[1]
+        val box = tex.parent as? View ?: return
         if (vw <= 0 || vh <= 0 || box.width == 0) return
         val scale = minOf(box.width / vw.toFloat(), box.height / vh.toFloat())
-        texture.layoutParams = FrameLayout.LayoutParams((vw * scale).toInt(), (vh * scale).toInt(), Gravity.CENTER)
+        tex.layoutParams = FrameLayout.LayoutParams((vw * scale).toInt(), (vh * scale).toInt(), Gravity.CENTER)
     }
 
     private fun showPaused(paused: Boolean) {
@@ -378,6 +487,7 @@ class ShortsFragment : BaseFragment() {
         // 영상은 썸네일 위에, 글자·버튼 아래에
         holder.videoBox.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
         holder.thumb.visibility = View.VISIBLE
+        holder.videoBox.post { fitTexture(texture) }
     }
 
     // ---------- 한 장(쇼츠 하나) ----------
@@ -549,7 +659,7 @@ class ShortsFragment : BaseFragment() {
             }
             sideBtn(h.likeIcon, h.likeText) { toggleLike(h) }
             sideBtn(BtUi.icon(c, R.drawable.ic_comment, 32, Color.WHITE), BtUi.text(c, "댓글", 12f).apply { setTextColor(Color.WHITE) }) {
-                openFull(h.bindingAdapterPosition)
+                openComments(h.bindingAdapterPosition)
             }
             sideBtn(BtUi.icon(c, R.drawable.ic_share, 32, Color.WHITE), BtUi.text(c, "공유", 12f).apply { setTextColor(Color.WHITE) }) {
                 share(h.bindingAdapterPosition)
@@ -577,8 +687,47 @@ class ShortsFragment : BaseFragment() {
             CoilHelper.loadThumbnail(h.thumb, it.thumbnails)
             h.bigHeart.visibility = View.GONE
             h.pauseIcon.visibility = View.GONE
+            // 댓글 창 때 줄였던 모양 되돌리기 (칸 재사용)
+            h.videoBox.scaleX = 1f; h.videoBox.scaleY = 1f; h.videoBox.translationX = 0f
+            for (i in 0 until h.root.childCount) h.root.getChildAt(i).alpha = 1f
             bindSide(h, position)
+            // 재사용된 칸에 다른 쇼츠의 화면이 남아 있으면 떼어 냄
+            for (i in h.videoBox.childCount - 1 downTo 0) {
+                val v = h.videoBox.getChildAt(i)
+                if (v is TextureView && !(v === textureOrNull && position == current) && !(v === pre?.tex && position == pre?.pos)) h.videoBox.removeView(v)
+            }
             if (position == current) h.root.post { attachTexture(position) }
+            if (position == pre?.pos) h.root.post { attachPre() }
+        }
+    }
+
+    /** 댓글: 아래에서 올라오는 창, 영상은 위로 줄어든 채 계속 재생. */
+    private fun openComments(pos: Int) {
+        if (pos !in items.indices) return
+        val root = rootFrame ?: return
+        val c = comments ?: ShortsComments(requireActivity(), root) { open, sheetH -> onCommentsState(open, sheetH) }
+            .also { comments = it }
+        c.open(items[pos].serviceId, items[pos].url)
+    }
+
+    private fun onCommentsState(open: Boolean, sheetH: Int) {
+        val root = rootFrame ?: return
+        pager.isUserInputEnabled = !open
+        val h = holderAt(current) ?: return
+        val box = h.videoBox
+        if (sheetH < 0) {
+            // 가로: 댓글이 오른쪽 → 영상은 왼쪽 남은 칸 가운데로
+            box.animate().translationX(if (open) sheetH / 2f else 0f).setDuration(220).start()
+        } else {
+            val scale = if (open && root.height > 0) ((root.height - sheetH).toFloat() / box.height.coerceAtLeast(1)).coerceIn(0.2f, 1f) else 1f
+            box.pivotX = box.width / 2f
+            box.pivotY = 0f
+            box.animate().scaleX(scale).scaleY(scale).translationX(0f).setDuration(220).start()
+        }
+        // 영상 위 글자·버튼은 댓글 보는 동안 숨김
+        for (i in 0 until h.root.childCount) {
+            val v = h.root.getChildAt(i)
+            if (v !== box) v.animate().alpha(if (open) 0f else 1f).setDuration(150).start()
         }
     }
 

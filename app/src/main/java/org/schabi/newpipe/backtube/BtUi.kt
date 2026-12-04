@@ -97,15 +97,19 @@ object BtUi {
         box.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         var count: TextView? = null
         if (playlist) {
+            // 유튜브처럼 오른쪽 아래 작은 배지: [≡▶ 동영상 8개]
             val band = LinearLayout(c).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setBackgroundColor(0xB3000000.toInt())
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(0xCC000000.toInt(), dp(c, 6).toFloat())
+                setPadding(dp(c, 6), dp(c, 2), dp(c, 8), dp(c, 2))
             }
-            band.addView(icon(c, R.drawable.ic_playlist_play, 22, Color.WHITE))
-            count = text(c, "", 13f, bold = true).apply { setTextColor(Color.WHITE) }
+            band.addView(icon(c, R.drawable.ic_playlist_play, 16, Color.WHITE))
+            count = text(c, "", 12f, bold = true).apply { setTextColor(Color.WHITE); setPadding(dp(c, 3), 0, 0, 0) }
             band.addView(count)
-            box.addView(band, FrameLayout.LayoutParams(w * 3 / 10, MATCH_PARENT, Gravity.END))
+            box.addView(band, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply {
+                setMargins(0, 0, dp(c, 6), dp(c, 6))
+            })
         }
         return Triple(box, img, count)
     }

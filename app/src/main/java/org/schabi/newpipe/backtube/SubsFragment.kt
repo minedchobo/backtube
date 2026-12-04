@@ -2,6 +2,7 @@ package org.schabi.newpipe.backtube
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -44,8 +45,19 @@ class SubsFragment : BaseFragment() {
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val c = requireContext()
-        val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        // AppBarLayout 은 MaterialComponents 테마가 필요 → Bridge 테마를 덧씌움
+        val dark = org.schabi.newpipe.util.ThemeHelper.isLightThemeSelected(requireContext()).not()
+        val c = android.view.ContextThemeWrapper(requireContext(),
+            if (dark) com.google.android.material.R.style.Theme_MaterialComponents_Bridge
+            else com.google.android.material.R.style.Theme_MaterialComponents_Light_Bridge)
+        // 아래로 내리면 채널 줄이 사라지고, 조금 올리면 다시 나타남 (유튜브처럼)
+        val root = androidx.coordinatorlayout.widget.CoordinatorLayout(c)
+        val appBar = com.google.android.material.appbar.AppBarLayout(c).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = 0f
+            stateListAnimator = null
+        }
+        val header = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         val bar = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -68,9 +80,18 @@ class SubsFragment : BaseFragment() {
         }
         BtUi.clickable(all) { startActivity(Intent(c, ChannelListActivity::class.java)) }
         bar.addView(all)
-        root.addView(bar)
-        root.addView(View(c).apply { setBackgroundColor(0x30808080) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
-        root.addView(FrameLayout(c).apply { id = feedId }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        header.addView(bar)
+        header.addView(View(c).apply { setBackgroundColor(0x30808080) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
+        appBar.addView(header, com.google.android.material.appbar.AppBarLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            scrollFlags = com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_ENTER_ALWAYS or
+                com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_SNAP
+        })
+        root.addView(appBar, androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(FrameLayout(c).apply { id = feedId },
+            androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+                behavior = com.google.android.material.appbar.AppBarLayout.ScrollingViewBehavior()
+            })
         return root
     }
 

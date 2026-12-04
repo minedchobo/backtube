@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 class YtApi(private val token: String) {
 
     data class Sub(val channelId: String, val title: String, val description: String?, val thumbnail: String?)
-    data class Playlist(val id: String, val title: String, val count: Int, val thumbnail: String?)
+    data class Playlist(val id: String, val title: String, val count: Int, val thumbnail: String?, val privacy: String = "", val description: String = "")
     data class Video(val id: String, val title: String, val channel: String?, val thumbnail: String?) {
         val url get() = "https://www.youtube.com/watch?v=$id"
 
@@ -39,6 +39,7 @@ class YtApi(private val token: String) {
         when (method) {
             "POST" -> b.post((body ?: "{}").toRequestBody("application/json".toMediaType()))
             "DELETE" -> b.delete()
+            "PUT" -> b.put((body ?: "{}").toRequestBody("application/json".toMediaType()))
             else -> b.get()
         }
         http.newCall(b.build()).execute().use { res ->
@@ -98,12 +99,70 @@ class YtApi(private val token: String) {
 
     fun playlists(): List<Playlist> {
         val out = ArrayList<Playlist>()
-        paged("playlists?part=snippet,contentDetails&mine=true", 1000) {
+        paged("playlists?part=snippet,contentDetails,status&mine=true", 1000) {
             val s = it.getJSONObject("snippet")
             val count = it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0
-            out += Playlist(it.getString("id"), s.optString("title"), count, thumb(s))
+            val privacy = it.optJSONObject("status")?.optString("privacyStatus").orEmpty()
+            out += Playlist(it.getString("id"), s.optString("title"), count, thumb(s), privacy, s.optString("description"))
         }
         return out
+    }
+
+    /** 이 재생목록에 이 영상이 들어 있으면 그 항목 ID (빼기용), 없으면 null. */
+    fun playlistItemId(playlistId: String, videoId: String): String? =
+        call("GET", "playlistItems?part=id&maxResults=1&playlistId=" + enc(playlistId) + "&videoId=" + enc(videoId))
+            .optJSONArray("items")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
+
+    fun addToPlaylist(playlistId: String, videoId: String) {
+        val body = JSONObject().put("snippet", JSONObject().put("playlistId", playlistId).put(
+            "resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId)))
+        call("POST", "playlistItems?part=snippet", body.toString())
+    }
+
+    fun removePlaylistItem(itemId: String) {
+        call("DELETE", "playlistItems?id=" + enc(itemId))
+    }
+
+    /** 새 재생목록 → ID. privacy = public / unlisted / private */
+    fun createPlaylist(title: String, privacy: String, description: String = ""): String {
+        val body = JSONObject()
+            .put("snippet", JSONObject().put("title", title).put("description", description))
+            .put("status", JSONObject().put("privacyStatus", privacy))
+        return call("POST", "playlists?part=snippet,status", body.toString()).getString("id")
+    }
+
+    fun updatePlaylist(id: String, title: String, description: String, privacy: String) {
+        val body = JSONObject().put("id", id)
+            .put("snippet", JSONObject().put("title", title).put("description", description))
+            .put("status", JSONObject().put("privacyStatus", privacy))
+        call("PUT", "playlists?part=snippet,status", body.toString())
+    }
+
+    fun deletePlaylist(id: String) {
+        call("DELETE", "playlists?id=" + enc(id))
+    }
+
+    /** 채널 자세한 정보 (정보 탭용). */
+    data class ChannelAbout(
+        val handle: String?, val description: String?, val subscribers: Long, val hiddenSubs: Boolean,
+        val videos: Long, val views: Long, val joined: String?, val country: String?
+    )
+
+    fun channelAbout(channelId: String): ChannelAbout? {
+        val it = call("GET", "channels?part=snippet,statistics&id=" + enc(channelId))
+            .optJSONArray("items")?.optJSONObject(0) ?: return null
+        val s = it.optJSONObject("snippet")
+        val st = it.optJSONObject("statistics")
+        return ChannelAbout(
+            s?.optString("customUrl")?.ifEmpty { null },
+            s?.optString("description")?.ifEmpty { null },
+            st?.optString("subscriberCount")?.toLongOrNull() ?: -1,
+            st?.optBoolean("hiddenSubscriberCount") ?: false,
+            st?.optString("videoCount")?.toLongOrNull() ?: -1,
+            st?.optString("viewCount")?.toLongOrNull() ?: -1,
+            s?.optString("publishedAt")?.take(10)?.ifEmpty { null },
+            s?.optString("country")?.ifEmpty { null },
+        )
     }
 
     fun playlistVideos(playlistId: String): List<Video> {

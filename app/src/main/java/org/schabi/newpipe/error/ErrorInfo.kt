@@ -257,8 +257,9 @@ class ErrorInfo private constructor(
                         YOUTUBE_IP_BAN_FAQ_URL
                     )
 
+                // 귤튜브: 유튜브가 준 이유를 한국어로 (방송 시작 전·멤버십 전용·삭제됨 등)
                 throwable is ContentNotAvailableException ->
-                    ErrorMessage(R.string.content_not_available)
+                    ErrorMessage(R.string.bt_plain, org.schabi.newpipe.backtube.BtErrors.friendly(throwable.message))
 
                 // other extractor exceptions
                 throwable is ContentNotSupportedException ->
@@ -357,7 +358,8 @@ class ErrorInfo private constructor(
                 is UnsupportedContentInCountryException,
                 is YoutubeMusicPremiumContentException -> true
 
-                else -> false
+                // 귤튜브: 이유를 알아들은 경우(방송 시작 전 등)는 '보고' 버튼 없이
+                else -> !org.schabi.newpipe.backtube.BtErrors.friendly(e.message).startsWith("볼 수 없는 영상이에요.\n(")
             }
         }
     }

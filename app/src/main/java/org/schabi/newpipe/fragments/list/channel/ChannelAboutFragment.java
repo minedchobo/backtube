@@ -84,9 +84,36 @@ public class ChannelAboutFragment extends BaseDescriptionFragment {
                     Localization.localizeNumber(channelInfo.getSubscriberCount()));
         }
 
-        addImagesMetadataItem(inflater, layout, R.string.metadata_avatars,
-                channelInfo.getAvatars());
-        addImagesMetadataItem(inflater, layout, R.string.metadata_banners,
-                channelInfo.getBanners());
+        // 귤튜브: 핸들·가입일·동영상 수·조회수 (유튜브 계정 API) — 아바타 크기 같은 건 빼고
+        final boolean knownSubs = channelInfo.getSubscriberCount() != UNKNOWN_SUBSCRIBER_COUNT;
+        addMetadataItem(inflater, layout, true, R.string.bt_link, channelInfo.getUrl());
+        org.schabi.newpipe.backtube.BtChannel.load(requireActivity(), channelInfo.getUrl(), a -> {
+            if (!isAdded()) {
+                return kotlin.Unit.INSTANCE;
+            }
+            if (a.getHandle() != null) {
+                addMetadataItem(inflater, layout, false, R.string.bt_handle, a.getHandle());
+            }
+            if (!knownSubs && a.getSubscribers() >= 0 && !a.getHiddenSubs()) {
+                addMetadataItem(inflater, layout, false, R.string.metadata_subscribers,
+                        Localization.localizeNumber(a.getSubscribers()) + "명");
+            }
+            final String joined = org.schabi.newpipe.backtube.BtChannel.joinedKo(a.getJoined());
+            if (joined != null) {
+                addMetadataItem(inflater, layout, false, R.string.bt_joined, joined);
+            }
+            if (a.getVideos() >= 0) {
+                addMetadataItem(inflater, layout, false, R.string.bt_videos,
+                        Localization.localizeNumber(a.getVideos()) + "개");
+            }
+            if (a.getViews() >= 0) {
+                addMetadataItem(inflater, layout, false, R.string.bt_views,
+                        Localization.localizeNumber(a.getViews()) + "회");
+            }
+            if (a.getCountry() != null) {
+                addMetadataItem(inflater, layout, false, R.string.bt_country, a.getCountry());
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 }

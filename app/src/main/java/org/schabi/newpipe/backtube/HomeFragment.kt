@@ -81,17 +81,40 @@ class HomeFragment : BaseFragment() {
             })
         }
 
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(HorizontalScrollView(ctx).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(chips)
-            })
-            addView(
-                FrameLayout(ctx).apply { id = containerId },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            )
+        chipGroup = chips
+        instance = java.lang.ref.WeakReference(this)
+        // 아래로 내리면 분류 줄이 숨고, 조금 올리면 다시 나타남 (유튜브처럼)
+        val root = androidx.coordinatorlayout.widget.CoordinatorLayout(ctx)
+        val appBar = com.google.android.material.appbar.AppBarLayout(ctx).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            elevation = 0f
+            stateListAnimator = null
         }
+        appBar.addView(HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chips)
+        }, com.google.android.material.appbar.AppBarLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            scrollFlags = com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_ENTER_ALWAYS or
+                com.google.android.material.appbar.AppBarLayout.LayoutParams.SCROLL_FLAG_SNAP
+        })
+        root.addView(appBar, androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(FrameLayout(ctx).apply { id = containerId },
+            androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                behavior = com.google.android.material.appbar.AppBarLayout.ScrollingViewBehavior()
+            })
+        return root
+    }
+
+    private var chipGroup: ChipGroup? = null
+
+    /** 메뉴(서랍)에서 고른 분류를 홈 목록에 바로 적용. */
+    fun showKiosk(kioskId: String): Boolean {
+        val g = chipGroup ?: return false
+        val chip = (0 until g.childCount).map { g.getChildAt(it) }.firstOrNull { it.tag == kioskId } as? Chip ?: return false
+        chip.isChecked = true
+        select(ServiceHelper.getSelectedServiceId(requireContext()), kioskId)
+        return true
     }
 
     override fun onViewCreated(rootView: View, savedInstanceState: Bundle?) {
@@ -108,6 +131,11 @@ class HomeFragment : BaseFragment() {
         childFragmentManager.beginTransaction().replace(containerId, f).commitAllowingStateLoss()
     }
 
+    override fun onDestroyView() {
+        chipGroup = null
+        super.onDestroyView()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_KIOSK, selectedKiosk)
@@ -115,5 +143,10 @@ class HomeFragment : BaseFragment() {
 
     companion object {
         private const val KEY_KIOSK = "kiosk"
+        private var instance: java.lang.ref.WeakReference<HomeFragment>? = null
+
+        /** 서랍 메뉴용: 홈 탭이 있으면 그 분류로 바꾸고 true. */
+        @JvmStatic
+        fun showKioskOnHome(kioskId: String): Boolean = instance?.get()?.takeIf { it.isAdded }?.showKiosk(kioskId) ?: false
     }
 }

@@ -609,6 +609,21 @@ public class ChannelFragment extends BaseStateFragment<ChannelInfo>
         } else {
             binding.channelSubscriberView.setText(R.string.subscribers_count_not_available);
         }
+        // 귤튜브: 구독자 수를 못 가져왔으면 유튜브 계정 API 로 채움
+        if (result.getSubscriberCount() < 0) {
+            org.schabi.newpipe.backtube.BtChannel.load(activity, result.getUrl(), about -> {
+                if (binding == null) {
+                    return kotlin.Unit.INSTANCE;
+                }
+                if (about.getHiddenSubs()) {
+                    binding.channelSubscriberView.setText("구독자 수 비공개");
+                } else if (about.getSubscribers() >= 0) {
+                    binding.channelSubscriberView.setText(Localization
+                            .shortSubscriberCount(activity, about.getSubscribers()));
+                }
+                return kotlin.Unit.INSTANCE;
+            });
+        }
 
         if (!TextUtils.isEmpty(currentInfo.getParentChannelName())) {
             binding.subChannelTitleView.setText(String.format(

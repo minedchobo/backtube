@@ -73,18 +73,24 @@ object YtAccount {
             .filter { it.serviceId == youtubeServiceId }
             .mapNotNull { YtApi.channelIdFromUrl(it.url) }
             .toHashSet()
+        val existingUrls = manager.subscriptionTable().getAll().blockingFirst()
+            .mapNotNull { it.url?.trimEnd('/') }.toHashSet()
         var added = 0
         for (s in api.subscriptions()) {
-            if (s.channelId in existing) continue
+            val url = YtApi.channelUrl(s.channelId)
+            // 같은 채널이 두 번 오거나(페이지 겹침) 주소 모양만 다른 경우도 건너뜀
+            if (!existing.add(s.channelId) || !existingUrls.add(url)) continue
             val e = SubscriptionEntity(
                 serviceId = youtubeServiceId,
-                url = YtApi.channelUrl(s.channelId),
+                url = url,
                 name = s.title,
                 avatarUrl = s.thumbnail,
                 description = s.description
             )
-            manager.subscriptionTable().insert(e)
-            added++
+            // 하나가 겹쳐도 나머지는 계속 가져오기
+            runCatching { manager.subscriptionTable().insert(e) }
+                .onSuccess { added++ }
+                .onFailure { Log.w(TAG, "skip duplicate subscription $url", it) }
         }
         return added
     }

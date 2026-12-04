@@ -93,6 +93,12 @@ class YtListActivity : AppCompatActivity() {
         actions.addView(BtUi.actionButton(c, R.drawable.ic_shuffle, "섞기") { playAll(false, shuffle = true) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         header.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        if (mode == MODE_PLAYLISTS) {
+            val add = BtUi.actionButton(c, R.drawable.ic_add, "새 재생목록") {
+                org.schabi.newpipe.backtube.SaveToPlaylist.newPlaylist(this, null) { reload() }
+            }.apply { background = BtUi.rounded(0x1A808080, dp(14).toFloat()) }
+            header.addView(add, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        }
 
         val list = ListView(c).apply {
             divider = null
@@ -163,7 +169,11 @@ class YtListActivity : AppCompatActivity() {
     }
 
     private class Holder(val view: LinearLayout, val thumb: ImageView, val count: TextView?,
-                         val t1: TextView, val t2: TextView)
+                         val t1: TextView, val t2: TextView, val more: View? = null)
+
+    private fun playlistMenu(p: YtApi.Playlist) = org.schabi.newpipe.backtube.PlaylistMenu.show(this, p) { reload() }
+
+    private fun reload() = load(intent.getStringExtra(EXTRA_MODE) ?: MODE_LIKED, intent.getStringExtra(EXTRA_PLAYLIST_ID))
 
     private inner class RowAdapter : BaseAdapter() {
         override fun getCount() = rows.size
@@ -178,8 +188,11 @@ class YtListActivity : AppCompatActivity() {
             when (r) {
                 is Row.Pl -> {
                     h.t1.text = r.p.title
-                    h.t2.text = "동영상 ${r.p.count}개"
-                    h.count?.text = r.p.count.toString()
+                    h.t2.text = listOf(org.schabi.newpipe.backtube.BtSheet.privacyName(r.p.privacy), "재생목록")
+                        .filter { it.isNotEmpty() }.joinToString(" • ")
+                    h.count?.text = "동영상 ${r.p.count}개"
+                    h.more?.visibility = View.VISIBLE
+                    h.more?.setOnClickListener { playlistMenu(r.p) }
                     CoilHelper.loadThumbnail(h.thumb, r.p.thumbnail)
                 }
                 is Row.Vid -> {
@@ -211,7 +224,15 @@ class YtListActivity : AppCompatActivity() {
             row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
                 marginStart = BtUi.dp(c, 12)
             })
-            val h = Holder(row, img, count, t1, t2)
+            var more: View? = null
+            if (playlist) {
+                more = BtUi.icon(c, R.drawable.ic_more_vert, 24).apply {
+                    setPadding(BtUi.dp(c, 8), BtUi.dp(c, 4), 0, BtUi.dp(c, 4))
+                    isFocusable = false
+                }
+                row.addView(more, LinearLayout.LayoutParams(BtUi.dp(c, 32), BtUi.dp(c, 36)))
+            }
+            val h = Holder(row, img, count, t1, t2, more)
             row.tag = h
             return h
         }

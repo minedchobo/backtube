@@ -231,7 +231,32 @@ public final class VideoDetailFragment
     @Nullable
     private PlayerService playerService;
     private Player player;
-    private final PlayerHolder playerHolder = PlayerHolder.getInstance();
+    /** 귤튜브: 재생목록일 때 '다음:' 막대 + 목록 창 */
+    @Nullable
+    private org.schabi.newpipe.backtube.QueuePanel queuePanel;
+
+    @Nullable
+    private org.schabi.newpipe.backtube.QueuePanel queuePanel() {
+        if (binding == null || activity == null) {
+            return null;
+        }
+        if (queuePanel == null) {
+            queuePanel = new org.schabi.newpipe.backtube.QueuePanel(activity,
+                    (FrameLayout) binding.getRoot(),
+                    () -> binding == null ? 0 : binding.detailThumbnailRootLayout.getBottom(),
+                    () -> binding == null || binding.tabLayout.getVisibility() != View.VISIBLE
+                            ? 0 : binding.tabLayout.getHeight(),
+                    () -> player);
+        }
+        return queuePanel;
+    }
+
+    private void updateQueuePanel(@Nullable final PlayQueue q) {
+        final org.schabi.newpipe.backtube.QueuePanel qp = queuePanel();
+        if (qp != null) {
+            qp.update(q);
+        }
+    }    private final PlayerHolder playerHolder = PlayerHolder.getInstance();
 
     /*//////////////////////////////////////////////////////////////////////////
     // Service management
@@ -435,6 +460,7 @@ public final class VideoDetailFragment
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        queuePanel = null;
         binding = null;
     }
 
@@ -487,6 +513,13 @@ public final class VideoDetailFragment
         binding.detailControlsBackground.setOnClickListener(v -> openBackgroundPlayer(false));
         binding.detailControlsPopup.setOnClickListener(v -> openPopupPlayer(false));
         binding.detailControlsPlaylistAppend.setOnClickListener(makeOnClickListener(info -> {
+            // 귤튜브: 로그인했으면 유튜브 재생목록에 저장 ('저장 위치' 창)
+            if (currentInfo != null && org.schabi.newpipe.ytaccount.YtAccount.INSTANCE
+                    .isLoggedIn(requireContext())) {
+                org.schabi.newpipe.backtube.SaveToPlaylist.show(requireActivity(), info.getUrl(),
+                        info.getThumbnails());
+                return;
+            }
             if (getFM() != null && currentInfo != null) {
                 final Fragment fragment = getParentFragmentManager().
                         findFragmentById(R.id.fragment_holder);
@@ -1789,6 +1822,7 @@ public final class VideoDetailFragment
     @Override
     public void onQueueUpdate(final PlayQueue queue) {
         playQueue = queue;
+        updateQueuePanel(queue);
         if (DEBUG) {
             Log.d(TAG, "onQueueUpdate() called with: serviceId = ["
                     + serviceId + "], url = [" + url + "], name = ["
@@ -1833,6 +1867,7 @@ public final class VideoDetailFragment
                                  final boolean shuffled,
                                  final PlaybackParameters parameters) {
         setOverlayPlayPauseImage(player != null && player.isPlaying());
+        updateQueuePanel(player != null ? player.getPlayQueue() : null);
 
         switch (state) {
             case Player.STATE_PLAYING:
@@ -1863,6 +1898,7 @@ public final class VideoDetailFragment
 
     @Override
     public void onMetadataUpdate(final StreamInfo info, final PlayQueue queue) {
+        updateQueuePanel(queue);
         final StackItem item = findQueueInStack(queue);
         if (item != null) {
             // When PlayQueue can have multiple streams (PlaylistPlayQueue or ChannelPlayQueue)
@@ -1918,6 +1954,9 @@ public final class VideoDetailFragment
     @Override
     public void onFullscreenStateChanged(final boolean fullscreen) {
         setupBrightness();
+        if (queuePanel != null) {
+            queuePanel.setFullscreen(fullscreen);
+        }
         if (!isPlayerAndPlayerServiceAvailable()
                 || player.UIs().get(MainPlayerUi.class).isEmpty()
                 || getRoot().map(View::getParent).isEmpty()) {

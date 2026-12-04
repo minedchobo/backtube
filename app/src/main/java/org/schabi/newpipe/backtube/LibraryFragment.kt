@@ -223,8 +223,11 @@ class LibraryFragment : BaseFragment() {
             playlistBox.addView(BtUi.text(c, "유튜브에 만든 재생목록이 없어요.", 15f, alpha = 0.6f).apply {
                 setPadding(dp(18), dp(4), dp(18), dp(8))
             })
-            return
         }
+        playlistBox.addView(BtUi.navRow(c, R.drawable.ic_add, "새 재생목록", null) {
+            SaveToPlaylist.newPlaylist(requireActivity(), null) { shownPlaylistsFor = null; loadPlaylists(true) }
+        })
+        if (lists.isEmpty()) return
         for (p in lists) {
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -232,14 +235,17 @@ class LibraryFragment : BaseFragment() {
             }
             val (box, img, count) = BtUi.thumbBox(c, if (tablet) 220 else 160, playlist = true)
             CoilHelper.loadThumbnail(img, p.thumbnail)
-            count?.text = p.count.toString()
+            count?.text = "동영상 ${p.count}개"
             row.addView(box)
             val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(BtUi.text(c, p.title, 17f, lines = 2))
-            texts.addView(BtUi.text(c, "동영상 ${p.count}개", 14f, alpha = 0.65f).apply {
-                setPadding(0, dp(4), 0, 0)
-            })
+            texts.addView(BtUi.text(c, listOf(BtSheet.privacyName(p.privacy), "재생목록").filter { it.isNotEmpty() }.joinToString(" • "),
+                14f, alpha = 0.65f).apply { setPadding(0, dp(4), 0, 0) })
             row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+            // ⋮ : 수정 · 삭제 (누를 때만 메뉴가 뜸)
+            val more = BtUi.icon(c, R.drawable.ic_more_vert, 24).apply { setPadding(dp(8), dp(4), 0, dp(4)) }
+            BtUi.clickable(more) { PlaylistMenu.show(requireActivity(), p) { shownPlaylistsFor = null; loadPlaylists(true) } }
+            row.addView(more, LinearLayout.LayoutParams(dp(36), dp(40)))
             BtUi.clickable(row) { YtListActivity.openPlaylist(c, p.id, p.title) }
             playlistBox.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }

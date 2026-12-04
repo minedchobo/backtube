@@ -229,6 +229,8 @@ public class MainActivity extends AppCompatActivity {
         super.onStop();
         sharedPrefEditor.putBoolean(KEY_IS_IN_BACKGROUND, true).apply();
         Log.d(TAG, "App moved to background");
+        // 귤튜브: 앱에서 나가면 '나중에' 해 둔 업데이트를 다음에 다시 물어봄
+        org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.onAppHidden(this);
     }
     private void setupDrawer() throws ExtractionException {
         addDrawerMenuForCurrentService();
@@ -271,12 +273,7 @@ public class MainActivity extends AppCompatActivity {
                 .add(R.id.menu_tabs_group, ITEM_ID_SUBSCRIPTIONS, ORDER,
                         R.string.tab_subscriptions)
                 .setIcon(R.drawable.ic_tv);
-        drawerLayoutBinding.navigation.getMenu()
-                .add(R.id.menu_tabs_group, ITEM_ID_FEED, ORDER, R.string.fragment_feed_title)
-                .setIcon(R.drawable.ic_subscriptions);
-        drawerLayoutBinding.navigation.getMenu()
-                .add(R.id.menu_tabs_group, ITEM_ID_BOOKMARKS, ORDER, R.string.tab_bookmarks)
-                .setIcon(R.drawable.ic_bookmark);
+
         drawerLayoutBinding.navigation.getMenu()
                 .add(R.id.menu_tabs_group, ITEM_ID_DOWNLOADS, ORDER, R.string.downloads)
                 .setIcon(R.drawable.ic_file_download);
@@ -291,10 +288,19 @@ public class MainActivity extends AppCompatActivity {
         int kioskMenuItemId = 0;
 
         for (final String ks : service.getKioskList().getAvailableKiosks()) {
-            drawerLayoutBinding.navigation.getMenu()
-                    .add(R.id.menu_kiosks_group, kioskMenuItemId, 0, KioskTranslator
-                            .getTranslatedKioskName(ks, this))
-                    .setIcon(KioskTranslator.getKioskIcon(ks));
+            // 귤튜브: 홈에서 되는 분류(라이브·게임·팟캐스트)만, 짧은 이름으로. 누르면 홈 목록이 바뀜
+            final String low = ks.toLowerCase();
+            if (!low.equals("trending") && !low.equals("trending_music")
+                    && !low.equals("trending_movies_and_shows")) {
+                String name = KioskTranslator.getTranslatedKioskName(ks, this)
+                        .replace("인기 급상승", "").trim();
+                if (name.isEmpty()) {
+                    name = KioskTranslator.getTranslatedKioskName(ks, this);
+                }
+                drawerLayoutBinding.navigation.getMenu()
+                        .add(R.id.menu_kiosks_group, kioskMenuItemId, 0, name)
+                        .setIcon(KioskTranslator.getKioskIcon(ks));
+            }
             kioskMenuItemId++;
         }
 
@@ -367,6 +373,15 @@ public class MainActivity extends AppCompatActivity {
         int kioskMenuItemId = 0;
         for (final String kioskId : currentService.getKioskList().getAvailableKiosks()) {
             if (kioskMenuItemId == item.getItemId()) {
+                // 귤튜브: 새 화면 대신 홈 탭의 분류를 바꿈
+                final Fragment main = getSupportFragmentManager()
+                        .findFragmentById(R.id.fragment_holder);
+                if (main instanceof MainFragment
+                        && ((MainFragment) main).selectTab(
+                                org.schabi.newpipe.settings.tabs.Tab.HomeTab.ID)
+                        && org.schabi.newpipe.backtube.HomeFragment.showKioskOnHome(kioskId)) {
+                    break;
+                }
                 NavigationHelper.openKioskFragment(getSupportFragmentManager(),
                         currentService.getServiceId(), kioskId);
                 break;
@@ -596,6 +611,12 @@ public class MainActivity extends AppCompatActivity {
     public void onBackPressed() {
         if (DEBUG) {
             Log.d(TAG, "onBackPressed() called");
+        }
+
+        // 귤튜브: 쇼츠 댓글 창이 열려 있으면 그것부터 닫음
+        if (org.schabi.newpipe.backtube.ShortsComments.closeOpen()
+                || org.schabi.newpipe.backtube.QueuePanel.closeOpen()) {
+            return;
         }
 
         if (DeviceUtils.isTv(this)) {

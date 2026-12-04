@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bt_plain" translatable="false">%1$s</string>
+    <string name="bt_handle" translatable="false">핸들</string>
+    <string name="bt_link" translatable="false">주소</string>
+    <string name="bt_joined" translatable="false">가입일</string>
+    <string name="bt_videos" translatable="false">동영상</string>
+    <string name="bt_views" translatable="false">총 조회수</string>
+    <string name="bt_country" translatable="false">국가</string>
+</resources>

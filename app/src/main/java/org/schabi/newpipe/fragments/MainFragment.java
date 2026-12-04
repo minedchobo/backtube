@@ -218,6 +218,19 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
         setTitle(tabsList.get(tabPosition).getTabName(requireContext()));
     }
 
+    /** 귤튜브: 서랍 메뉴에서 '홈' 탭으로 바로 이동. */
+    public boolean selectTab(final int tabId) {
+        if (binding == null) {
+            return false;
+        }
+        for (int i = 0; i < tabsList.size(); i++) {
+            if (tabsList.get(i).getTabId() == tabId) {
+                binding.pager.setCurrentItem(i, false);
+                return true;
+            }
+        }
+        return false;
+    }
     public void commitPlaylistTabs() {
         pagerAdapter.getLocalPlaylistFragments()
                 .stream()
