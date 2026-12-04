@@ -159,6 +159,13 @@ public final class VideoDetailFragment
     private static final String COMMENTS_TAB_TAG = "COMMENTS";
     private static final String RELATED_TAB_TAG = "NEXT VIDEO";
     private static final String DESCRIPTION_TAB_TAG = "DESCRIPTION TAB";
+    private static final String LIVE_CHAT_TAB_TAG = "LIVE CHAT";
+    /** 귤튜브: 실시간 채팅을 확인한 영상 주소와 결과 (0 없음, 1 생방송, 2 최초 공개) */
+    @Nullable
+    private String liveChatUrl;
+    private int liveChatKind;
+    @Nullable
+    private String liveChatVideoId;
     private static final String EMPTY_TAB_TAG = "EMPTY TAB";
 
     // tabs
@@ -248,6 +255,8 @@ public final class VideoDetailFragment
                             ? 0 : binding.tabLayout.getHeight(),
                     () -> player,
                     () -> binding == null ? null : binding.relatedItemsLayout);
+            queuePanel.setSheetOpen(bottomSheetBehavior == null
+                    || bottomSheetBehavior.getState() == BottomSheetBehavior.STATE_EXPANDED);
         }
         return queuePanel;
     }
@@ -932,11 +941,19 @@ public final class VideoDetailFragment
         tabIcons.clear();
         tabContentDescriptions.clear();
 
+        final boolean chat = liveChatKind != 0 && liveChatVideoId != null
+                && url != null && url.equals(liveChatUrl);
+        if (chat && liveChatKind == 1) { // 생방송: 실시간 채팅이 맨 앞
+            addLiveChatTab();
+        }
         if (shouldShowComments()) {
             pageAdapter.addFragment(
                     CommentsFragment.getInstance(serviceId, url, title), COMMENTS_TAB_TAG);
             tabIcons.add(R.drawable.ic_comment);
             tabContentDescriptions.add(R.string.comments_tab_description);
+        }
+        if (chat && liveChatKind == 2) { // 최초 공개: 댓글 옆으로 밀면 채팅
+            addLiveChatTab();
         }
 
         if (showRelatedItems && binding.relatedItemsLayout == null) {
@@ -967,6 +984,79 @@ public final class VideoDetailFragment
         }
         // the page adapter now contains tabs: show the tab layout
         updateTabLayoutVisibility();
+    }
+
+    private void addLiveChatTab() {
+        pageAdapter.addFragment(org.schabi.newpipe.backtube.LiveChatFragment
+                .newInstance(liveChatVideoId, liveChatKind == 2), LIVE_CHAT_TAB_TAG);
+        tabIcons.add(R.drawable.ic_live_tv);
+        tabContentDescriptions.add(R.string.comments_tab_description);
+    }
+
+    /**
+     * 귤튜브: 생방송·최초 공개면 실시간 채팅 탭을 붙임 (댓글 탭과 옆으로 밀어 오감).
+     * 생방송은 채팅 탭을 먼저 보여 줌.
+     */
+    private void checkLiveChat(@NonNull final StreamInfo info) {
+        if (info.getServiceId() != 0 || info.getUrl() == null) {
+            return;
+        }
+        final String forUrl = url;
+        if (forUrl == null || forUrl.equals(liveChatUrl)) {
+            return;
+        }
+        final boolean live = StreamTypeUtil.isLiveStream(info.getStreamType());
+        boolean recent = info.getUploadDate() == null;
+        if (!recent) {
+            final long ageMs = System.currentTimeMillis()
+                    - info.getUploadDate().offsetDateTime().toInstant().toEpochMilli();
+            recent = ageMs < 2L * 24 * 60 * 60 * 1000; // 최초 공개는 막 올라온 영상
+        }
+        if (!live && !recent) {
+            return;
+        }
+        liveChatUrl = forUrl;
+        liveChatKind = 0;
+        liveChatVideoId = info.getId();
+        final String vid = info.getId();
+        new Thread(() -> {
+            org.schabi.newpipe.backtube.LiveChat.Start st = null;
+            try {
+                st = org.schabi.newpipe.backtube.LiveChat.INSTANCE.start(vid);
+            } catch (final Exception ignored) {
+                // 채팅 없음으로 둠
+            }
+            final boolean has = st != null && !st.isReplay();
+            if (!has || activity == null) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (binding == null || !forUrl.equals(url) || !forUrl.equals(liveChatUrl)
+                        || currentInfo == null) {
+                    return;
+                }
+                liveChatKind = live ? 1 : 2;
+                final String keep = pageAdapter.getItemTitle(binding.viewPager.getCurrentItem());
+                initTabs();
+                updateTabs(currentInfo);
+                // 탭이 앞에 끼어들면 아래 탭 줄이 화면과 어긋남 → 다시 연결
+                binding.tabLayout.setupWithViewPager(binding.viewPager);
+                updateTabIconsAndContentDescriptions();
+                final int pos = pageAdapter.getItemPositionByTitle(live ? LIVE_CHAT_TAB_TAG : keep);
+                if (pos != -1) {
+                    binding.viewPager.post(() -> {
+                        if (binding == null) {
+                            return;
+                        }
+                        binding.viewPager.setCurrentItem(pos, false);
+                        final TabLayout.Tab t = binding.tabLayout.getTabAt(pos);
+                        if (t != null) {
+                            t.select();
+                        }
+                    });
+                }
+            });
+        }).start();
     }
 
     /**
@@ -1569,6 +1659,7 @@ public final class VideoDetailFragment
         setInitialData(info.getServiceId(), info.getOriginalUrl(), info.getName(), playQueue);
 
         updateTabs(info);
+        checkLiveChat(info);
 
         animate(binding.detailThumbnailPlayButton, true, 200);
         binding.detailVideoTitleView.setText(title);
@@ -2411,6 +2502,15 @@ public final class VideoDetailFragment
             @Override
             public void onStateChanged(@NonNull final View bottomSheet, final int newState) {
                 updateBottomSheetState(newState);
+                // 귤튜브: 작은 플레이어로 접혀 있을 땐 재생목록 막대·창 숨김
+                if (queuePanel != null) {
+                    if (newState == BottomSheetBehavior.STATE_EXPANDED) {
+                        queuePanel.setSheetOpen(true);
+                    } else if (newState == BottomSheetBehavior.STATE_COLLAPSED
+                            || newState == BottomSheetBehavior.STATE_HIDDEN) {
+                        queuePanel.setSheetOpen(false);
+                    }
+                }
 
                 switch (newState) {
                     case BottomSheetBehavior.STATE_HIDDEN:

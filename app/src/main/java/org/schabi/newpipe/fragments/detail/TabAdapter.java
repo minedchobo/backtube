@@ -30,6 +30,15 @@ public class TabAdapter extends FragmentPagerAdapter {
         return mFragmentList.get(position);
     }
 
+    /**
+     * 귤튜브: 탭이 앞에 끼어들 때(실시간 채팅) 위치 번호로 찾으면 예전 화면이 붙어 버림
+     * → 화면마다 고유 번호를 씀.
+     */
+    @Override
+    public long getItemId(final int position) {
+        return System.identityHashCode(mFragmentList.get(position));
+    }
+
     @Override
     public int getCount() {
         return mFragmentList.size();

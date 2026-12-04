@@ -90,7 +90,7 @@ class QueuePanel(
         val side = sideRect()
         val q = queue
         // 가로(태블릿)면 오른쪽 칸에 재생목록을 바로 펼쳐 둠 (밀어서 닫으면 그 재생목록에선 막대로)
-        if (panel == null && side != null && q != null && q.size() > 1 && !fullscreen && sideClosedFor !== q) {
+        if (panel == null && side != null && q != null && q.size() > 1 && !fullscreen && sheetOpen && sideClosedFor !== q) {
             openPanel(animate = false); return
         }
         val p = panel
@@ -108,7 +108,8 @@ class QueuePanel(
                 lp.topMargin != want.topMargin || lp.gravity != want.gravity) p.layoutParams = want
         }
         (bar?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val bottom = if (side != null) maxOf(bottomOf(), root.height - (side[1] + side[3])) else bottomOf()
+            // 가로 칸: 아래 탭 줄은 왼쪽에만 있으니 칸 바닥에 바로 붙임
+            val bottom = if (side != null) maxOf(0, root.height - (side[1] + side[3])) else bottomOf()
             val w = side?.get(2) ?: MATCH_PARENT
             val l = side?.get(0) ?: 0
             if (lp.bottomMargin != bottom || lp.width != w || lp.leftMargin != l) {
@@ -152,6 +153,8 @@ class QueuePanel(
     private val slop = ViewConfiguration.get(a).scaledTouchSlop
     private var swTracking = false
     private var swActive = false
+    /** 옆으로 밀었지만 넘길 방향이 아님 → 아래 영상이 눌리지 않게 이 손가락은 삼킴 */
+    private var swSwallow = false
     private var swDownX = 0f
     private var swDownY = 0f
     private var swStartX = 0f
@@ -163,13 +166,19 @@ class QueuePanel(
         p.clipBounds = android.graphics.Rect((-tx).toInt().coerceAtLeast(0), 0, p.width.coerceAtLeast(1), p.height.coerceAtLeast(1))
     }
 
+    /** 아래 목록이 누름 상태로 남거나 눌리지 않게 취소를 보냄 */
+    private fun cancelChildren(e: MotionEvent) {
+        val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL
+        a.window.superDispatchTouchEvent(c); c.recycle()
+    }
+
     /** 액티비티 터치를 먼저 봄. 옆으로 미는 중이면 true (아래 뷰엔 안 보냄) */
     private fun onTouch(e: MotionEvent): Boolean {
         val q = queue
         if (fullscreen || q == null || q.size() <= 1) { swTracking = false; swActive = false; return false }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                swActive = false
+                swActive = false; swSwallow = false
                 val s = sideRect()
                 val r = IntArray(2); root.getLocationOnScreen(r)
                 val x = e.rawX - r[0]; val y = e.rawY - r[1]
@@ -178,12 +187,17 @@ class QueuePanel(
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (swSwallow) return true
                 if (!swTracking) return false
                 val dx = e.rawX - swDownX; val dy = e.rawY - swDownY
                 if (!swActive) {
-                    if (kotlin.math.abs(dy) > slop * 2 && kotlin.math.abs(dy) > kotlin.math.abs(dx)) { swTracking = false; return false }
-                    if (kotlin.math.abs(dx) < slop * 2 || kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.5f) return false
+                    if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) { swTracking = false; return false }
+                    if (kotlin.math.abs(dx) < slop || kotlin.math.abs(dx) < kotlin.math.abs(dy)) return false
                     val s = sideRect() ?: run { swTracking = false; return false }
+                    if (!((panel != null && dx < 0) || (panel == null && dx > 0))) {
+                        // 반대 방향으로 밂: 넘길 건 없지만 영상이 눌리면 안 됨
+                        swSwallow = true; cancelChildren(e); return true
+                    }
                     if (panel != null && dx < 0) {
                         swStartTx = 0f                         // 재생목록 → 왼쪽으로 밀어 추천 영상
                     } else if (panel == null && dx > 0) {
@@ -193,15 +207,14 @@ class QueuePanel(
                         setSlide(p, swStartTx)
                     } else { swTracking = false; return false }
                     swActive = true; swStartX = e.rawX
-                    // 아래 목록이 누름 상태로 남지 않게 취소를 보냄
-                    val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL
-                    a.window.superDispatchTouchEvent(c); c.recycle()
+                    cancelChildren(e)
                 }
                 val p = panel ?: return true
                 setSlide(p, (swStartTx + e.rawX - swStartX).coerceIn(-p.width.toFloat(), 0f))
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (swSwallow) { swSwallow = false; swTracking = false; return true }
                 val was = swActive
                 swTracking = false; swActive = false
                 if (!was) return false
@@ -278,6 +291,15 @@ class QueuePanel(
     private fun subText(q: PlayQueue) =
         "${q.index + 1}/${q.size()}" + if (panelSide) "  ·  ← 밀면 추천 영상" else ""
 
+    /** 아래 플레이어가 크게 펼쳐져 있는지 (접혀 있으면 막대·창 숨김) */
+    private var sheetOpen = true
+
+    fun setSheetOpen(open: Boolean) {
+        if (sheetOpen == open) return
+        sheetOpen = open
+        refresh()
+    }
+
     fun setFullscreen(f: Boolean) {
         fullscreen = f
         refresh()
@@ -291,7 +313,7 @@ class QueuePanel(
 
     private fun refresh() {
         val q = queue
-        val show = q != null && q.size() > 1 && !fullscreen
+        val show = q != null && q.size() > 1 && !fullscreen && sheetOpen
         if (!show) {
             bar?.visibility = View.GONE
             closePanel()

@@ -70,6 +70,12 @@ public final class PlayerHolder {
         return getPlayer().map(Player::getPlayerType).orElse(null);
     }
 
+    /** 귤튜브: 음악 탭 '지금 재생 중' 칸이 직접 조작할 때 씀. */
+    @Nullable
+    public Player getPlayerOrNull() {
+        return getPlayer().orElse(null);
+    }
+
     public boolean isPlaying() {
         return getPlayer().map(Player::isPlaying).orElse(false);
     }
