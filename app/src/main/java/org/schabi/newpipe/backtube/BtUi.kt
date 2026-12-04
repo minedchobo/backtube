@@ -56,7 +56,15 @@ object BtUi {
         v.isClickable = true
         v.isFocusable = true
         v.foreground = ThemeHelper.resolveDrawable(v.context, android.R.attr.selectableItemBackground)
-        v.setOnClickListener { onClick() }
+        v.setOnClickListener {
+            // 화면 열기 실패(데이터가 너무 큼 등)로 앱이 꺼지지 않게
+            try {
+                onClick()
+            } catch (e: RuntimeException) {
+                android.util.Log.w("BtUi", "click failed", e)
+                android.widget.Toast.makeText(v.context, "열지 못했어요. 다시 눌러 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     /** 굵은 섹션 제목. */

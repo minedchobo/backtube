@@ -234,7 +234,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
 
             val usingDedicatedMethod = sharedPreferences
-                .getBoolean(getString(R.string.feed_use_dedicated_fetch_method_key), false)
+                .getBoolean(getString(R.string.feed_use_dedicated_fetch_method_key), true)
             val enableDisableButtonText = when {
                 usingDedicatedMethod -> R.string.feed_use_dedicated_fetch_method_disable_button
                 else -> R.string.feed_use_dedicated_fetch_method_enable_button
@@ -458,8 +458,13 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         oldestSubscriptionUpdate = loadedState.oldestUpdate
 
         // 귤튜브: 한 번도 안 불러온 구독 채널이 있으면 (로그인 직후·새로 구독) 알아서 새 영상 불러오기
-        if (loadedState.oldestUpdate == null && !autoReloaded && !isRefreshing) {
+        val btPrefs = requireContext().getSharedPreferences("bt_feed", android.content.Context.MODE_PRIVATE)
+        val lastAuto = btPrefs.getLong("auto_at", 0L)
+        if (loadedState.oldestUpdate == null && !autoReloaded && !isRefreshing &&
+            System.currentTimeMillis() - lastAuto > 6 * 60 * 60 * 1000L
+        ) {
             autoReloaded = true
+            btPrefs.edit().putLong("auto_at", System.currentTimeMillis()).apply()
             disposables.add(
                 Single.fromCallable {
                     NewPipeDatabase.getInstance(requireContext()).subscriptionDAO().rowCount().blockingFirst()
@@ -528,7 +533,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val isFastFeedModeEnabled = sharedPreferences.getBoolean(
             getString(R.string.feed_use_dedicated_fetch_method_key),
-            false
+            true
         )
 
         val builder = AlertDialog.Builder(requireContext())

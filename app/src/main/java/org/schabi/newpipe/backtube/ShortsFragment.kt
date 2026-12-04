@@ -78,6 +78,9 @@ class ShortsFragment : BaseFragment() {
     private val likeCount = HashMap<String, Long>()
     /** 마지막으로 튼 칸 (다른 탭 갔다 오면 그다음 새 쇼츠부터) */
     private var lastPlayed = -1
+    /** 2배속 고정 (꾹 누른 채 아래로 쓸기 → 고정, 다시 꾹 → 풀기) */
+    private var speedLocked = false
+    private var lastSheetH = 0
     private var rotating = false
     private var rootFrame: FrameLayout? = null
     private var comments: ShortsComments? = null
@@ -379,11 +382,12 @@ class ShortsFragment : BaseFragment() {
             textureOrNull?.let { (it.parent as? ViewGroup)?.removeView(it) }
             player = pr.player
             textureOrNull = pr.tex
-            pr.player.setPlaybackParameters(PlaybackParameters(1f))
+            pr.player.setPlaybackParameters(PlaybackParameters(if (speedLocked) 2f else 1f))
             pr.player.seekTo(0)
             pr.player.playWhenReady = isResumed
             (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
                 for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
+                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE } }
             }
             attachTexture(pos)
             if (pr.rendered) holderAt(pos)?.thumb?.visibility = View.INVISIBLE
@@ -396,11 +400,12 @@ class ShortsFragment : BaseFragment() {
         }
         val p = ensurePlayer()
         p.stop()
-        p.setPlaybackParameters(PlaybackParameters(1f))
+        p.setPlaybackParameters(PlaybackParameters(if (speedLocked) 2f else 1f))
         p.playWhenReady = true
         // 다른 칸에 남아 있던 2배속 표시도 지움
         (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
             for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
+                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE } }
         }
         attachTexture(pos)
         val url = item.url
@@ -736,6 +741,8 @@ class ShortsFragment : BaseFragment() {
                 if (v is TextureView && !(v === textureOrNull && position == current) && !(v === pre?.tex && position == pre?.pos)) h.videoBox.removeView(v)
             }
             if (position == current) h.root.post { attachTexture(position) }
+            // 다른 앱 갔다 와서 칸이 다시 그려져도 댓글 창이 열려 있으면 그 모양 그대로
+            if (position == current && comments?.isOpen == true) h.root.post { onCommentsState(true, lastSheetH) }
             if (position == pre?.pos) h.root.post { attachPre() }
         }
     }
@@ -750,6 +757,7 @@ class ShortsFragment : BaseFragment() {
     }
 
     private fun onCommentsState(open: Boolean, sheetH: Int) {
+        lastSheetH = if (open) sheetH else 0
         val root = rootFrame ?: return
         pager.isUserInputEnabled = !open
         val h = holderAt(current) ?: return
@@ -898,6 +906,15 @@ class ShortsFragment : BaseFragment() {
         }
         private val singleTap = Runnable { player?.let { if (it.isPlaying) it.pause() else it.play() } }
         private val boost = Runnable {
+            // 2배속 고정 상태에서 꾹 누르면 → 고정 풀고 보통 속도
+            if (down && !moved && speedLocked) {
+                speedLocked = false
+                unlockedNow = true
+                player?.setPlaybackParameters(PlaybackParameters(1f))
+                holder?.speedBadge?.apply { text = "2배속 ▶▶"; visibility = View.GONE }
+                android.widget.Toast.makeText(context, "2배속 고정을 풀었어요", android.widget.Toast.LENGTH_SHORT).show()
+                return@Runnable
+            }
             // 손가락이 아직 그대로 있고, 이 칸이 지금 재생 중인 쇼츠일 때만
             if (down && !moved && holder?.bindingAdapterPosition == current) {
                 boosted = true
@@ -911,11 +928,13 @@ class ShortsFragment : BaseFragment() {
         /** 2배속 끄기 (손 뗌·넘기기 시작·쇼츠 바뀜 등 어떤 경우든). */
         fun cancelBoost() {
             removeCallbacks(boost)
-            if (boosted) player?.setPlaybackParameters(PlaybackParameters(1f))
+            // 2배속 고정이면 손을 떼도·넘겨도 그대로 2배속
+            if (boosted && !speedLocked) player?.setPlaybackParameters(PlaybackParameters(1f))
             boosted = false
-            holder?.speedBadge?.visibility = View.GONE
+            if (!speedLocked) holder?.speedBadge?.visibility = View.GONE
             if (boostOwner === this) boostOwner = null
         }
+        private var unlockedNow = false
 
         // 이 칸으로 오는 모든 터치를 정확히 한 번씩 본다 (부모가 넘기기를 가로채면 CANCEL 도 여기로 옴)
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -933,12 +952,22 @@ class ShortsFragment : BaseFragment() {
                     cancelBoost()
                     down = true
                     downX = ev.x; downY = ev.y; downAt = ev.eventTime; moved = false
-                    val edge = ev.x < width * 0.25f || ev.x > width * 0.75f
+                    unlockedNow = false
+                    // 가장자리 + (태블릿 가로처럼) 영상 양옆 빈 곳 어디든
+                    val tex = holder?.videoBox?.let { vb -> (0 until vb.childCount).map { vb.getChildAt(it) }
+                        .firstOrNull { it is TextureView && it.width > 0 && it.visibility == View.VISIBLE } }
+                    val outside = tex != null && tex.width < width * 0.8f && (ev.x < tex.left || ev.x > tex.right)
+                    val edge = outside || ev.x < width * 0.25f || ev.x > width * 0.75f
                     // 버튼(좋아요·댓글·공유·구독·프사) 위를 누른 건 일시정지·2배속으로 치지 않음
                     onControl = hitsClickable(this, ev.x, ev.y)
                     if (edge && !onControl) postDelayed(boost, 350L)
                 }
-                MotionEvent.ACTION_MOVE -> if (!boosted &&
+                MotionEvent.ACTION_MOVE -> if (boosted && !speedLocked && ev.y - downY > slop * 4) {
+                    // 2배속 중 아래로 쓸면 → 2배속 고정
+                    speedLocked = true
+                    holder?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE }
+                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                } else if (!boosted &&
                     (Math.abs(ev.x - downX) > slop || Math.abs(ev.y - downY) > slop)
                 ) {
                     moved = true
@@ -948,7 +977,7 @@ class ShortsFragment : BaseFragment() {
                     down = false
                     val wasBoosted = boosted
                     cancelBoost()
-                    if (!wasBoosted && !onControl && ev.actionMasked == MotionEvent.ACTION_UP && !moved &&
+                    if (!wasBoosted && !unlockedNow && !onControl && ev.actionMasked == MotionEvent.ACTION_UP && !moved &&
                         ev.eventTime - downAt < 300L
                     ) {
                         val h = holder

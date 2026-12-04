@@ -387,7 +387,11 @@ class ShortsComments(
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, 0)
         }
-        acts.addView(BtUi.icon(c, R.drawable.ic_thumb_up, 18, 0xFFCCCCCC.toInt()))
+        acts.addView(BtUi.icon(c, R.drawable.ic_thumb_up, 18, 0xFFCCCCCC.toInt()).apply {
+            setOnClickListener {
+                Toast.makeText(c, "댓글 좋아요는 유튜브가 다른 앱에 열어 주지 않아 누를 수 없어요", Toast.LENGTH_SHORT).show()
+            }
+        })
         acts.addView(BtUi.text(c, "", 13f).apply {
             setTextColor(0xFFCCCCCC.toInt()); setPadding(dp(6), 0, dp(22), 0); id = android.R.id.summary
         })
