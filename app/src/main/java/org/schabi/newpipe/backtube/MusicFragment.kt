@@ -134,9 +134,38 @@ class MusicFragment : BaseFragment() {
         }.start()
     }
 
+    /** 맨 위 '위치: 일본 ▾' (유튜브 앱 설정의 '위치'와 같은 것) */
+    private fun regionBar(): View {
+        val c = requireContext()
+        val code = YtMusic.country(c)
+        val auto = YtMusic.chosenRegion(c) == null
+        val pill = BtUi.text(c, "위치: ${YtMusic.regionName(code)}${if (auto) " (자동)" else ""}  ▾", 14f, bold = true).apply {
+            background = BtUi.rounded(0x33808080, dp(18).toFloat())
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        BtUi.clickable(pill) {
+            val a = requireActivity()
+            BtSheet.show(a, "위치 (사는 나라)") { body, d ->
+                body.addView(BtSheet.row(a, null, "자동", "지금 접속한 나라: ${YtMusic.regionName(YtMusic.autoRegion(a))}", checked = auto) {
+                    d.dismiss(); YtMusic.setRegion(a, null); ytmCache.clear(); selectPage(page)
+                })
+                YtMusic.REGIONS.sortedBy { YtMusic.regionName(it) }.forEach { k ->
+                    body.addView(BtSheet.row(a, null, YtMusic.regionName(k), null, checked = !auto && k == code) {
+                        d.dismiss(); YtMusic.setRegion(a, k); ytmCache.clear(); selectPage(page)
+                    })
+                }
+            }
+        }
+        return LinearLayout(c).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+            addView(pill)
+        }
+    }
+
     private fun showYtm(r: YtMusic.Result) {
         val c = requireContext()
         ytm.removeAllViews()
+        ytm.addView(regionBar())
         when (r) {
             is YtMusic.Result.Unavailable -> {
                 val kr = YtMusic.country(c) == "KR"
@@ -151,6 +180,7 @@ class MusicFragment : BaseFragment() {
                     c,
                     (if (kr) "대한민국에서는 YouTube Premium을 구매해야 YouTube Music 차트·새 릴리스가 지원돼요.\n"
                     else "현재 지역에서는 YouTube Music이 Premium 회원에게만 제공돼요.\n") +
+                        "외국에 살고 있다면 위의 '위치'에서 사는 나라를 골라 주세요.\n" +
                         "'내 음악'의 재생목록과 홈·검색의 뮤직비디오는 그대로 들을 수 있어요.",
                     15f, alpha = 0.8f
                 ))

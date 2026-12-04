@@ -207,19 +207,31 @@ class YtApi(private val token: String) {
     }
 
     /** 영상에 새 댓글. */
-    fun postComment(videoId: String, text: String) {
+    fun postComment(videoId: String, text: String): String {
         val body = JSONObject().put(
             "snippet", JSONObject().put("videoId", videoId).put(
                 "topLevelComment", JSONObject().put("snippet", JSONObject().put("textOriginal", text))
             )
         )
-        call("POST", "commentThreads?part=snippet", body.toString())
+        val r = call("POST", "commentThreads?part=snippet", body.toString())
+        return r.optJSONObject("snippet")?.optJSONObject("topLevelComment")?.optString("id")?.ifEmpty { null } ?: r.optString("id")
     }
 
-    /** 댓글에 답글. */
-    fun reply(parentId: String, text: String) {
+    /** 댓글에 답글. → 새 답글 ID */
+    fun reply(parentId: String, text: String): String {
         val body = JSONObject().put("snippet", JSONObject().put("parentId", parentId).put("textOriginal", text))
-        call("POST", "comments?part=snippet", body.toString())
+        return call("POST", "comments?part=snippet", body.toString()).optString("id")
+    }
+
+    /** 내 댓글 고치기 */
+    fun updateComment(id: String, text: String) {
+        val body = JSONObject().put("id", id).put("snippet", JSONObject().put("textOriginal", text))
+        call("PUT", "comments?part=snippet", body.toString())
+    }
+
+    /** 내 댓글 지우기 */
+    fun deleteComment(id: String) {
+        call("DELETE", "comments?id=" + enc(id))
     }
 
     /** 이 영상에 내가 누른 것: "like" / "dislike" / "none". */

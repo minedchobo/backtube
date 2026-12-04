@@ -32,9 +32,37 @@ object YtMusic {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
 
-    /** 기기 지역(국가) — 설정 언어의 국가, 없으면 KR. */
-    fun country(c: Context): String =
-        c.resources.configuration.locales[0].country.ifEmpty { Locale.getDefault().country }.ifEmpty { "KR" }
+    /**
+     * 위치(국가). 유튜브 앱 설정의 '위치'와 같은 것.
+     * 사용자가 고른 게 있으면 그것, 없으면 실제로 접속한 통신망의 나라(외국에 사는 한국인도 맞게),
+     * 그다음 유심 나라, 마지막으로 휴대폰 언어의 나라.
+     */
+    fun country(c: Context): String = chosenRegion(c) ?: autoRegion(c)
+
+    fun chosenRegion(c: Context): String? =
+        c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null)
+
+    fun setRegion(c: Context, code: String?) =
+        c.getSharedPreferences("ytm", Context.MODE_PRIVATE).edit().putString("region", code).apply()
+
+    fun autoRegion(c: Context): String {
+        val tm = c.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+        return listOf(
+            runCatching { tm?.networkCountryIso }.getOrNull(),
+            runCatching { tm?.simCountryIso }.getOrNull(),
+            c.resources.configuration.locales[0].country,
+            Locale.getDefault().country,
+        ).firstOrNull { !it.isNullOrBlank() }?.uppercase() ?: "KR"
+    }
+
+    fun regionName(code: String): String = Locale("", code).getDisplayCountry(Locale.KOREAN).ifEmpty { code }
+
+    /** 유튜브 뮤직을 쓸 수 있는 주요 나라들 */
+    val REGIONS = listOf(
+        "KR", "JP", "US", "CA", "GB", "AU", "NZ", "TW", "HK", "SG", "MY", "TH", "VN", "PH", "ID", "IN",
+        "DE", "FR", "IT", "ES", "PT", "NL", "BE", "AT", "CH", "IE", "SE", "NO", "DK", "FI", "PL", "CZ",
+        "HU", "RO", "GR", "TR", "IL", "AE", "SA", "EG", "ZA", "NG", "KE", "BR", "MX", "AR", "CL", "CO", "PE", "UA",
+    )
 
     /** 백그라운드 스레드에서 호출. */
     fun browse(c: Context, browseId: String): Result {

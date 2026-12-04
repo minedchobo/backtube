@@ -139,7 +139,14 @@ object DetailExtras {
      * 댓글(parentId=null) 또는 답글 쓰기 창. 올리면 onDone() (목록 새로고침용).
      */
     @JvmStatic
-    fun writeComment(a: Activity, videoUrl: String, parentId: String?, replyTo: String?, onDone: Runnable?) {
+    fun writeComment(a: Activity, videoUrl: String, parentId: String?, replyTo: String?, onDone: Runnable?) =
+        writeCommentEx(a, videoUrl, parentId, replyTo, null, null) { _, _ -> onDone?.run() }
+
+    /** editId 가 있으면 내 댓글 고치기 (initial = 원래 글). onResult(댓글 ID, 글) */
+    fun writeCommentEx(
+        a: Activity, videoUrl: String, parentId: String?, replyTo: String?,
+        editId: String?, initial: String?, onResult: (String, String) -> Unit
+    ) {
         val app = a.applicationContext
         if (!YtAccount.isLoggedIn(app)) {
             Toast.makeText(app, "댓글은 로그인하면 쓸 수 있어요", Toast.LENGTH_SHORT).show()
@@ -150,24 +157,32 @@ object DetailExtras {
             hint = if (replyTo != null) "$replyTo 님에게 답글…" else "댓글 추가…"
             minLines = 2
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            if (initial != null) { setText(initial); setSelection(initial.length) }
             setPadding(dp(a, 16), dp(a, 12), dp(a, 16), dp(a, 12))
         }
         val box = LinearLayout(a).apply { setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0); addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
-            .setTitle(if (parentId != null) "답글 달기" else "댓글 쓰기")
+            .setTitle(if (editId != null) "댓글 수정" else if (parentId != null) "답글 달기" else "댓글 쓰기")
             .setView(box)
-            .setPositiveButton("올리기") { _, _ ->
+            .setPositiveButton(if (editId != null) "저장" else "올리기") { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isEmpty()) return@setPositiveButton
                 Thread {
                     runCatching {
                         val api = YtApi(YtAccount.tokenBlocking(app) ?: error("다시 로그인해 주세요"))
-                        if (parentId != null) api.reply(parentId, text)
-                        else api.postComment(YtApi.videoIdFromUrl(videoUrl) ?: error("영상 주소를 몰라요"), text)
-                    }.onSuccess {
+                        when {
+                            editId != null -> { api.updateComment(editId, text); editId }
+                            parentId != null -> api.reply(parentId, text)
+                            else -> api.postComment(YtApi.videoIdFromUrl(videoUrl) ?: error("영상 주소를 몰라요"), text)
+                        }
+                    }.onSuccess { id ->
                         a.runOnUiThread {
-                            Toast.makeText(app, if (parentId != null) "답글을 올렸어요" else "댓글을 올렸어요", Toast.LENGTH_SHORT).show()
-                            onDone?.run()
+                            Toast.makeText(app, when {
+                                editId != null -> "댓글을 고쳤어요"
+                                parentId != null -> "답글을 올렸어요"
+                                else -> "댓글을 올렸어요"
+                            }, Toast.LENGTH_SHORT).show()
+                            onResult(id, text)
                         }
                     }.onFailure { e ->
                         val msg = e.message ?: ""

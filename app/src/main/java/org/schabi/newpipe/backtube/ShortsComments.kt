@@ -55,6 +55,8 @@ class ShortsComments(
     private lateinit var adapter: Adapter
     private lateinit var countText: TextView
     private lateinit var status: TextView
+    private var listView: RecyclerView? = null
+    private var halfH = 0
 
     private sealed class Row {
         class Comment(val item: CommentsInfoItem, val reply: Boolean) : Row()
@@ -75,6 +77,7 @@ class ShortsComments(
         // 세로: 아래 62% / 가로: 오른쪽 45% 전체 높이 (유튜브처럼)
         val h = if (side) host.height else (host.height * 0.62f).toInt()
         val w = if (side) (host.width * 0.45f).toInt() else host.width
+        halfH = h
 
         // 영상 부분을 누르면 닫기
         scrim = View(c).apply {
@@ -115,7 +118,7 @@ class ShortsComments(
 
         val body = FrameLayout(c)
         adapter = Adapter()
-        val list = RecyclerView(c).apply {
+        val list = RecyclerView(c).also { listView = it }.apply {
             layoutManager = LinearLayoutManager(c)
             adapter = this@ShortsComments.adapter
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -148,7 +151,9 @@ class ShortsComments(
             background = BtUi.rounded(0x22FFFFFF, dp(20).toFloat())
             setPadding(dp(16), dp(10), dp(16), dp(10))
         }
-        BtUi.clickable(pill) { DetailExtras.writeComment(activity, url, null, null) { reload() } }
+        BtUi.clickable(pill) {
+            DetailExtras.writeCommentEx(activity, url, null, null, null, null) { id, text -> addMine(id, text, null) }
+        }
         comp.addView(pill, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
         s.addView(comp)
 
@@ -189,23 +194,46 @@ class ShortsComments(
         io.shutdownNow()
     }
 
+    /** 세로 화면: 손잡이를 위로 끌면 댓글 창이 커지고(영상은 위에서 더 작게), 아래로 끌면 닫힘. */
     @SuppressLint("ClickableViewAccessibility")
     private fun enableDrag(handle: View, s: View) {
         var startY = 0f
+        var startH = 0
+        fun maxH() = host.height - dp(150)
+        fun setH(h: Int) {
+            if (s.layoutParams.height != h) s.layoutParams = s.layoutParams.apply { height = h }
+            scrim?.let { sc -> sc.layoutParams = sc.layoutParams.apply { height = host.height - h } }
+        }
         handle.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startY = ev.rawY; true }
-                MotionEvent.ACTION_MOVE -> { s.translationY = (ev.rawY - startY).coerceAtLeast(0f); true }
+                MotionEvent.ACTION_DOWN -> { startY = ev.rawY; startH = s.height; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val want = (startH - (ev.rawY - startY)).toInt()
+                    if (want >= halfH) { setH(minOf(want, maxH())); s.translationY = 0f }
+                    else { setH(halfH); s.translationY = (halfH - want).toFloat() }
+                    true
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (s.translationY > s.height * 0.25f) close()
-                    else s.animate().translationY(0f).setDuration(150).start()
+                    when {
+                        s.translationY > halfH * 0.25f -> close()
+                        s.height > halfH -> {
+                            // 반쯤 / 거의 전체 중 가까운 쪽으로 붙음
+                            val target = if (s.height > (halfH + maxH()) / 2) maxH() else halfH
+                            android.animation.ValueAnimator.ofInt(s.height, target).apply {
+                                duration = 180
+                                addUpdateListener { va -> setH(va.animatedValue as Int) }
+                                start()
+                            }
+                            onState(true, target)
+                        }
+                        else -> { s.animate().translationY(0f).setDuration(150).start(); onState(true, halfH) }
+                    }
                     true
                 }
                 else -> false
             }
         }
     }
-
     // ---------- 불러오기 ----------
 
     private fun reload() {
@@ -368,6 +396,10 @@ class ShortsComments(
         })
         col.addView(acts)
         row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(BtUi.icon(c, R.drawable.ic_more_vert, 22, 0xFFCCCCCC.toInt()).apply {
+            id = android.R.id.button2
+            setPadding(dp(6), dp(2), 0, dp(6))
+        }, LinearLayout.LayoutParams(dp(30), dp(30)))
         return row
     }
 
@@ -387,13 +419,99 @@ class ShortsComments(
         v.findViewById<TextView>(android.R.id.text1).text =
             listOf(it.uploaderName ?: "", date).filter { s -> s.isNotBlank() }.joinToString(" · ")
         val body = v.findViewById<TextView>(android.R.id.text2)
-        body.text = text(it.commentText)
+        body.text = edited[it.commentId] ?: text(it.commentText)
         body.maxLines = 6
         body.setOnClickListener { body.maxLines = if (body.maxLines == 6) Int.MAX_VALUE else 6 }
         v.findViewById<TextView>(android.R.id.summary).text = if (it.likeCount > 0) shortCount(it.likeCount.toLong()) else ""
         v.findViewById<TextView>(android.R.id.button1).setOnClickListener { _ ->
             val parentId = it.commentId?.split(".")?.get(0) ?: return@setOnClickListener
-            DetailExtras.writeComment(activity, url, parentId, it.uploaderName) { reload() }
+            DetailExtras.writeCommentEx(activity, url, parentId, it.uploaderName, null, null) { id, text -> addMine(id, text, it) }
+        }
+        // 내 댓글이면 ⋮ (수정 · 삭제)
+        val more = v.findViewById<View>(android.R.id.button2)
+        val mine = isMine(it)
+        more.visibility = if (mine) View.VISIBLE else View.GONE
+        more.setOnClickListener { _ -> if (mine) myMenu(r) }
+    }
+
+    // ---------- 내 댓글: 맨 위에 고정 · 수정 · 삭제 ----------
+
+    private val edited = HashMap<String?, CharSequence>()
+    private var myId: String? = YtAccount.channelId(activity)
+
+    init {
+        // 예전에 로그인해서 내 채널 ID 가 저장 안 된 경우 한 번 받아 둠
+        if (myId == null && YtAccount.isLoggedIn(activity)) io.execute {
+            runCatching {
+                val api = org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: return@execute)
+                api.myChannel()
+                api.lastChannelId?.let { YtAccount.saveChannelId(activity, it); myId = it }
+            }
+        }
+    }
+
+    private fun isMine(it: CommentsInfoItem): Boolean {
+        val me = myId ?: return false
+        return org.schabi.newpipe.ytaccount.YtApi.channelIdFromUrl(it.uploaderUrl) == me
+    }
+
+    /** 방금 쓴 댓글: 댓글이면 맨 위, 답글이면 그 댓글 바로 아래에 (확실히 보이게). */
+    private fun addMine(id: String, text: String, parent: CommentsInfoItem?) {
+        val item = CommentsInfoItem(serviceId, url, YtAccount.channelTitle(activity) ?: "나").apply {
+            commentId = id
+            commentText = Description.of(text, Description.Type.PLAIN_TEXT)
+            uploaderName = YtAccount.channelTitle(activity) ?: "나"
+            uploaderUrl = myId?.let { org.schabi.newpipe.ytaccount.YtApi.channelUrl(it) }
+            YtAccount.channelAvatar(activity)?.let {
+                uploaderAvatars = listOf(org.schabi.newpipe.extractor.Image(it, -1, -1, org.schabi.newpipe.extractor.Image.ResolutionLevel.UNKNOWN))
+            }
+            textualUploadDate = "방금"
+        }
+        if (myId == null) myId = YtAccount.channelId(activity)
+        val at = if (parent == null) 0 else rows.indexOfFirst { r -> r is Row.Comment && r.item === parent }.let { if (it < 0) 0 else it + 1 }
+        rows.add(at, Row.Comment(item, parent != null))
+        adapter.notifyItemInserted(at)
+        status.visibility = View.GONE
+        if (parent == null) listView?.scrollToPosition(0)
+    }
+
+    private fun myMenu(r: Row.Comment) {
+        val it = r.item
+        val id = it.commentId ?: return
+        BtSheet.show(activity, null) { body, d ->
+            body.addView(BtSheet.row(activity, R.drawable.ic_bt_edit, "수정") {
+                d.dismiss()
+                val cur = (edited[id] ?: text(it.commentText)).toString()
+                DetailExtras.writeCommentEx(activity, url, null, null, id, cur) { _, t ->
+                    edited[id] = t
+                    rows.indexOf(r).takeIf { i -> i >= 0 }?.let { i -> adapter.notifyItemChanged(i) }
+                }
+            })
+            body.addView(BtSheet.row(activity, R.drawable.ic_delete, "삭제") {
+                d.dismiss()
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("댓글 삭제")
+                    .setMessage("이 댓글을 삭제할까요? 되돌릴 수 없어요.")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("삭제") { _, _ ->
+                        io.execute {
+                            val res = runCatching {
+                                org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: error("다시 로그인해 주세요")).deleteComment(id)
+                            }
+                            activity.runOnUiThread {
+                                res.onSuccess {
+                                    val i = rows.indexOf(r)
+                                    if (i >= 0) {
+                                        rows.removeAt(i); adapter.notifyItemRemoved(i)
+                                        // 그 댓글의 '답글 N개' 줄도 같이 치움
+                                        (rows.getOrNull(i) as? Row.Replies)?.takeIf { x -> x.parent === r.item }?.let { rows.removeAt(i); adapter.notifyItemRemoved(i) }
+                                    }
+                                    Toast.makeText(activity, "댓글을 삭제했어요", Toast.LENGTH_SHORT).show()
+                                }.onFailure { e -> Toast.makeText(activity, "삭제하지 못했어요: ${e.message}", Toast.LENGTH_LONG).show() }
+                            }
+                        }
+                    }.show()
+            })
         }
     }
 
