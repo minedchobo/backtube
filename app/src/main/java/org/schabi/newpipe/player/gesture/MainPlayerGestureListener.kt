@@ -38,11 +38,45 @@ class MainPlayerGestureListener(
         boostFrom = player.playbackSpeed
         player.setPlaybackSpeed(2f)
         binding.root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        android.widget.Toast.makeText(binding.root.context, "2배속  ▶▶  (손 떼면 원래대로)", android.widget.Toast.LENGTH_SHORT).show()
+        showBoostPill()
+    }
+
+    /** 영상 위쪽 가운데 작은 '2x ▶▶' 표시 (누르고 있는 동안만) */
+    private var pill: android.widget.TextView? = null
+    private fun showBoostPill() {
+        val root = binding.root as? android.widget.RelativeLayout ?: return
+        val c = root.context
+        val d = c.resources.displayMetrics.density
+        val t = pill ?: android.widget.TextView(c).apply {
+            text = "2x  ▶▶"
+            textSize = 13f
+            setTextColor(android.graphics.Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x99000000.toInt()); cornerRadius = 16 * d
+            }
+            setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
+            elevation = 20 * d
+        }.also { pill = it }
+        if (t.parent == null) {
+            root.addView(t, android.widget.RelativeLayout.LayoutParams(-2, -2).apply {
+                addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP)
+                addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL)
+                topMargin = (14 * d).toInt()
+            })
+        }
+        t.animate().cancel(); t.alpha = 0f; t.animate().alpha(1f).setDuration(120).start()
+    }
+
+    private fun hideBoostPill() {
+        val t = pill ?: return
+        t.animate().cancel()
+        t.animate().alpha(0f).setDuration(150).withEndAction { (t.parent as? android.view.ViewGroup)?.removeView(t) }.start()
     }
 
     private fun endBoost() {
         if (boostFrom <= 0f) return
+        hideBoostPill()
         player.setPlaybackSpeed(boostFrom)
         boostFrom = -1f
     }

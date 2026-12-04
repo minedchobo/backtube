@@ -99,6 +99,13 @@ public class CommentInfoItemHolder extends InfoItemHolder {
             itemRoot.setPadding(commentHorizontalPadding, commentVerticalPadding,
                     commentHorizontalPadding, commentVerticalPadding);
         }
+        // 귤튜브: 펼친 답글은 들여 씀
+        if (org.schabi.newpipe.backtube.BtInlineReplies.isReply(item)) {
+            itemRoot.setPadding(itemRoot.getPaddingLeft()
+                            + DeviceUtils.dpToPx(44, itemBuilder.getContext()),
+                    itemRoot.getPaddingTop(), itemRoot.getPaddingRight(),
+                    itemRoot.getPaddingBottom());
+        }
         itemThumbnailView.setOnClickListener(view -> openCommentAuthor(item));
 
         // setup the top row, with pinned icon, author name and comment date
@@ -118,14 +125,26 @@ public class CommentInfoItemHolder extends InfoItemHolder {
         itemHeartView.setVisibility(item.isHeartedByUploader() ? View.VISIBLE : View.GONE);
 
         final boolean hasReplies = item.getReplies() != null;
-        repliesButton.setOnClickListener(hasReplies ? v -> openCommentReplies(item)
+        // 귤튜브: 답글은 댓글 밑에 바로 펼침 (꾹 누르면 예전처럼 답글 화면)
+        final String replyLabel = hasReplies
+                ? Localization.replyCount(itemBuilder.getContext(), item.getReplyCount()) : "";
+        repliesButton.setOnClickListener(hasReplies
+                ? v -> org.schabi.newpipe.backtube.BtInlineReplies.toggle(
+                        this, repliesButton, item, "▼ " + replyLabel)
                 : v -> writeReply(item));
+        repliesButton.setOnLongClickListener(hasReplies ? v -> {
+            openCommentReplies(item);
+            return true;
+        } : null);
         // 귤튜브: 답글이 없어도 '답글 달기' 버튼을 보여 준다
         repliesButton.setVisibility(View.VISIBLE);
         if (!hasReplies) {
             repliesButton.setText("답글 달기");
-        } else repliesButton.setText(hasReplies
-                ? Localization.replyCount(itemBuilder.getContext(), item.getReplyCount()) : "");
+        } else {
+            repliesButton.setText(
+                    org.schabi.newpipe.backtube.BtInlineReplies.isOpen(item)
+                            ? "▲ 답글 숨기기" : "▼ " + replyLabel);
+        }
         ((RelativeLayout.LayoutParams) itemThumbsUpView.getLayoutParams()).topMargin =
                 hasReplies ? 0 : DeviceUtils.dpToPx(6, itemBuilder.getContext());
 

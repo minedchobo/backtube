@@ -82,10 +82,9 @@ class MusicFragment : BaseFragment() {
         pills.forEach { tabs.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) }) }
         this.pills = pills
         // 탭이 4개라 좁은 화면에서 넘칠 수 있으니 가로 스크롤
-        outer.addView(android.widget.HorizontalScrollView(c).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(tabs)
-        })
+        // 귤튜브: 내 음악·둘러보기·새 릴리스·차트로 나누지 않고 한 화면으로 (유튜브 뮤직이 되는 곳이면
+        // 아래 추천이 유튜브 뮤직 홈·새 릴리스·차트를 그대로 따라감). 탭 줄은 숨김
+        @Suppress("UNUSED_VARIABLE") val unusedTabs = tabs
         // 검색 막대 (유튜브 뮤직처럼): 노래·아티스트·앨범 — 한국에서도 됨
         val search = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -257,6 +256,13 @@ class MusicFragment : BaseFragment() {
     }
 
     /** 유튜브 뮤직 칸 그리기·재생 (아티스트·앨범 화면과 같이 씀) */
+    private var musicLists: Map<String, List<String>>?
+        get() = cachedMusicLists
+        set(v) { cachedMusicLists = v }
+    private var musicListsAt: Long
+        get() = cachedMusicListsAt
+        set(v) { cachedMusicListsAt = v }
+
     private val ytmUi by lazy { YtmUi(this) { showResume(); afterPlay() } }
     private fun shelf(sec: YtMusic.Section): View = ytmUi.shelf(sec)
 
@@ -381,6 +387,7 @@ class MusicFragment : BaseFragment() {
         }
         // 맨 앞에 '좋아요 표시한 동영상'
         val tiles = ArrayList<Triple<String, String, YtApi.Playlist?>>()
+        tiles += Triple(YtmPageFragment.LIKED_ID, "좋아요 표시한 곡", null)
         tiles += Triple(LIKED, "좋아요 표시한 동영상", null)
         lists.forEach { tiles += Triple(it.id, it.title, it) }
 
@@ -401,14 +408,39 @@ class MusicFragment : BaseFragment() {
         repeat(rest) { row!!.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f)) }
 
         // 2) 내 재생목록: 옆으로 넘기는 큰 앨범 줄 (유튜브 뮤직처럼)
-        body.addView(BtUi.section(c, "내 재생목록"))
-        body.addView(BtUi.text(c, "누르면 재생 · 꾹 누르면 곡 목록", 13f, alpha = 0.55f).apply {
-            setPadding(dp(18), 0, dp(18), dp(6))
-        })
+        // 노래 믹스 (유튜브 뮤직처럼 맨 위 쪽에): 마지막에 들은 곡에서 시작하는 믹스
+        val mixBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(mixBox)
+        addSongMix(mixBox)
+        // 내 보관함에 있는 음악: 음악이 든 재생목록만 (사진 4장 모음)
+        body.addView(BtUi.section(c, "내 보관함에 있는 음악"))
         val w = if (resources.configuration.smallestScreenWidthDp >= 600) 180 else 150
         val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
-        tiles.forEach { t -> strip.addView(tile(t.first, t.second, t.third), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT)) }
+        fun fill(music: Map<String, List<String>>?) {
+            strip.removeAllViews()
+            tiles.filter { t -> t.third == null || music == null || music.containsKey(t.first) }.forEach { t ->
+                strip.addView(tile(t.first, t.second, t.third, music?.get(t.first)), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            }
+        }
+        fill(musicLists)
         body.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
+        if (musicLists == null || System.currentTimeMillis() - musicListsAt > 30 * 60_000) {
+            val app = c.applicationContext
+            val pls = tiles.mapNotNull { it.third }.take(25)
+            Thread {
+                val res = runCatching {
+                    val api = YtApi(YtAccount.tokenBlocking(app) ?: error("x"))
+                    val firsts = pls.associate { pl -> pl.id to runCatching { api.playlistFirst(pl.id, 8) }.getOrDefault(emptyList()) }
+                    val music = api.musicVideoIds(firsts.values.flatten().map { it.id })
+                    firsts.filter { (_, v) -> v.isNotEmpty() && v.count { it.id in music } * 2 >= v.size }
+                        .mapValues { (_, v) -> v.mapNotNull { it.thumbnail }.take(4) }
+                }.getOrNull()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (res != null) { musicLists = res; musicListsAt = System.currentTimeMillis() }
+                    if (isAdded && view != null && res != null) fill(res)
+                }
+            }.start()
+        }
         addRecommendations()
     }
 
@@ -426,7 +458,11 @@ class MusicFragment : BaseFragment() {
         val recent = MusicResume.load(c)?.let { s -> (s.index downTo maxOf(0, s.index - 2)).mapNotNull { s.songs.getOrNull(it) } }.orEmpty()
         Thread {
             val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
-            val secs = (home as? YtMusic.Result.Ok)?.sections?.takeIf { it.isNotEmpty() }
+            // 유튜브 뮤직이 열리는 곳: 홈 + 새 릴리스 + 차트를 한 줄로 이어서 (유튜브 뮤직 알고리즘 그대로)
+            val more = if (home is YtMusic.Result.Ok && home.sections.isNotEmpty()) listOf(YtMusic.NEW_RELEASES, YtMusic.CHARTS).flatMap { id ->
+                (runCatching { YtMusic.browse(app, id) }.getOrNull() as? YtMusic.Result.Ok)?.sections.orEmpty().take(4)
+            } else emptyList()
+            val secs = (home as? YtMusic.Result.Ok)?.sections?.takeIf { it.isNotEmpty() }?.plus(more)
                 ?: run {
                     val seen = HashSet<String>()
                     recent.flatMap { v ->
@@ -454,7 +490,13 @@ class MusicFragment : BaseFragment() {
             clipToOutline = true
         }
         val img = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        if (p == null) {
+        if (id == YtmPageFragment.LIKED_ID) {
+            img.setImageResource(R.drawable.ic_bt_check_circle)
+            img.scaleType = ImageView.ScaleType.CENTER
+            img.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            img.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFF9500.toInt(), 0xFF8E2DE2.toInt()))
+        } else if (p == null) {
             img.setImageResource(R.drawable.ic_thumb_up)
             img.scaleType = ImageView.ScaleType.CENTER
             img.imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
@@ -465,9 +507,10 @@ class MusicFragment : BaseFragment() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(10), 0, dp(8), 0)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        BtUi.clickable(r) { playList(id, title, p?.thumbnail) }
+        BtUi.clickable(r) { openList(id, title) }
         r.setOnLongClickListener {
-            if (p == null) YtListActivity.openLiked(c) else YtListActivity.openPlaylist(c, id, title)
+            if (id == YtmPageFragment.LIKED_ID) YtmPageFragment.openLiked(requireActivity().supportFragmentManager)
+            else if (p == null) YtListActivity.openLiked(c) else YtListActivity.openPlaylist(c, id, title)
             true
         }
         return FrameLayout(c).apply {
@@ -476,7 +519,64 @@ class MusicFragment : BaseFragment() {
         }
     }
 
-    private fun tile(id: String, title: String, p: YtApi.Playlist?): View {
+    /**
+     * 나만의 믹스: 믹스 하나 = 카드 하나 (유튜브 뮤직처럼). 시작 곡은 마지막에 들은 곡 · 좋아요 표시한 곡 ·
+     * 최근 재생목록의 다른 가수 곡 (가수가 겹치지 않게 최대 6개). 누르면 그 곡에서 시작하는 믹스를 만들어 재생.
+     */
+    private fun addSongMix(box: LinearLayout) {
+        val c = requireContext()
+        val saved = MusicResume.load(c)
+        val cands = ArrayList<YtApi.Video>()
+        saved?.let { sv -> sv.songs.getOrNull(sv.index)?.let { cands += it } }
+        cands += BtLikes.songs(c)
+        saved?.songs?.let { cands += it.shuffled() }
+        val seen = HashSet<String>()
+        val seeds = cands.filter { v -> seen.add((BtLyrics.cleanArtist(v.channel) ?: v.id).lowercase()) }.take(6)
+        if (seeds.isEmpty()) return
+        box.addView(BtUi.section(c, "나만의 믹스"))
+        val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
+        val w = if (resources.configuration.smallestScreenWidthDp >= 600) 180 else 150
+        seeds.forEach { v ->
+            val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(6), dp(6), dp(10)) }
+            val sq = object : android.widget.FrameLayout(c) { override fun onMeasure(a: Int, b: Int) = super.onMeasure(a, a) }
+            sq.background = BtUi.rounded(0x33808080, dp(14).toFloat()); sq.clipToOutline = true
+            sq.addView(ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; CoilHelper.loadThumbnail(this, v.thumbnail) },
+                android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // 아래쪽 어둡게 + '믹스' 글자 (유튜브 뮤직 믹스 카드처럼)
+            sq.addView(View(c).apply {
+                background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0xCC000000.toInt()))
+            }, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            sq.addView(BtUi.text(c, "믹스", 22f, bold = true).apply { setTextColor(Color.WHITE) },
+                android.widget.FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { setMargins(dp(10), 0, 0, dp(8)) })
+            sq.addView(ImageView(c).apply {
+                setImageResource(R.drawable.ic_play_arrow)
+                imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
+                background = BtUi.rounded(BtUi.ACCENT, dp(20).toFloat())
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }, android.widget.FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, dp(8), dp(8)) })
+            t.addView(sq, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            t.addView(BtUi.text(c, "${BtLyrics.cleanTitle(v.title).take(18)} 믹스", 15f, bold = true, lines = 1).apply {
+                setPadding(dp(2), dp(8), dp(2), 0); ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            t.addView(BtUi.text(c, "${BtLyrics.cleanArtist(v.channel) ?: ""} 외", 13f, alpha = 0.65f, lines = 1).apply {
+                setPadding(dp(2), 0, dp(2), 0); ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            BtUi.clickable(t) { BtMix.start(requireActivity(), v.id, v.title, v.channel, v.thumbnail) }
+            strip.addView(t, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        }
+        box.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
+    }
+
+    /** 재생목록 화면 열기 (바로 틀지 않고 곡 목록 · ▶ 로 시작) */
+    private fun openList(id: String, title: String) {
+        val fm = requireActivity().supportFragmentManager
+        when (id) {
+            YtmPageFragment.LIKED_ID -> YtmPageFragment.openLiked(fm)
+            else -> YtmPageFragment.open(fm, YtmPageFragment.ACCOUNT_PREFIX + id, title)
+        }
+    }
+
+    private fun tile(id: String, title: String, p: YtApi.Playlist?, collage: List<String>? = null): View {
         val c = requireContext()
         val t = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -493,15 +593,32 @@ class MusicFragment : BaseFragment() {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, w)
         }
         square.addView(img, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        if (p == null) {
+        if (id == YtmPageFragment.LIKED_ID) {
+            img.setImageResource(R.drawable.ic_bt_check_circle)
+            img.scaleType = ImageView.ScaleType.CENTER
+            img.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            img.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFF9500.toInt(), 0xFF8E2DE2.toInt()))
+        } else if (p == null) {
             img.setImageResource(R.drawable.ic_thumb_up)
             img.scaleType = ImageView.ScaleType.CENTER
             img.imageTintList = android.content.res.ColorStateList.valueOf(BtUi.ACCENT)
+        } else if (collage != null && collage.size >= 4) {
+            // 사진 4장 모음 (유튜브 뮤직 '내 보관함에 있는 음악'처럼)
+            val grid = android.widget.GridLayout(c).apply { columnCount = 2; rowCount = 2; background = BtUi.rounded(0x33808080, dp(14).toFloat()); clipToOutline = true }
+            val half = dp(if (resources.configuration.smallestScreenWidthDp >= 600) 84 else 69)
+            collage.take(4).forEach { u ->
+                grid.addView(ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; CoilHelper.loadThumbnail(this, u) },
+                    android.widget.GridLayout.LayoutParams().apply { width = half; height = half })
+            }
+            square.removeView(img)
+            square.addView(grid, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         } else {
             CoilHelper.loadThumbnail(img, p.thumbnail)
         }
-        // 오른쪽 아래 재생 동그라미
+        // 오른쪽 아래 재생 동그라미 (누르면 바로 재생, 나머지를 누르면 곡 목록)
         square.addView(ImageView(c).apply {
+            BtUi.clickable(this) { if (id == YtmPageFragment.LIKED_ID) openList(id, title) else playList(id, title, p?.thumbnail) }
             setImageResource(R.drawable.ic_play_arrow)
             imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
             background = BtUi.rounded(BtUi.ACCENT, dp(20).toFloat())
@@ -513,9 +630,11 @@ class MusicFragment : BaseFragment() {
         t.addView(BtUi.text(c, title, 16f, bold = true, lines = 2).apply { setPadding(dp(2), dp(8), dp(2), 0) })
         if (p != null) t.addView(BtUi.text(c, "${p.count}곡", 13f, alpha = 0.65f).apply { setPadding(dp(2), 0, dp(2), 0) })
 
-        BtUi.clickable(t) { playList(id, title, p?.thumbnail) }
+        if (id == YtmPageFragment.LIKED_ID) t.addView(BtUi.text(c, "${BtLikes.songs(c).size}곡", 13f, alpha = 0.65f).apply { setPadding(dp(2), 0, dp(2), 0) })
+        BtUi.clickable(t) { openList(id, title) }
         t.setOnLongClickListener {
-            if (p == null) YtListActivity.openLiked(c) else YtListActivity.openPlaylist(c, id, title)
+            if (id == YtmPageFragment.LIKED_ID) YtmPageFragment.openLiked(requireActivity().supportFragmentManager)
+            else if (p == null) YtListActivity.openLiked(c) else YtListActivity.openPlaylist(c, id, title)
             true
         }
         return t
@@ -549,5 +668,7 @@ class MusicFragment : BaseFragment() {
 
     companion object {
         private const val LIKED = "__liked__"
+        private var cachedMusicLists: Map<String, List<String>>? = null
+        private var cachedMusicListsAt = 0L
     }
 }

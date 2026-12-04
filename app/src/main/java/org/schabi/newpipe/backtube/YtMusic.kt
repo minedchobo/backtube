@@ -256,6 +256,25 @@ object YtMusic {
         return ids.firstOrNull { it.startsWith("MPLY") } to ids.firstOrNull { it.startsWith("MPTR") }
     }
 
+    /** 유튜브 뮤직 공식 믹스(자동 재생목록). 막힌 곳(한국 등)에선 거의 비어서 옴 */
+    fun automix(c: Context, videoId: String): List<Item> {
+        val json = post(c, "next", JSONObject().put("videoId", videoId).put("playlistId", "RDAMVM$videoId").put("isAudioOnly", true))
+        val out = ArrayList<Item>()
+        walk(json) { key, o ->
+            if (key == "playlistPanelVideoRenderer") {
+                val id = o.optString("videoId").ifEmpty { null }
+                if (id != null) out += Item(
+                    runs(o.optJSONObject("title")),
+                    runs(o.optJSONObject("shortBylineText")).ifEmpty { runs(o.optJSONObject("longBylineText")) },
+                    o.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.let { t -> t.optJSONObject(t.length() - 1)?.optString("url") },
+                    id, null, null, Kind.SONG,
+                )
+                true
+            } else false
+        }
+        return out.distinctBy { it.videoId }
+    }
+
     /** 관련 항목 (비슷한 노래·아티스트·재생목록) */
     fun related(c: Context, videoId: String): List<Section> {
         val id = watchTabs(c, videoId).second ?: return emptyList()

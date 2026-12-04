@@ -139,6 +139,7 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
     }
 
     private void enableLongClick(final StreamInfoItem item) {
+        addMoreButton(item);
         itemView.setLongClickable(true);
         itemView.setOnLongClickListener(view -> {
             if (itemBuilder.getOnStreamSelectedListener() != null) {
@@ -148,7 +149,48 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
         });
     }
 
+    /** 귤튜브: 제목 오른쪽 ⋮ (유튜브처럼, 꾹 누르기와 같은 메뉴) */
+    private android.widget.ImageView moreButton;
+
+    private void addMoreButton(final StreamInfoItem item) {
+        if (!(itemView instanceof androidx.constraintlayout.widget.ConstraintLayout)) {
+            return;
+        }
+        final View title = itemView.findViewById(R.id.itemVideoTitleView);
+        if (title == null) {
+            return;
+        }
+        final float d = itemView.getResources().getDisplayMetrics().density;
+        if (moreButton == null) {
+            moreButton = new android.widget.ImageView(itemView.getContext());
+            moreButton.setImageResource(R.drawable.ic_more_vert);
+            moreButton.setAlpha(0.75f);
+            final int pad = (int) (8 * d);
+            moreButton.setPadding(pad, pad, pad, pad);
+            final androidx.constraintlayout.widget.ConstraintLayout.LayoutParams lp =
+                    new androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(
+                            (int) (36 * d), (int) (40 * d));
+            lp.topToTop = R.id.itemVideoTitleView;
+            lp.endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID;
+            lp.topMargin = (int) (-6 * d);
+            ((android.view.ViewGroup) itemView).addView(moreButton, lp);
+            final android.view.ViewGroup.MarginLayoutParams tl =
+                    (android.view.ViewGroup.MarginLayoutParams) title.getLayoutParams();
+            tl.setMarginEnd(tl.getMarginEnd() + (int) (30 * d));
+            title.setLayoutParams(tl);
+        }
+        moreButton.setVisibility(View.VISIBLE);
+        moreButton.setOnClickListener(v -> {
+            if (itemBuilder.getOnStreamSelectedListener() != null) {
+                itemBuilder.getOnStreamSelectedListener().held(item);
+            }
+        });
+    }
+
     private void disableLongClick() {
+        if (moreButton != null) {
+            moreButton.setVisibility(View.GONE);
+        }
         itemView.setLongClickable(false);
         itemView.setOnLongClickListener(null);
     }

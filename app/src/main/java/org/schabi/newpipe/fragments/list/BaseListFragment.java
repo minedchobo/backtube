@@ -388,7 +388,8 @@ public abstract class BaseListFragment<I, N> extends BaseStateFragment<I>
 
     protected void showInfoItemDialog(final StreamInfoItem item) {
         try {
-            new InfoItemDialog.Builder(getActivity(), getContext(), this, item).create().show();
+            // 귤튜브: 유튜브 앱 같은 ⋮ 메뉴
+            org.schabi.newpipe.backtube.BtVideoMenu.show(this, item);
         } catch (final IllegalArgumentException e) {
             InfoItemDialog.Builder.reportErrorDuringInitialization(e, item);
         }

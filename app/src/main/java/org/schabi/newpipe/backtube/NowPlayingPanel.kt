@@ -38,6 +38,8 @@ class NowPlayingPanel(private val a: Activity) {
     private var running = false
     /** 곡이 바뀌면 부름 (음악 탭의 '이어 듣기' 카드 새로 그리기) */
     var onSongChanged: (() -> Unit)? = null
+    private var plusView: TextView? = null
+    private var dragHelper: androidx.recyclerview.widget.ItemTouchHelper? = null
 
     val view: LinearLayout = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
@@ -129,6 +131,45 @@ class NowPlayingPanel(private val a: Activity) {
         })
         v.addView(title)
         v.addView(artist)
+        // 믹스 · 오프라인 저장 · 크게 보기(가사·댓글·순서 바꾸기)
+        val acts = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        fun act(icon: Int, label: String, go: () -> Unit) {
+            val c = BtUi.text(a, label, 13f, bold = true, lines = 1).apply {
+                setTextColor(Color.WHITE)
+                background = BtUi.rounded(0x33FFFFFF, dp(18).toFloat())
+                setPadding(dp(12), dp(8), dp(14), dp(8))
+                gravity = Gravity.CENTER_VERTICAL
+                compoundDrawablePadding = dp(6)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    androidx.core.content.ContextCompat.getDrawable(a, icon)?.mutate()?.apply {
+                        setTint(Color.WHITE); setBounds(0, 0, dp(18), dp(18))
+                    }, null, null, null)
+            }
+            BtUi.clickable(c) { go() }
+            acts.addView(c, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
+        // ⊕ 좋아요 표시한 곡 (누르면 ✓)
+        val plus = BtUi.text(a, "", 13f, bold = true, lines = 1).apply {
+            setTextColor(Color.WHITE)
+            background = BtUi.rounded(0x33FFFFFF, dp(18).toFloat())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        plusView = plus
+        BtUi.clickable(plus) {
+            val it = player()?.playQueue?.item ?: return@clickable
+            val vid = org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(it.url) ?: return@clickable
+            BtLikes.toggle(a, org.schabi.newpipe.ytaccount.YtApi.Video(vid, it.title, it.uploader, it.thumbnails.lastOrNull()?.url))
+            paintPlus()
+        }
+        acts.addView(plus, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        act(R.drawable.ic_radio, "믹스") { MusicNowPlaying.mixFromCurrent(a) }
+        act(R.drawable.ic_file_download, "오프라인 저장") { MusicNowPlaying.downloadCurrent(a) }
+        act(R.drawable.ic_fullscreen, "가사·크게") { MusicNowPlaying.open(a) }
+        v.addView(android.widget.HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(acts)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         v.addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         val times = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
         times.addView(pos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -144,13 +185,38 @@ class NowPlayingPanel(private val a: Activity) {
         slot(nextBtn); slot(repeatBtn)
         v.addView(ctls, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
         // 다음 곡
-        v.addView(BtUi.text(a, "다음 곡", 16f, bold = true).apply {
+        v.addView(BtUi.text(a, "다음 곡  ·  꾹 눌러 끌면 순서 바꾸기, 옆으로 밀면 빼기", 13f, bold = true).apply {
             setTextColor(Color.WHITE); setPadding(dp(2), dp(14), 0, dp(6))
         })
         list.layoutManager = LinearLayoutManager(a)
         list.adapter = Adapter()
         list.isNestedScrollingEnabled = false
         v.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        // 다음 곡 끌어서 순서 바꾸기 / 옆으로 밀어서 빼기 (목록 0번 = 지금 곡 다음)
+        dragHelper = androidx.recyclerview.widget.ItemTouchHelper(object : androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+            androidx.recyclerview.widget.ItemTouchHelper.UP or androidx.recyclerview.widget.ItemTouchHelper.DOWN,
+            androidx.recyclerview.widget.ItemTouchHelper.LEFT or androidx.recyclerview.widget.ItemTouchHelper.RIGHT) {
+            override fun onMove(r: RecyclerView, vh: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean {
+                val q = shownQueue ?: return false
+                val f = vh.bindingAdapterPosition; val to = t.bindingAdapterPosition
+                if (f < 0 || to < 0) return false
+                q.move(q.index + 1 + f, q.index + 1 + to)
+                r.adapter?.notifyItemMoved(f, to)
+                return true
+            }
+            override fun onSwiped(vh: RecyclerView.ViewHolder, dir: Int) {
+                val q = shownQueue ?: return
+                val f = vh.bindingAdapterPosition
+                if (f < 0) return
+                q.remove(q.index + 1 + f)
+                shownSize = q.size()
+                // 여러 개 빼도 빈 칸이 남지 않게 목록 전체를 다시 그림
+                list.post { list.adapter?.notifyDataSetChanged(); list.requestLayout() }
+            }
+            override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
+                super.clearView(r, vh); r.post { r.adapter?.notifyDataSetChanged() }
+            }
+        }).also { it.attachToRecyclerView(list) }
 
         BtUi.clickable(playBtn) { player()?.playPause(); tick() }
         BtUi.clickable(prevBtn) { player()?.playPrevious() }
@@ -171,13 +237,24 @@ class NowPlayingPanel(private val a: Activity) {
 
     private fun player(): Player? = PlayerHolder.getInstance().playerOrNull
 
+    private fun paintPlus() {
+        val t = plusView ?: return
+        val vid = player()?.playQueue?.item?.url?.let { org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(it) }
+        val on = BtLikes.isLiked(a, vid)
+        val d = androidx.core.content.ContextCompat.getDrawable(a, if (on) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle)?.mutate()
+        d?.setTint(if (on) BtUi.ACCENT else Color.WHITE)
+        t.setCompoundDrawablesRelativeWithIntrinsicBounds(d, null, null, null)
+    }
+
     fun start() {
+        active = java.lang.ref.WeakReference(this)
         if (running) return
         running = true
         loop()
     }
 
     fun stop() {
+        if (active?.get() === this) active = null
         running = false
         main.removeCallbacksAndMessages(null)
     }
@@ -226,6 +303,7 @@ class NowPlayingPanel(private val a: Activity) {
         from.text = if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue)
             MusicResume.load(a)?.title?.ifEmpty { null } ?: "재생목록" else if (q.size() > 1) "재생목록" else "동영상"
         list.adapter?.notifyDataSetChanged()
+        paintPlus()
         onSongChanged?.invoke()
     }
 
@@ -262,6 +340,13 @@ class NowPlayingPanel(private val a: Activity) {
             val s = BtUi.text(a, "", 13f, lines = 1).apply { ellipsize = TextUtils.TruncateAt.END; setTextColor(0x99FFFFFF.toInt()) }
             col.addView(t); col.addView(s)
             row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            // ≡ 잡고 끌어서 순서 바꾸기 (유튜브·스포티파이처럼)
+            row.addView(ImageView(a).apply {
+                id = android.R.id.icon2
+                setImageResource(R.drawable.ic_drag_handle)
+                imageTintList = ColorStateList.valueOf(0x99FFFFFF.toInt())
+                setPadding(dp(12), dp(12), dp(6), dp(12))
+            }, LinearLayout.LayoutParams(dp(44), dp(48)))
             return VH(row, img, t, s)
         }
 
@@ -272,11 +357,23 @@ class NowPlayingPanel(private val a: Activity) {
             h.t.text = it.title
             h.s.text = it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
             CoilHelper.loadThumbnail(h.img, it.thumbnails)
-            h.itemView.setOnClickListener { q.setIndex(idx) }
+            h.itemView.setOnClickListener { val p = h.bindingAdapterPosition; if (p >= 0) q.setIndex(q.index + 1 + p) }
+            h.itemView.findViewById<View>(android.R.id.icon2).setOnTouchListener { _, e ->
+                if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) dragHelper?.startDrag(h)
+                false
+            }
         }
     }
 
     companion object {
+        private var active: java.lang.ref.WeakReference<NowPlayingPanel>? = null
+
+        /** 음악 탭의 오른쪽 '재생 중' 칸이 지금 화면에 보이는지 */
+        @JvmStatic
+        fun isSidePanelShowing(): Boolean {
+            val p = active?.get() ?: return false
+            return p.running && (p.view.parent as? View)?.isShown == true
+        }
         /** 플레이어를 작게 접기 (음악 탭에서 틀면 오른쪽 칸으로 보게) */
         /** 넓은 화면(오른쪽 '재생 중' 칸이 있는 곳)이면 영상 플레이어를 접음 */
         @JvmStatic

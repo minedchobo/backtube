@@ -387,7 +387,7 @@ class ShortsFragment : BaseFragment() {
             pr.player.playWhenReady = isResumed
             (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
                 for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
-                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE } }
+                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE } }
             }
             attachTexture(pos)
             if (pr.rendered) holderAt(pos)?.thumb?.visibility = View.INVISIBLE
@@ -405,7 +405,7 @@ class ShortsFragment : BaseFragment() {
         // 다른 칸에 남아 있던 2배속 표시도 지움
         (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
             for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
-                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE } }
+                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE } }
         }
         attachTexture(pos)
         val url = item.url
@@ -629,11 +629,26 @@ class ShortsFragment : BaseFragment() {
         }
         val bigHeart = BtUi.icon(root.context, R.drawable.ic_thumb_up, 110, BtUi.ACCENT).apply { visibility = View.GONE }
         var channelUrl: String? = null
-        val speedBadge = BtUi.text(root.context, "2배속 ▶▶", 15f, bold = true).apply {
-            setTextColor(Color.BLACK)
-            background = BtUi.rounded(BtUi.ACCENT, BtUi.dp(root.context, 16).toFloat())
-            setPadding(BtUi.dp(root.context, 14), BtUi.dp(root.context, 6), BtUi.dp(root.context, 14), BtUi.dp(root.context, 6))
+        // 유튜브 쇼츠처럼: 위 가운데 작은 회색 '2배 ▶▶' · 아래 '↓ 아래로 당기세요' 안내
+        val speedBadge = BtUi.text(root.context, "2배 ▶▶", 14f, bold = true).apply {
+            setTextColor(0xE6FFFFFF.toInt())
+            background = BtUi.rounded(0x66000000, BtUi.dp(root.context, 18).toFloat())
+            setPadding(BtUi.dp(root.context, 16), BtUi.dp(root.context, 7), BtUi.dp(root.context, 16), BtUi.dp(root.context, 7))
             visibility = View.GONE
+        }
+        val speedHint = BtUi.text(root.context, "", 15f).apply {
+            setTextColor(Color.WHITE)
+            setShadowLayer(6f, 0f, 1f, 0xAA000000.toInt())
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        /** 2배속 누르는 동안 숨길 것들 (제목·채널·오른쪽 버튼) */
+        var chrome: List<View> = emptyList()
+
+        fun boostUi(on: Boolean, hint: String?) {
+            chrome.forEach { v -> v.animate().cancel(); v.animate().alpha(if (on) 0f else 1f).setDuration(150).start() }
+            speedHint.text = hint ?: ""
+            speedHint.visibility = if (on && hint != null) View.VISIBLE else View.GONE
         }
         val loading = ProgressBar(root.context)
         val progress = ProgressBar(root.context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -716,6 +731,10 @@ class ShortsFragment : BaseFragment() {
             root.addView(h.speedBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(24)
             })
+            root.addView(h.speedHint, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+                bottomMargin = dp(36)
+            })
+            h.chrome = listOf(info, side)
             root.holder = h
             return h
         }
@@ -906,13 +925,13 @@ class ShortsFragment : BaseFragment() {
         }
         private val singleTap = Runnable { player?.let { if (it.isPlaying) it.pause() else it.play() } }
         private val boost = Runnable {
-            // 2배속 고정 상태에서 꾹 누르면 → 고정 풀고 보통 속도
+            // 2배속 고정 상태에서 꾹 누르면 → 화면을 비우고 '아래로 당기면 종료' 안내 (유튜브처럼)
             if (down && !moved && speedLocked) {
-                speedLocked = false
+                boosted = true
                 unlockedNow = true
-                player?.setPlaybackParameters(PlaybackParameters(1f))
-                holder?.speedBadge?.apply { text = "2배속 ▶▶"; visibility = View.GONE }
-                android.widget.Toast.makeText(context, "2배속 고정을 풀었어요", android.widget.Toast.LENGTH_SHORT).show()
+                parent?.requestDisallowInterceptTouchEvent(true)
+                holder?.boostUi(true, "↓  2배속을 종료하려면 아래로 당기세요.")
+                boostOwner = this
                 return@Runnable
             }
             // 손가락이 아직 그대로 있고, 이 칸이 지금 재생 중인 쇼츠일 때만
@@ -920,7 +939,9 @@ class ShortsFragment : BaseFragment() {
                 boosted = true
                 parent?.requestDisallowInterceptTouchEvent(true) // 2배속 중엔 넘기기 막기
                 player?.setPlaybackParameters(PlaybackParameters(2f))
-                holder?.speedBadge?.visibility = View.VISIBLE
+                holder?.speedBadge?.apply { text = "2배 ▶▶"; visibility = View.VISIBLE }
+                holder?.boostUi(true, "↓  2배속을 고정하려면 아래로 당기세요.")
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 boostOwner = this
             }
         }
@@ -932,9 +953,13 @@ class ShortsFragment : BaseFragment() {
             if (boosted && !speedLocked) player?.setPlaybackParameters(PlaybackParameters(1f))
             boosted = false
             if (!speedLocked) holder?.speedBadge?.visibility = View.GONE
+            holder?.boostUi(false, null)
+            toggled = false
             if (boostOwner === this) boostOwner = null
         }
         private var unlockedNow = false
+        /** 이번 누름에서 이미 고정/해제를 했는지 */
+        private var toggled = false
 
         // 이 칸으로 오는 모든 터치를 정확히 한 번씩 본다 (부모가 넘기기를 가로채면 CANCEL 도 여기로 옴)
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -957,15 +982,26 @@ class ShortsFragment : BaseFragment() {
                     val tex = holder?.videoBox?.let { vb -> (0 until vb.childCount).map { vb.getChildAt(it) }
                         .firstOrNull { it is TextureView && it.width > 0 && it.visibility == View.VISIBLE } }
                     val outside = tex != null && tex.width < width * 0.8f && (ev.x < tex.left || ev.x > tex.right)
-                    val edge = outside || ev.x < width * 0.25f || ev.x > width * 0.75f
+                    @Suppress("UNUSED_VARIABLE") val edge = outside || ev.x < width * 0.25f || ev.x > width * 0.75f
                     // 버튼(좋아요·댓글·공유·구독·프사) 위를 누른 건 일시정지·2배속으로 치지 않음
                     onControl = hitsClickable(this, ev.x, ev.y)
-                    if (edge && !onControl) postDelayed(boost, 350L)
+                    // 유튜브처럼 화면 어디든 꾹 누르면 2배속
+                    if (!onControl) postDelayed(boost, 400L)
                 }
-                MotionEvent.ACTION_MOVE -> if (boosted && !speedLocked && ev.y - downY > slop * 4) {
-                    // 2배속 중 아래로 쓸면 → 2배속 고정
-                    speedLocked = true
-                    holder?.speedBadge?.apply { text = "2배속 고정 🔒"; visibility = View.VISIBLE }
+                MotionEvent.ACTION_MOVE -> if (boosted && !toggled && ev.y - downY > slop * 4) {
+                    toggled = true
+                    if (!speedLocked) {
+                        // 2배속 중 아래로 당기면 → 2배속 고정
+                        speedLocked = true
+                        holder?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE }
+                        holder?.boostUi(true, "2배속으로 고정했어요")
+                    } else {
+                        // 고정 중 꾹 누르고 아래로 당기면 → 보통 속도로
+                        speedLocked = false
+                        player?.setPlaybackParameters(PlaybackParameters(1f))
+                        holder?.speedBadge?.visibility = View.GONE
+                        holder?.boostUi(true, "보통 속도로 돌아왔어요")
+                    }
                     performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 } else if (!boosted &&
                     (Math.abs(ev.x - downX) > slop || Math.abs(ev.y - downY) > slop)

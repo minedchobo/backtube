@@ -73,6 +73,9 @@ class BtFeedFragment : Fragment() {
         }
         list = rv
         ad.setOnStreamSelectedListener(object : OnClickGesture<StreamInfoItem> {
+            override fun held(selectedItem: StreamInfoItem) {
+                BtVideoMenu.show(this@BtFeedFragment, selectedItem) { lastItems?.let { show(it) } }
+            }
             override fun selected(selectedItem: StreamInfoItem) {
                 NavigationHelper.openVideoDetailFragment(
                     requireContext(), requireActivity().supportFragmentManager,
@@ -149,8 +152,14 @@ class BtFeedFragment : Fragment() {
     private var list: RecyclerView? = null
     private fun atTop() = list?.canScrollVertically(-1) != true
 
-    private fun show(items: List<InfoItem>) {
+    private var lastItems: List<InfoItem>? = null
+
+    private fun show(all: List<InfoItem>) {
         val ad = adapter ?: return
+        lastItems = all
+        val c = context ?: return
+        // '관심 없음' 영상 · '채널 추천 안함' 채널은 빼고
+        val items = all.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
         ad.clearStreamItemList()
         ad.addInfoItemList(items)
         msg?.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -171,6 +180,12 @@ class BtFeedFragment : Fragment() {
 
         private val yt get() = NewPipe.getService(0)
 
+        /** 폰 언어 (영어면 null = 원래대로) */
+        fun phoneLang(): org.schabi.newpipe.extractor.localization.Localization? {
+            val l = java.util.Locale.getDefault().language
+            return if (l.isNullOrEmpty() || l == "en") null else org.schabi.newpipe.extractor.localization.Localization(l)
+        }
+
         /** 여러 목록을 한 개씩 번갈아 섞고 겹치는 영상은 뺌 */
         private fun interleave(lists: List<List<StreamInfoItem>>, limit: Int = 150): List<InfoItem> {
             val seen = HashSet<String>()
@@ -186,10 +201,35 @@ class BtFeedFragment : Fragment() {
         private val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
 
         /** 영상의 '이어지는 영상'만 가볍게 (재생 주소 풀기 같은 무거운 일은 안 함) */
+        private val titlePool = java.util.concurrent.Executors.newFixedThreadPool(6)
+
         private fun related(url: String): List<StreamInfoItem> {
+            // 유튜브 쪽 기본 언어(영국 영어)로 받으면 조회수는 정확하지만 '번역된 영어 제목'이 섞여 나옴.
+            // 폰 언어로도 동시에 받아 제목만 원래 제목(폰 언어)으로 바꿈 (조회수는 영어 쪽이 정확)
+            val lang = phoneLang()
+            val koTitles = lang?.let { l ->
+                titlePool.submit<Map<String, String>> {
+                    runCatching {
+                        val e2 = yt.getStreamExtractor(url)
+                        e2.forceLocalization(l)
+                        e2.fetchPage()
+                        e2.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty().associate { it.url to it.name }
+                    }.getOrDefault(emptyMap())
+                }
+            }
             val ex = yt.getStreamExtractor(url)
             ex.fetchPage()
-            return ex.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty()
+            val items = ex.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty()
+            val names = runCatching { koTitles?.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull().orEmpty()
+            return items.map { o ->
+                val n = names[o.url]
+                if (n.isNullOrBlank() || n == o.name) o else StreamInfoItem(o.serviceId, o.url, n, o.streamType).apply {
+                    duration = o.duration; uploaderName = o.uploaderName; uploaderUrl = o.uploaderUrl
+                    viewCount = o.viewCount; textualUploadDate = o.textualUploadDate; uploadDate = o.uploadDate
+                    thumbnails = o.thumbnails; uploaderAvatars = o.uploaderAvatars; isShortFormContent = o.isShortFormContent
+                    isUploaderVerified = o.isUploaderVerified; shortDescription = o.shortDescription
+                }
+            }
         }
 
         /** 기본: 최근 본 영상 6개의 '이어지는 영상'을 동시에 받아 섞음. 먼저 온 것부터 partial 로 보여 줌 */

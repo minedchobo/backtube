@@ -26,6 +26,8 @@ object MusicResume {
     fun setShuffle(c: Context, on: Boolean) = prefs(c).edit().putBoolean("shuffle", on).apply()
 
     /** 재생목록을 소리만으로 처음부터(또는 섞어서) 재생하고 이어 듣기용으로 저장. */
+    private const val MAX_QUEUE = 200
+
     fun play(
         c: Context, key: String, title: String, thumb: String?, songs: List<YtApi.Video>,
         start: Int = 0, background: Boolean = false, shuffle: Boolean = shuffleOn(c)
@@ -34,8 +36,14 @@ object MusicResume {
             Toast.makeText(c, "재생할 곡이 없어요.", Toast.LENGTH_SHORT).show()
             return
         }
-        val order = if (shuffle) songs.shuffled() else songs
-        val first = if (shuffle) 0 else start.coerceIn(0, order.size - 1)
+        var order = if (shuffle) songs.shuffled() else songs
+        var first = if (shuffle) 0 else start.coerceIn(0, order.size - 1)
+        // 아주 긴 목록(좋아요 수천 개 등)은 화면 사이로 넘길 때 너무 커서 앱이 꺼짐 → 고른 곡 주변 200곡만
+        if (order.size > MAX_QUEUE) {
+            val from = (first - 20).coerceIn(0, order.size - MAX_QUEUE)
+            order = order.subList(from, from + MAX_QUEUE)
+            first -= from
+        }
         save(c, key, title, thumb, order, first)
         start(c, key, order, first, background)
     }
@@ -55,12 +63,20 @@ object MusicResume {
         }
         // 뮤비도 보이게 일반 플레이어로. 앱을 나가거나 화면을 끄면 소리만 계속(기본 설정).
         // 곡은 늘 처음부터 (Player 가 MusicPlayQueue 는 이어보기 안 함)
-        NavigationHelper.playOnMainPlayer(c, queue, false)
-        // 폰에서는 유튜브 뮤직처럼 음악 재생 화면을 띄움 (영상은 작게 접어 둠, '동영상'을 누르면 크게)
         val act = c as? android.app.Activity
-        if (act != null && act.resources.configuration.screenWidthDp < 840) {
-            val h = android.os.Handler(android.os.Looper.getMainLooper())
-            MusicNowPlaying.openWhenReady(act)
+        val sidePanel = act != null && act.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()
+        // 음악 재생 화면을 먼저 띄우고(스포티파이처럼 아래에서 올라옴) 그 뒤에서 플레이어를 켬
+        if (act != null && !sidePanel) songs.getOrNull(index)?.let { s ->
+            MusicNowPlaying.openPending(act, s.title, s.channel, s.thumbnail, s.id)
+        }
+        NavigationHelper.playOnMainPlayer(c, queue, false)
+        // 태블릿: 음악 탭 오른쪽 칸이 보이면 거기서 재생, 다른 화면이면 음악 재생 화면을 띄움
+        if (act != null) {
+            if (act.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()) {
+                NowPlayingPanel.collapsePlayerIfWide(act)
+            } else {
+                MusicNowPlaying.openWhenReady(act)
+            }
         }
     }
 

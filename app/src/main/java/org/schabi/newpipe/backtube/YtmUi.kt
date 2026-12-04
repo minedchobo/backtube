@@ -86,7 +86,7 @@ class YtmUi(
         return android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 
-    fun songRow(sec: YtMusic.Section, it: YtMusic.Item): View {
+    fun songRow(sec: YtMusic.Section, it: YtMusic.Item, showArt: Boolean = true): View {
         val c = act()
         val r = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -100,13 +100,28 @@ class YtmUi(
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = BtUi.rounded(0x33808080, dp(6).toFloat()); clipToOutline = true
         }
-        CoilHelper.loadThumbnail(img, it.thumb)
-        r.addView(img, LinearLayout.LayoutParams(dp(52), dp(52)))
-        val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
+        if (showArt) {
+            CoilHelper.loadThumbnail(img, it.thumb)
+            r.addView(img, LinearLayout.LayoutParams(dp(52), dp(52)))
+        }
+        val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(if (showArt) 12 else 10), if (showArt) 0 else dp(6), 0, if (showArt) 0 else dp(6)) }
+        val playingId = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue?.item?.url?.let { u -> YtApi.videoIdFromUrl(u) }
+        val isNow = it.videoId != null && it.videoId == playingId
+        t.addView(BtUi.text(c, (if (isNow) "▶ " else "") + it.title, 15f, bold = true, lines = 1).apply {
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            if (isNow) setTextColor(BtUi.ACCENT)
+        })
         t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
         r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
+        if (it.videoId != null && BtLikes.isLiked(c, it.videoId)) {
+            // 좋아요 표시한 곡이면 ✓
+            r.addView(ImageView(c).apply {
+                setImageResource(R.drawable.ic_bt_check_circle)
+                imageTintList = android.content.res.ColorStateList.valueOf(BtUi.ACCENT)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+            }, LinearLayout.LayoutParams(dp(32), dp(32)))
+        }
         if (it.videoId != null) {
             // ⋮ = 다음에 재생 / 맨 끝에 추가 (꾹 눌러도 같음)
             val more = ImageView(c).apply {
@@ -128,15 +143,41 @@ class YtmUi(
         val a = act()
         val v = YtApi.Video(vid, it.title, it.subtitle.substringBefore(" · "), it.thumb)
         BtSheet.show(a, it.title) { body, d ->
+            body.addView(BtSheet.row(a, R.drawable.ic_share, "공유", null) {
+                d.dismiss()
+                a.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, v.url); putExtra(android.content.Intent.EXTRA_SUBJECT, it.title)
+                }, "공유"))
+            })
+            body.addView(BtSheet.row(a, R.drawable.ic_add_circle_outline, "플레이리스트에 추가", "내 유튜브 재생목록에 저장") {
+                d.dismiss(); SaveToPlaylist.show(a, v.url, emptyList())
+            })
+            val liked = BtLikes.isLiked(a, vid)
+            body.addView(BtSheet.row(a, if (liked) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
+                if (liked) "좋아요 표시한 곡에서 빼기" else "좋아요 표시한 곡에 추가", null) { d.dismiss(); BtLikes.toggle(a, v) })
             body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "다음에 재생",
                 "지금 영상 바로 다음 (재생 중인 게 없으면 새로 재생)") {
                 d.dismiss(); BtQueue.playNext(a, v)
+            })
+            body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 곡과 비슷한 노래로 끝없이") {
+                d.dismiss(); BtMix.start(a, vid, it.title, v.channel, it.thumb)
             })
             if (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().isPlayQueueReady) {
                 body.addView(BtSheet.row(a, R.drawable.ic_playlist_add, "재생목록 맨 끝에 추가", null) {
                     d.dismiss(); BtQueue.addToEnd(a, v)
                 })
             }
+            if (it.browseId?.startsWith("MPRE") == true) {
+                body.addView(BtSheet.row(a, R.drawable.ic_bt_album, "앨범으로 가기", null) { d.dismiss(); YtmPageFragment.open(a.supportFragmentManager, it.browseId, it.title) })
+            } else {
+                body.addView(BtSheet.row(a, R.drawable.ic_bt_album, "앨범으로 가기", null) {
+                    d.dismiss(); YtmPageFragment.openAlbumOf(a, BtLyrics.cleanTitle(it.title), BtLyrics.cleanArtist(v.channel))
+                })
+            }
+            BtLyrics.cleanArtist(v.channel)?.let { who ->
+                body.addView(BtSheet.row(a, R.drawable.ic_person, "아티스트로 이동하기", who) { d.dismiss(); YtmPageFragment.openArtistByName(a, who) })
+            }
+            body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머", null) { d.dismiss(); BtAudio.showSleepSheet(a) })
         }
     }
 

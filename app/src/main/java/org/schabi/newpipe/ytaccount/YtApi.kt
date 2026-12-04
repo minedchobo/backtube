@@ -179,6 +179,32 @@ class YtApi(private val token: String) {
         return out
     }
 
+    /** 재생목록 앞 n개만 (빠름) */
+    fun playlistFirst(playlistId: String, n: Int): List<Video> {
+        val out = ArrayList<Video>()
+        paged("playlistItems?part=snippet&playlistId=" + enc(playlistId), n) {
+            val s = it.getJSONObject("snippet")
+            val vid = s.optJSONObject("resourceId")?.optString("videoId").orEmpty()
+            val t = thumb(s)
+            if (vid.isNotEmpty() && t != null) out += Video(vid, s.optString("title"), s.optString("videoOwnerChannelTitle").ifEmpty { null }, t)
+        }
+        return out
+    }
+
+    /** 이 중 유튜브가 '음악'(카테고리 10)으로 분류한 영상 id */
+    fun musicVideoIds(ids: List<String>): Set<String> {
+        val out = HashSet<String>()
+        ids.distinct().chunked(50).forEach { chunk ->
+            val json = call("GET", "videos?part=snippet&fields=items(id,snippet/categoryId)&id=" + enc(chunk.joinToString(",")))
+            val items = json.optJSONArray("items") ?: return@forEach
+            for (i in 0 until items.length()) {
+                val o = items.getJSONObject(i)
+                if (o.optJSONObject("snippet")?.optString("categoryId") == "10") out += o.getString("id")
+            }
+        }
+        return out
+    }
+
     fun likedVideos(): List<Video> {
         val out = ArrayList<Video>()
         paged("videos?part=snippet&myRating=like", 1000) {

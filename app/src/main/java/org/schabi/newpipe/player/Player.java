@@ -289,6 +289,7 @@ public final class Player implements PlaybackListener, Listener {
                   @NonNull final MediaSessionCompat mediaSession,
                   @NonNull final MediaSessionConnector sessionConnector) {
         this.service = service;
+        org.schabi.newpipe.backtube.BtAudio.ensure(service);
         context = service;
         prefs = PreferenceManager.getDefaultSharedPreferences(context);
         recordManager = new HistoryRecordManager(context);
@@ -1338,6 +1339,7 @@ public final class Player implements PlaybackListener, Listener {
 
     public void toggleMute() {
         final boolean wasMuted = isMuted();
+        btMuted = !wasMuted;
         simpleExoPlayer.setVolume(wasMuted ? 1 : 0);
 
         // Update audio focus
@@ -1355,8 +1357,11 @@ public final class Player implements PlaybackListener, Listener {
         notifyPlaybackUpdateToListeners();
     }
 
+    /** 귤튜브: 페이드(소리 크기 조절)와 헷갈리지 않게 음소거는 따로 기억 */
+    private boolean btMuted = false;
+
     public boolean isMuted() {
-        return !exoPlayerIsNull() && simpleExoPlayer.getVolume() == 0;
+        return !exoPlayerIsNull() && btMuted;
     }
     //endregion
 

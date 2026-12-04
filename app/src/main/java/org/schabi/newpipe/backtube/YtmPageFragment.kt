@@ -82,6 +82,8 @@ class YtmPageFragment : BaseFragment() {
     // ---------------- 아티스트 · 앨범 · 재생목록 ----------------
 
     private fun load(id: String) {
+        if (id == LIKED_ID) { show(likedPage()); return }
+        if (id.startsWith(ACCOUNT_PREFIX)) { loadAccountList(id.removePrefix(ACCOUNT_PREFIX)); return }
         pageData?.let { show(it); return }
         body.removeAllViews()
         body.addView(loading())
@@ -153,7 +155,12 @@ class YtmPageFragment : BaseFragment() {
         row.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
         if (h.radioPlaylistId != null) {
             val radio = iconBtn(R.drawable.ic_radio, 30, false)
-            BtUi.clickable(radio) { ui.playPlaylist(h.radioPlaylistId, h.title + " 라디오", h.thumb) }
+            // 라디오 = 믹스 (인기곡 첫 곡에서 시작, 없으면 유튜브 라디오 재생목록)
+            BtUi.clickable(radio) {
+                val first = top?.items?.firstOrNull()
+                if (first?.videoId != null) BtMix.start(requireActivity(), first.videoId, first.title, h.title, first.thumb)
+                else ui.playPlaylist(h.radioPlaylistId, h.title + " 라디오", h.thumb)
+            }
             row.addView(radio, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(10) })
         }
         val play = iconBtn(R.drawable.ic_play_arrow, 34, true)
@@ -192,49 +199,151 @@ class YtmPageFragment : BaseFragment() {
         }
     }
 
-    /** 앨범·재생목록 머리: 네모 그림 · 제목 · 섞기 · 재생 */
+    /** 앨범·재생목록 머리 (스포티파이처럼): 큰 그림 · 제목 · 가수 · 앨범 정보 · 공유 ⋮ … 셔플 ▶ */
+    private var shuffleOn = false
+
     private fun listHeader(p: YtMusic.Page) {
         val c = requireContext()
         val h = p.header
         val col = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(4))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x40FF9500, 0x00000000))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x55FF9500, 0x00000000))
         }
+        val side = (resources.displayMetrics.widthPixels / resources.displayMetrics.density * 0.66f).toInt().coerceIn(180, 300)
         val art = ImageView(c).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = BtUi.rounded(0x33808080, dp(14).toFloat()); clipToOutline = true; elevation = dp(8).toFloat()
+            background = BtUi.rounded(0x33808080, dp(6).toFloat()); clipToOutline = true; elevation = dp(10).toFloat()
         }
-        CoilHelper.loadThumbnail(art, h.thumb)
-        col.addView(art, LinearLayout.LayoutParams(dp(230), dp(230)))
-        col.addView(BtUi.text(c, h.title.ifEmpty { titleArg }, 24f, bold = true, lines = 2).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)); ellipsize = TextUtils.TruncateAt.END
-        })
-        if (h.subtitle.isNotBlank()) col.addView(BtUi.text(c, h.subtitle, 14f, alpha = 0.75f, lines = 2).apply { gravity = Gravity.CENTER })
-        if (h.second.isNotBlank()) col.addView(BtUi.text(c, h.second, 13f, alpha = 0.55f, lines = 2).apply { gravity = Gravity.CENTER })
-        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(6)) }
-        val shuffle = iconBtn(R.drawable.ic_shuffle, 28, false)
+        if (browseId == LIKED_ID && h.thumb == null) {
+            art.setImageResource(R.drawable.ic_bt_check_circle)
+            art.imageTintList = ColorStateList.valueOf(Color.WHITE)
+            art.setPadding(dp(50), dp(50), dp(50), dp(50))
+            art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFFF9500.toInt(), 0xFF8E2DE2.toInt())).apply { cornerRadius = dp(6).toFloat() }
+        } else CoilHelper.loadThumbnail(art, h.thumb)
+        col.addView(art, LinearLayout.LayoutParams(dp(side), dp(side)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(18) })
+        col.addView(BtUi.text(c, h.title.ifEmpty { titleArg }, 26f, bold = true, lines = 2).apply { ellipsize = TextUtils.TruncateAt.END; setTextColor(BtUi.textColor(c)) })
+        if (h.subtitle.isNotBlank()) col.addView(BtUi.text(c, h.subtitle, 15f, bold = true, alpha = 0.9f, lines = 2).apply { setPadding(0, dp(8), 0, 0); setTextColor(BtUi.textColor(c)) })
+        if (h.second.isNotBlank()) col.addView(BtUi.text(c, h.second, 13f, alpha = 0.6f, lines = 2).apply { setPadding(0, dp(4), 0, 0) })
+
+        val songs = p.tracks.filter { it.videoId != null }
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(6)) }
+        fun small(res: Int) = ImageView(c).apply {
+            setImageResource(res); imageTintList = ColorStateList.valueOf(BtUi.textColor(c)); alpha = 0.85f
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val share = small(R.drawable.ic_share)
+        BtUi.clickable(share) {
+            val url = when {
+                browseId == LIKED_ID -> null
+                browseId?.startsWith(ACCOUNT_PREFIX) == true -> "https://www.youtube.com/playlist?list=" + browseId!!.removePrefix(ACCOUNT_PREFIX)
+                browseId?.startsWith("VL") == true -> "https://music.youtube.com/playlist?list=" + browseId!!.removePrefix("VL")
+                browseId != null -> "https://music.youtube.com/browse/$browseId"
+                else -> null
+            } ?: return@clickable
+            startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, url); putExtra(android.content.Intent.EXTRA_SUBJECT, h.title)
+            }, "공유"))
+        }
+        if (browseId != LIKED_ID) row.addView(share, LinearLayout.LayoutParams(dp(46), dp(46)))
+        val more = small(R.drawable.ic_more_vert)
+        BtUi.clickable(more) {
+            val a = requireActivity()
+            BtSheet.show(a, h.title) { body, d ->
+                songs.firstOrNull()?.let { f ->
+                    body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 목록 첫 곡과 비슷한 노래로") {
+                        d.dismiss(); BtMix.start(a, f.videoId!!, f.title, f.subtitle.substringBefore(" · "), f.thumb)
+                    })
+                }
+                if (songs.isNotEmpty() && org.schabi.newpipe.player.helper.PlayerHolder.getInstance().isPlayQueueReady) {
+                    body.addView(BtSheet.row(a, R.drawable.ic_playlist_add, "재생목록 맨 끝에 모두 추가", "${songs.size}곡") {
+                        d.dismiss(); songs.forEach { s -> BtQueue.addToEnd(a, YtApi.Video(s.videoId!!, s.title, s.subtitle.substringBefore(" · "), s.thumb)) }
+                    })
+                }
+                if (h.channelId != null || h.subtitle.isNotBlank()) {
+                    val who = h.subtitle.split(" • ", " · ").map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.matches(Regex("\\d{4}")) && it !in listOf("앨범", "Album", "싱글", "Single", "EP", "재생목록", "Playlist") }
+                    if (who != null) body.addView(BtSheet.row(a, R.drawable.ic_person, "아티스트로 이동하기", who) {
+                        d.dismiss(); openArtistByName(a, who)
+                    })
+                }
+                body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머", null) { d.dismiss(); BtAudio.showSleepSheet(a) })
+            }
+        }
+        row.addView(more, LinearLayout.LayoutParams(dp(46), dp(46)))
+        row.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
+        val shuffle = small(R.drawable.ic_shuffle).apply { setPadding(dp(11), dp(11), dp(11), dp(11)) }
+        fun paintShuffle() {
+            shuffle.imageTintList = ColorStateList.valueOf(if (shuffleOn) BtUi.ACCENT else BtUi.textColor(c))
+            shuffle.alpha = if (shuffleOn) 1f else 0.85f
+        }
+        paintShuffle()
         BtUi.clickable(shuffle) {
-            if (p.tracks.isEmpty()) return@clickable
-            MusicResume.play(c, "ytm:" + (browseId ?: h.title), h.title, h.thumb,
-                p.tracks.map { YtApi.Video(it.videoId!!, it.title, it.subtitle, it.thumb) }, shuffle = true)
-            NowPlayingPanel.collapsePlayerIfWide(requireActivity())
+            shuffleOn = !shuffleOn; paintShuffle()
+            android.widget.Toast.makeText(c, if (shuffleOn) "섞어서 재생" else "순서대로 재생", android.widget.Toast.LENGTH_SHORT).show()
         }
-        row.addView(shuffle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(18) })
-        val play = iconBtn(R.drawable.ic_play_arrow, 34, true)
+        row.addView(shuffle, LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(10) })
+        val play = ImageView(c).apply {
+            setImageResource(R.drawable.ic_play_arrow)
+            imageTintList = ColorStateList.valueOf(Color.BLACK)
+            background = BtUi.rounded(BtUi.ACCENT, dp(30).toFloat())
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(4).toFloat()
+        }
         BtUi.clickable(play) {
-            if (p.tracks.isNotEmpty()) ui.playSection(YtMusic.Section(h.title, p.tracks), p.tracks.first())
-            else h.playPlaylistId?.let { ui.playPlaylist(it, h.title, h.thumb) }
+            if (songs.isNotEmpty()) {
+                MusicResume.play(c, "ytm:" + (browseId ?: h.title), h.title, h.thumb ?: songs.first().thumb,
+                    songs.map { YtApi.Video(it.videoId!!, it.title, it.subtitle.substringBefore(" · ").ifBlank { null }, it.thumb) },
+                    shuffle = shuffleOn)
+                NowPlayingPanel.collapsePlayerIfWide(requireActivity())
+            } else h.playPlaylistId?.let { ui.playPlaylist(it, h.title, h.thumb) }
         }
-        row.addView(play, LinearLayout.LayoutParams(dp(64), dp(64)))
+        row.addView(play, LinearLayout.LayoutParams(dp(60), dp(60)))
         col.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         body.addView(col)
+        if (browseId == LIKED_ID && songs.isEmpty()) {
+            body.addView(BtUi.text(c, "아직 없어요.\n음악 재생 화면에서 곡 이름 옆 ⊕ 를 누르면 여기에 모여요.", 15f, alpha = 0.7f).apply {
+                gravity = Gravity.CENTER; setPadding(dp(24), dp(30), dp(24), dp(30))
+            })
+        }
     }
 
-    /** 곡 목록 한 줄 (번호 · 그림 · 제목 · 가수) */
-    private fun numberedRow(sec: YtMusic.Section, it: YtMusic.Item, n: Int): View {
-        val v = ui.songRow(sec, it.copy(rank = it.rank ?: n.toString()))
-        return v
+    /** 곡 목록 한 줄. 앨범은 그림 없이 (스포티파이처럼), 재생목록은 그림과 함께 */
+    private fun numberedRow(sec: YtMusic.Section, it: YtMusic.Item, n: Int): View =
+        ui.songRow(sec, it.copy(rank = null), showArt = browseId?.startsWith("MPRE") != true)
+
+    /** 내 유튜브 재생목록 (계정) — 바로 틀지 않고 곡 목록 · ▶ */
+    private fun loadAccountList(plId: String) {
+        pageData?.let { show(it); return }
+        body.removeAllViews()
+        body.addView(loading())
+        val app = requireContext().applicationContext
+        bg {
+            val r = runCatching {
+                val api = org.schabi.newpipe.ytaccount.YtApi(org.schabi.newpipe.ytaccount.YtAccount.tokenBlocking(app) ?: error("로그인이 필요해요"))
+                if (plId == "__liked__") api.likedVideos() else api.playlistVideos(plId)
+            }
+            main.post {
+                if (!isAdded || view == null) return@post
+                r.onSuccess { vids ->
+                    val tracks = vids.map { YtMusic.Item(it.title, it.channel ?: "", it.thumbnail, it.id, null, null, YtMusic.Kind.SONG) }
+                    val total = vids.size
+                    val p = YtMusic.Page(YtMusic.Header(titleArg, "${total}곡", "내 재생목록", vids.firstOrNull()?.thumbnail, null, null, null, null, false), tracks, emptyList())
+                    pageData = p; show(p)
+                }.onFailure {
+                    body.removeAllViews()
+                    body.addView(BtUi.text(requireContext(), "불러오지 못했어요.\n${BtErrors.friendly(it.message)}", 15f, alpha = 0.7f).apply { setPadding(dp(18), dp(20), dp(18), dp(20)) })
+                }
+            }
+        }
+    }
+
+    /** 좋아요 표시한 곡 (폰에 저장된 것) */
+    private fun likedPage(): YtMusic.Page {
+        val songs = BtLikes.songs(requireContext())
+        val tracks = songs.map { YtMusic.Item(it.title, it.channel ?: "", it.thumbnail, it.id, null, null, YtMusic.Kind.SONG) }
+        return YtMusic.Page(
+            YtMusic.Header("좋아요 표시한 곡", "${songs.size}곡", "⊕ 를 눌러 모은 노래", null, null, null, null, null, false),
+            tracks, emptyList())
     }
 
     private fun iconBtn(res: Int, size: Int, big: Boolean): ImageView = ImageView(requireContext()).apply {
@@ -374,7 +483,14 @@ class YtmPageFragment : BaseFragment() {
         private const val ARG_ID = "id"
         private const val ARG_TITLE = "title"
 
+        /** '좋아요 표시한 곡' 화면 */
+        const val LIKED_ID = "BT_LIKED"
+        /** 내 계정 재생목록: ACCOUNT_PREFIX + 재생목록 id */
+        const val ACCOUNT_PREFIX = "BT_PL:"
+
         @JvmStatic
+        fun openLiked(fm: FragmentManager) = open(fm, LIKED_ID, "좋아요 표시한 곡")
+
         fun open(fm: FragmentManager, browseId: String?, title: String) {
             val f = YtmPageFragment().apply {
                 arguments = Bundle().apply { putString(ARG_ID, browseId); putString(ARG_TITLE, title) }
@@ -384,6 +500,42 @@ class YtmPageFragment : BaseFragment() {
                 .replace(R.id.fragment_holder, f)
                 .addToBackStack(null)
                 .commit()
+        }
+
+        /** 이름으로 아티스트 화면 찾아 열기 */
+        @JvmStatic
+        fun openArtistByName(a: androidx.fragment.app.FragmentActivity, name: String?) {
+            if (name.isNullOrBlank()) return
+            val app = a.applicationContext
+            android.widget.Toast.makeText(a, "'$name' 찾는 중…", android.widget.Toast.LENGTH_SHORT).show()
+            Thread {
+                val hit = runCatching {
+                    YtMusic.search(app, name, YtMusic.FILTER_ARTISTS).flatMap { it.items }.firstOrNull { it.browseId?.startsWith("UC") == true }
+                }.getOrNull()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (a.isFinishing) return@post
+                    if (hit == null) android.widget.Toast.makeText(a, "아티스트를 찾지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+                    else open(a.supportFragmentManager, hit.browseId, hit.title)
+                }
+            }.start()
+        }
+
+        /** 곡 이름 + 가수로 앨범 화면 찾아 열기 */
+        @JvmStatic
+        fun openAlbumOf(a: androidx.fragment.app.FragmentActivity, title: String, artist: String?) {
+            val app = a.applicationContext
+            android.widget.Toast.makeText(a, "앨범 찾는 중…", android.widget.Toast.LENGTH_SHORT).show()
+            Thread {
+                val q = listOfNotNull(title, artist).joinToString(" ")
+                val items = runCatching { YtMusic.search(app, q, YtMusic.FILTER_ALBUMS).flatMap { it.items } }.getOrDefault(emptyList())
+                    .filter { it.browseId?.startsWith("MPRE") == true }
+                val hit = items.firstOrNull { artist != null && it.subtitle.contains(artist, true) } ?: items.firstOrNull()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (a.isFinishing) return@post
+                    if (hit == null) android.widget.Toast.makeText(a, "앨범을 찾지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+                    else open(a.supportFragmentManager, hit.browseId, hit.title)
+                }
+            }.start()
         }
 
         /** 음악 검색 화면 열기 */

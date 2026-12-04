@@ -642,6 +642,9 @@ public class DownloadDialog extends DialogFragment
     // Download
     //////////////////////////////////////////////////////////////////////////*/
 
+    /** 귤튜브: 음악 재생 화면에서 열면 '오디오'를 먼저 골라 둠 */
+    public boolean preferAudio = false;
+
     protected void setupDownloadOptions() {
         setRadioButtonsState(false);
         setupAudioTrackSpinner();
@@ -658,7 +661,9 @@ public class DownloadDialog extends DialogFragment
                 ? View.VISIBLE : View.GONE);
 
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
-        final String defaultMedia = prefs.getString(getString(R.string.last_used_download_type),
+        final String defaultMedia = preferAudio
+                ? getString(R.string.last_download_type_audio_key)
+                : prefs.getString(getString(R.string.last_used_download_type),
                 getString(R.string.last_download_type_video_key));
 
         if (isVideoStreamsAvailable

@@ -160,7 +160,11 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
         binding.screenRotationButton.setOnClickListener(makeOnClickListener(() -> {
             // Only if it's not a vertical video or vertical video but in landscape with locked
             // orientation a screen orientation can be changed automatically
-            if (!isVerticalVideo || (isLandscape() && globalScreenOrientationLocked(context))) {
+            if (isLandscape() && !isFullscreen) {
+                // 귤튜브: 이미 가로인데 전체화면이 아니면 (영상 끝난 뒤 돌렸을 때 등) 바로 전체화면
+                toggleFullscreen();
+            } else if (!isVerticalVideo
+                    || (isLandscape() && globalScreenOrientationLocked(context))) {
                 player.getFragmentListener()
                         .ifPresent(PlayerServiceEventListener::onScreenRotationButtonClicked);
             } else {
@@ -966,8 +970,9 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
         final boolean notPaused = player.getCurrentState() != STATE_COMPLETED
                 && player.getCurrentState() != STATE_PAUSED;
 
+        // 귤튜브: 자동 회전이 켜져 있으면 멈춤·끝난 영상도 가로로 돌리면 전체화면
         if (videoInLandscapeButNotInFullscreen
-                && notPaused
+                && (notPaused || !globalScreenOrientationLocked(context))
                 && !DeviceUtils.isTablet(context)) {
             toggleFullscreen();
         }
