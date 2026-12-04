@@ -594,6 +594,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean dispatchTouchEvent(final android.view.MotionEvent ev) {
+        // 귤튜브: 가로 태블릿에서 재생목록 ↔ 추천 영상 옆으로 밀기
+        if (org.schabi.newpipe.backtube.QueuePanel.dispatchTouch(ev)) {
+            return true;
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent event) {
         final Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(R.id.fragment_player_holder);
