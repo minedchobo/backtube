@@ -278,6 +278,14 @@ class NowPlayingPanel(private val a: Activity) {
 
     companion object {
         /** 플레이어를 작게 접기 (음악 탭에서 틀면 오른쪽 칸으로 보게) */
+        /** 넓은 화면(오른쪽 '재생 중' 칸이 있는 곳)이면 영상 플레이어를 접음 */
+        @JvmStatic
+        fun collapsePlayerIfWide(a: Activity) {
+            if (a.resources.configuration.screenWidthDp < 840) return
+            val root = a.window.decorView
+            listOf(700L, 1500L).forEach { d -> root.postDelayed({ collapsePlayer(a) }, d) }
+        }
+
         @JvmStatic
         fun collapsePlayer(a: Activity) {
             val holder = a.findViewById<View>(R.id.fragment_player_holder) ?: return

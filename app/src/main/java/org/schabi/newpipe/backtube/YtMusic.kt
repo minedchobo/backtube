@@ -83,29 +83,34 @@ object YtMusic {
         "HU", "RO", "GR", "TR", "IL", "AE", "SA", "EG", "ZA", "NG", "KE", "BR", "MX", "AR", "CL", "CO", "PE", "UA",
     )
 
-    /** 백그라운드 스레드에서 호출. */
-    fun browse(c: Context, browseId: String): Result {
-        val body = JSONObject().put(
-            "context", JSONObject().put(
-                "client", JSONObject()
-                    .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
-                    .put("hl", lang(c)).put("gl", country(c))
-            )
-        ).put("browseId", browseId)
-        // 차트는 유튜브 뮤직 자체에 '나라 고르기'가 있음 → 고른 나라의 차트를 그대로 요청
-        if (browseId == CHARTS) body.put("formData", JSONObject().put("selectedValues", JSONArray().put(country(c))))
+    private fun ctx(c: Context) = JSONObject().put(
+        "client", JSONObject()
+            .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
+            .put("hl", lang(c)).put("gl", country(c))
+    )
+
+    private fun post(c: Context, endpoint: String, body: JSONObject): JSONObject {
+        body.put("context", ctx(c))
         val req = Request.Builder()
-            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .url("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
             .header("Accept-Language", lang(c) + "," + lang(c).substringBefore('-') + ";q=0.9")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        val json = http.newCall(req).execute().use {
+        return http.newCall(req).execute().use {
             if (!it.isSuccessful) throw IllegalStateException("유튜브 뮤직 응답 오류 (${it.code})")
             JSONObject(it.body.string())
         }
+    }
+
+    /** 백그라운드 스레드에서 호출. */
+    fun browse(c: Context, browseId: String): Result {
+        val body = JSONObject().put("browseId", browseId)
+        // 차트는 유튜브 뮤직 자체에 '나라 고르기'가 있음 → 고른 나라의 차트를 그대로 요청
+        if (browseId == CHARTS) body.put("formData", JSONObject().put("selectedValues", JSONArray().put(country(c))))
+        val json = post(c, "browse", body)
         // 'Premium 전용' 같은 안내
         findFirst(json, "messageRenderer")?.let { m ->
             val text = runs(m.optJSONObject("text"))
@@ -113,6 +118,10 @@ object YtMusic {
                 return Result.Unavailable(text)
             }
         }
+        return Result.Ok(sections(json, skipTracks = false))
+    }
+
+    private fun sections(json: JSONObject, skipTracks: Boolean): List<Section> {
         val sections = ArrayList<Section>()
         walk(json) { key, obj ->
             when (key) {
@@ -133,14 +142,103 @@ object YtMusic {
                     true
                 }
                 "musicShelfRenderer" -> {
-                    val items = items(obj.optJSONArray("contents"))
-                    if (items.isNotEmpty()) sections += Section(runs(obj.optJSONObject("title")), items)
+                    if (!skipTracks) {
+                        val items = items(obj.optJSONArray("contents"))
+                        if (items.isNotEmpty()) sections += Section(runs(obj.optJSONObject("title")), items)
+                    }
                     true
                 }
+                "musicPlaylistShelfRenderer" -> true
                 else -> false
             }
         }
-        return Result.Ok(sections)
+        return sections
+    }
+
+    // ---------- 검색 · 아티스트 · 앨범/재생목록 (한국에서도 됨) ----------
+
+    /** 검색 결과 종류 고르기 (유튜브 뮤직 검색 칩과 같은 값) */
+    const val FILTER_VIDEOS = "EgWKAQIQAWoOEAUQCRAEEBUQChAOEBA%3D"
+
+    /** 검색: 최상위 결과 + 종류별(아티스트·노래/동영상·앨범·재생목록) 묶음 */
+    fun search(c: Context, query: String, filter: String? = null): List<Section> {
+        val body = JSONObject().put("query", query)
+        if (filter != null) body.put("params", java.net.URLDecoder.decode(filter, "UTF-8"))
+        val json = post(c, "search", body)
+        val top = ArrayList<Item>()
+        findFirst(json, "musicCardShelfRenderer")?.let { card ->
+            val nav = card.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
+            val vid = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null }
+            top += Item(
+                runs(card.optJSONObject("title")), runs(card.optJSONObject("subtitle")),
+                thumb(card.optJSONObject("thumbnail")), vid, null,
+                nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
+                if (vid != null) Kind.SONG else kindOf(pageType(nav)),
+            )
+            // 카드 아래 곁들인 곡들
+            top += items(card.optJSONArray("contents"))
+        }
+        // 나머지 결과는 한 줄씩 흩어져 있음 → 모아서 종류별로
+        val all = ArrayList<Item>()
+        walk(json) { key, obj ->
+            when (key) {
+                "musicCardShelfRenderer" -> true
+                "musicResponsiveListItemRenderer" -> { all += items(JSONArray().put(JSONObject().put(key, obj))); true }
+                else -> false
+            }
+        }
+        if (filter != null) return listOf(Section("", all))
+        val out = ArrayList<Section>()
+        if (top.isNotEmpty()) out += Section("최상위 결과", top)
+        val groups = listOf(
+            "아티스트" to listOf(Kind.ARTIST), "노래·동영상" to listOf(Kind.SONG, Kind.VIDEO),
+            "앨범" to listOf(Kind.ALBUM), "재생목록" to listOf(Kind.PLAYLIST),
+        )
+        for ((t, kinds) in groups) {
+            val g = all.filter { it.kind in kinds }
+            if (g.isNotEmpty()) out += Section(t, g)
+        }
+        return out
+    }
+
+    data class Header(
+        val title: String, val subtitle: String, val second: String, val thumb: String?,
+        val subscribers: String?, val channelId: String?,
+        /** 재생 버튼 · 라디오(믹스) 버튼이 트는 재생목록 */
+        val playPlaylistId: String?, val radioPlaylistId: String?,
+        val isArtist: Boolean,
+    )
+
+    data class Page(val header: Header, val tracks: List<Item>, val sections: List<Section>)
+
+    /** 아티스트(UC…) · 앨범(MPREb…) · 재생목록(VL…) 화면 */
+    fun page(c: Context, browseId: String): Page {
+        val json = post(c, "browse", JSONObject().put("browseId", browseId))
+        val imm = findFirst(json, "musicImmersiveHeaderRenderer") ?: findFirst(json, "musicVisualHeaderRenderer")
+        val resp = findFirst(json, "musicResponsiveHeaderRenderer") ?: findFirst(json, "musicDetailHeaderRenderer")
+        val h = imm ?: resp ?: JSONObject()
+        fun pl(o: JSONObject?): String? = o?.let {
+            (findFirst(it, "watchPlaylistEndpoint") ?: findFirst(it, "watchEndpoint"))?.optString("playlistId")?.ifEmpty { null }
+        }
+        val sub = h.optJSONObject("subscriptionButton")?.optJSONObject("subscribeButtonRenderer")
+        val header = Header(
+            title = runs(h.optJSONObject("title")),
+            subtitle = runs(h.optJSONObject("subtitle")).ifEmpty { runs(h.optJSONObject("monthlyListenerCount")) },
+            second = runs(h.optJSONObject("secondSubtitle")).ifEmpty { runs(h.optJSONObject("description")) }.take(200),
+            thumb = thumb(h.optJSONObject("thumbnail")) ?: findFirst(h, "musicThumbnailRenderer")?.let { thumb(JSONObject().put("musicThumbnailRenderer", it)) },
+            subscribers = sub?.let { runs(it.optJSONObject("subscriberCountText")) }?.ifEmpty { null },
+            channelId = sub?.optString("channelId")?.ifEmpty { null },
+            playPlaylistId = pl(h.optJSONObject("playButton")) ?: pl(h.optJSONArray("buttons")?.let { JSONObject().put("b", it) })
+                ?: browseId.removePrefix("VL").takeIf { browseId.startsWith("VL") },
+            radioPlaylistId = pl(h.optJSONObject("startRadioButton")),
+            isArtist = imm != null,
+        )
+        // 곡 목록: 재생목록은 musicPlaylistShelfRenderer, 앨범은 musicShelfRenderer
+        var tracks = (findFirst(json, "musicPlaylistShelfRenderer") ?: if (imm == null) findFirst(json, "musicShelfRenderer") else null)
+            ?.let { items(it.optJSONArray("contents")) }.orEmpty()
+            .filter { it.videoId != null }
+            .map { if (it.thumb == null) it.copy(thumb = header.thumb, kind = Kind.SONG) else it.copy(kind = Kind.SONG) }
+        return Page(header, tracks, sections(json, skipTracks = imm == null))
     }
 
     private fun items(arr: JSONArray?): List<Item> {
