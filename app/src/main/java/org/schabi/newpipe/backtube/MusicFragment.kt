@@ -235,33 +235,203 @@ class MusicFragment : BaseFragment() {
                     ytm.addView(BtUi.text(c, "아직 보여 줄 게 없어요.", 15f, alpha = 0.7f).apply { setPadding(dp(18), dp(8), dp(18), dp(8)) })
                 }
                 for (sec in r.sections) {
-                    if (sec.title.isNotBlank()) ytm.addView(BtUi.section(c, sec.title))
-                    val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
-                    sec.items.forEach { row.addView(ytmTile(it)) }
-                    ytm.addView(android.widget.HorizontalScrollView(c).apply {
-                        isHorizontalScrollBarEnabled = false
-                        addView(row)
-                    })
+                    // 이상한 칸 하나 때문에 화면 전체가 꺼지지 않게
+                    runCatching { ytm.addView(shelf(sec)) }
                 }
             }
         }
     }
 
-    private fun ytmTile(it: YtMusic.Item): View {
+    private val tabletLike get() = resources.configuration.smallestScreenWidthDp >= 600
+
+    /** 유튜브 뮤직처럼 칸마다 모양이 다름: 노래=4줄씩 넘기는 목록, 뮤비=넓은 그림, 아티스트=동그라미, 앨범·재생목록=네모 */
+    private fun shelf(sec: YtMusic.Section): View {
         val c = requireContext()
-        val w = if (resources.configuration.smallestScreenWidthDp >= 600) 190 else 150
+        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(4)) }
+        val playable = sec.items.filter { it.videoId != null }
+        // 머리: 작은 윗글 + 제목 + [모두 재생]
+        val head = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(14), dp(8))
+        }
+        val titles = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        if (sec.strapline.isNotBlank()) titles.addView(BtUi.text(c, sec.strapline.uppercase(), 12f, alpha = 0.6f, lines = 1))
+        if (sec.title.isNotBlank()) titles.addView(BtUi.text(c, sec.title, 20f, bold = true, lines = 2))
+        head.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        if (playable.size >= 2) {
+            val all = BtUi.text(c, "▶ 모두 재생", 13f, bold = true).apply {
+                background = BtUi.rounded(0x00000000, dp(16).toFloat()).apply { setStroke(dp(1), 0x66808080) }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
+            BtUi.clickable(all) { playSection(sec, playable.first()) }
+            head.addView(all)
+        }
+        box.addView(head)
+
+        val songs = sec.items.count { it.kind == YtMusic.Kind.SONG }
+        val content: View = if (songs * 2 >= sec.items.size) songPages(sec) else {
+            val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
+            sec.items.forEach { item ->
+                row.addView(when (item.kind) {
+                    YtMusic.Kind.VIDEO -> videoTile(sec, item)
+                    YtMusic.Kind.ARTIST -> artistTile(item)
+                    YtMusic.Kind.SONG -> squareTile(item) { playSection(sec, item) }
+                    else -> squareTile(item, null)
+                })
+            }
+            android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+        }
+        box.addView(content)
+        return box
+    }
+
+    /** 노래 칸: 4줄씩 한 묶음, 옆으로 넘김 (유튜브 뮤직 '빠른 선곡'처럼) */
+    private fun songPages(sec: YtMusic.Section): View {
+        val c = requireContext()
+        val colW = if (tabletLike) 380 else 300
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
+        sec.items.chunked(4).forEach { group ->
+            val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            group.forEach { col.addView(songRow(sec, it)) }
+            row.addView(col, LinearLayout.LayoutParams(dp(colW), WRAP_CONTENT))
+        }
+        return android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
+    private fun songRow(sec: YtMusic.Section, it: YtMusic.Item): View {
+        val c = requireContext()
+        val r = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        if (it.rank != null) r.addView(BtUi.text(c, it.rank, 15f, bold = true).apply {
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(30), WRAP_CONTENT))
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(6).toFloat()); clipToOutline = true
+        }
+        CoilHelper.loadThumbnail(img, it.thumb)
+        r.addView(img, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
+        t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
+        r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
+        return r
+    }
+
+    /** 뮤직비디오: 넓은 16:9 그림 */
+    private fun videoTile(sec: YtMusic.Section, it: YtMusic.Item): View {
+        val c = requireContext()
+        val w = if (tabletLike) 300 else 250
         val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
         val img = ImageView(c).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = BtUi.rounded(0x33808080, dp(12).toFloat())
-            clipToOutline = true
+            background = BtUi.rounded(0x33808080, dp(12).toFloat()); clipToOutline = true
         }
         CoilHelper.loadThumbnail(img, it.thumb)
-        t.addView(img, LinearLayout.LayoutParams(dp(w), dp(w)))
+        t.addView(img, LinearLayout.LayoutParams(dp(w), dp(w * 9 / 16)))
         t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        BtUi.clickable(t) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
+        return t
+    }
+
+    /** 아티스트: 동그라미 */
+    private fun artistTile(it: YtMusic.Item): View {
+        val c = requireContext()
+        val w = if (tabletLike) 160 else 130
+        val t = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        }
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(w / 2).toFloat()); clipToOutline = true
+        }
+        CoilHelper.loadAvatar(img, it.thumb)
+        t.addView(img, LinearLayout.LayoutParams(dp(w), dp(w)))
+        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 1).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
+        }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         BtUi.clickable(t) { openYtm(it) }
         return t
+    }
+
+    /** 앨범·재생목록: 네모 그림 + 오른쪽 아래 재생 동그라미 (누르면 바로 재생, 그림을 누르면 곡 목록) */
+    private fun squareTile(it: YtMusic.Item, onPlay: (() -> Unit)?): View {
+        val c = requireContext()
+        val w = if (tabletLike) 180 else 150
+        val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
+        val frame = FrameLayout(c)
+        val img = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = BtUi.rounded(0x33808080, dp(12).toFloat()); clipToOutline = true
+        }
+        CoilHelper.loadThumbnail(img, it.thumb)
+        frame.addView(img, FrameLayout.LayoutParams(dp(w), dp(w)))
+        val play = onPlay ?: it.playlistId?.let { pl -> { playPlaylist(pl, it.title, it.thumb) } }
+        if (play != null) {
+            val btn = ImageView(c).apply {
+                setImageResource(R.drawable.ic_play_arrow)
+                imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
+                background = BtUi.rounded(BtUi.ACCENT, dp(20).toFloat())
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }
+            BtUi.clickable(btn) { play() }
+            frame.addView(btn, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, dp(8), dp(8)) })
+        }
+        t.addView(frame)
+        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        BtUi.clickable(t) { if (onPlay != null) onPlay() else openYtm(it) }
+        return t
+    }
+
+    /** 칸 안의 노래들을 이어서 재생 (누른 곡부터) */
+    private fun playSection(sec: YtMusic.Section, from: YtMusic.Item) {
+        val songs = sec.items.filter { it.videoId != null }
+        if (songs.isEmpty()) return
+        val start = songs.indexOf(from).coerceAtLeast(0)
+        MusicResume.play(
+            requireContext(), "ytm:" + sec.title.ifEmpty { "music" }, sec.title.ifEmpty { "유튜브 뮤직" },
+            songs.first().thumb, songs.map { YtApi.Video(it.videoId!!, it.title, it.subtitle, it.thumb) },
+            start = start, shuffle = false
+        )
+        showResume()
+        afterPlay()
+    }
+
+    /** 앨범·재생목록을 곡 목록으로 받아 바로 재생 */
+    private fun playPlaylist(playlistId: String, title: String, thumb: String?) {
+        if (busy) return
+        busy = true
+        val c = requireContext()
+        Toast.makeText(c, "'$title' 불러오는 중…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val r = runCatching {
+                val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(
+                    org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId),
+                    "https://www.youtube.com/playlist?list=$playlistId"
+                )
+                info.relatedItems.mapNotNull { s ->
+                    val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1) ?: return@mapNotNull null
+                    YtApi.Video(id, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
+                }
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                busy = false
+                if (!isAdded) return@post
+                r.onSuccess { songs ->
+                    MusicResume.play(requireContext(), "ytm:$playlistId", title, thumb ?: songs.firstOrNull()?.thumbnail, songs, shuffle = false)
+                    showResume()
+                    afterPlay()
+                }.onFailure { Toast.makeText(requireContext(), "불러오지 못했어요: ${it.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
     }
 
     private fun openYtm(it: YtMusic.Item) {

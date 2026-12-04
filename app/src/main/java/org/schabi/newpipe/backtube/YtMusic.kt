@@ -20,11 +20,17 @@ object YtMusic {
     const val NEW_RELEASES = "FEmusic_new_releases_albums"
     const val CHARTS = "FEmusic_charts"
 
+    /** 칸 모양을 정하는 종류 (유튜브 뮤직처럼: 노래=줄, 뮤비=넓은 그림, 아티스트=동그라미, 앨범·재생목록=네모) */
+    enum class Kind { SONG, VIDEO, ALBUM, PLAYLIST, ARTIST, OTHER }
+
     data class Item(
         val title: String, val subtitle: String, val thumb: String?,
-        val videoId: String?, val playlistId: String?, val browseId: String?
+        val videoId: String?, val playlistId: String?, val browseId: String?,
+        val kind: Kind = Kind.OTHER,
+        /** 차트 순위 (없으면 null) */
+        val rank: String? = null,
     )
-    data class Section(val title: String, val items: List<Item>)
+    data class Section(val title: String, val items: List<Item>, val strapline: String = "")
     sealed class Result {
         data class Ok(val sections: List<Section>) : Result()
         data class Unavailable(val serverMessage: String) : Result()
@@ -99,10 +105,14 @@ object YtMusic {
         val sections = ArrayList<Section>()
         walk(json) { key, obj ->
             when (key) {
-                "musicCarouselShelfRenderer" -> {
-                    val h = obj.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                "musicCarouselShelfRenderer", "musicImmersiveCarouselShelfRenderer" -> {
+                    val hd = obj.optJSONObject("header")
+                    val h = hd?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                        ?: hd?.optJSONObject("musicImmersiveHeaderRenderer")
                     val items = items(obj.optJSONArray("contents"))
-                    if (items.isNotEmpty()) sections += Section(runs(h?.optJSONObject("title")), items)
+                    if (items.isNotEmpty()) sections += Section(
+                        runs(h?.optJSONObject("title")), items, runs(h?.optJSONObject("strapline"))
+                    )
                     true
                 }
                 "gridRenderer" -> {
@@ -129,6 +139,12 @@ object YtMusic {
             val o = arr.optJSONObject(i) ?: continue
             o.optJSONObject("musicTwoRowItemRenderer")?.let { r ->
                 val nav = r.optJSONObject("navigationEndpoint")
+                val vidId = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null }
+                val kind = when {
+                    r.optString("aspectRatio").contains("16_9") -> Kind.VIDEO
+                    vidId != null -> Kind.VIDEO
+                    else -> kindOf(pageType(nav))
+                }
                 out += Item(
                     runs(r.optJSONObject("title")),
                     runs(r.optJSONObject("subtitle")),
@@ -136,7 +152,8 @@ object YtMusic {
                     nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null },
                     overlayPlaylist(r.optJSONObject("thumbnailOverlay"))
                         ?: nav?.optJSONObject("watchEndpoint")?.optString("playlistId")?.ifEmpty { null },
-                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null }
+                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
+                    kind,
                 )
             }
             o.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
@@ -147,16 +164,31 @@ object YtMusic {
                 val nav = r.optJSONObject("navigationEndpoint")
                 val vid = r.optJSONObject("playlistItemData")?.optString("videoId")?.ifEmpty { null }
                     ?: findFirst(cols ?: JSONArray(), "watchEndpoint")?.optString("videoId")?.ifEmpty { null }
+                val rank = runs(r.optJSONObject("customIndexColumn")?.optJSONObject("musicCustomIndexColumnRenderer")
+                    ?.optJSONObject("text")).ifEmpty { null }
                 out += Item(
                     col(0), (1 until (cols?.length() ?: 1)).map { col(it) }.filter { it.isNotBlank() }.joinToString(" · "),
                     thumb(r.optJSONObject("thumbnail")),
                     vid,
                     overlayPlaylist(r.optJSONObject("overlay")),
-                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null }
+                    nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
+                    if (vid != null) Kind.SONG else kindOf(pageType(nav)),
+                    rank,
                 )
             }
         }
         return out.filter { it.title.isNotBlank() }
+    }
+
+    private fun pageType(nav: JSONObject?): String =
+        nav?.optJSONObject("browseEndpoint")?.optJSONObject("browseEndpointContextSupportedConfigs")
+            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+
+    private fun kindOf(pageType: String) = when {
+        pageType.endsWith("ARTIST") -> Kind.ARTIST
+        pageType.endsWith("ALBUM") -> Kind.ALBUM
+        pageType.contains("PLAYLIST") -> Kind.PLAYLIST
+        else -> Kind.OTHER
     }
 
     private fun overlayPlaylist(o: JSONObject?): String? {

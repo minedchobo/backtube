@@ -41,12 +41,15 @@ class HomeFragment : BaseFragment() {
         val kioskList = NewPipe.getService(serviceId).kioskList
         // 2026-12 A32 실측: 유튜브가 페이지를 없애서 '인기 급상승'은 오류, '음악'·'영화 및 쇼'는 늘 빈 목록
         // → 되는 것(라이브·게임·팟캐스트)만 보여 준다. 기본 = 원래 기본(라이브).
+        // 2026-12 사용자 요청: 그린튜브처럼 [기본 · 음악 · 게임 · 뉴스 · 팟캐스트]
+        // 기본·음악·뉴스는 귤튜브 목록(BtFeedFragment), 게임·팟캐스트는 원래 분류(kiosk)
         val all = kioskList.availableKiosks.toList()
-        val broken = setOf("trending", "trending_music", "trending_movies_and_shows")
-        val usable = all.filter { it.lowercase() !in broken }.ifEmpty { all }
-        val first = kioskList.defaultKioskId.takeIf { it in usable } ?: usable.first()
-        val kiosks = listOf(first) + usable.filter { it != first }
-        if (selectedKiosk == null || selectedKiosk !in kiosks) selectedKiosk = first
+        val game = all.firstOrNull { it.lowercase().contains("gaming") }
+        val pod = all.firstOrNull { it.lowercase().contains("podcast") }
+        val kiosks = listOfNotNull(BtFeedFragment.KIND_BASIC, BtFeedFragment.KIND_MUSIC, game, BtFeedFragment.KIND_NEWS, pod)
+        val names = mapOf(BtFeedFragment.KIND_BASIC to "기본", BtFeedFragment.KIND_MUSIC to "음악",
+            BtFeedFragment.KIND_NEWS to "뉴스", game to "게임", pod to "팟캐스트")
+        if (selectedKiosk == null || selectedKiosk !in kiosks) selectedKiosk = kiosks.first()
 
         val pad = (8 * resources.displayMetrics.density).toInt()
         val chips = ChipGroup(ctx).apply {
@@ -59,7 +62,7 @@ class HomeFragment : BaseFragment() {
             chips.addView(Chip(ctx).apply {
                 id = View.generateViewId()
                 // "인기 급상승 게임" → "게임" 처럼 짧게
-                text = KioskTranslator.getTranslatedKioskName(k, ctx).removePrefix("인기 급상승").trim()
+                text = names[k] ?: KioskTranslator.getTranslatedKioskName(k, ctx).removePrefix("인기 급상승").trim()
                     .ifEmpty { KioskTranslator.getTranslatedKioskName(k, ctx) }
                 isCheckable = true
                 isCheckedIconVisible = false
@@ -127,7 +130,8 @@ class HomeFragment : BaseFragment() {
     private fun select(serviceId: Int, kioskId: String, force: Boolean = false) {
         if (!force && kioskId == selectedKiosk && childFragmentManager.findFragmentById(containerId) != null) return
         selectedKiosk = kioskId
-        val f: Fragment = KioskFragment.getInstance(serviceId, kioskId).also { it.useAsFrontPage(true) }
+        val f: Fragment = if (kioskId.startsWith("bt_")) BtFeedFragment.newInstance(kioskId)
+            else KioskFragment.getInstance(serviceId, kioskId).also { it.useAsFrontPage(true) }
         childFragmentManager.beginTransaction().replace(containerId, f).commitAllowingStateLoss()
     }
 
