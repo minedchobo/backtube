@@ -87,6 +87,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -230,6 +231,17 @@ public class RouterActivity extends AppCompatActivity {
                             currentServiceId = currentService.getServiceId();
                             currentLinkType = currentService.getLinkTypeByUrl(url);
                             currentUrl = url;
+                            // 귤튜브: 재생목록 속 영상 공유 → 재생목록으로 (공유한 영상부터)
+                            final String asList = org.schabi.newpipe.backtube.BtShare
+                                    .playlistFromWatch(url);
+                            if (asList != null && currentLinkType == LinkType.STREAM) {
+                                final LinkType lt = currentService.getLinkTypeByUrl(asList);
+                                if (lt == LinkType.PLAYLIST
+                                        || asList.contains("list=RD")) {
+                                    currentLinkType = LinkType.PLAYLIST;
+                                    currentUrl = asList;
+                                }
+                            }
                         } else {
                             currentService = NewPipe.getService(currentServiceId);
                         }
@@ -299,10 +311,16 @@ public class RouterActivity extends AppCompatActivity {
         final SharedPreferences preferences = PreferenceManager
                 .getDefaultSharedPreferences(this);
 
+        // 귤튜브: '매번 묻기'(기본값)·'정보 보기'면 묻지 않고 바로 — 영상·재생목록은 재생, 채널은 채널 화면
+        String preferred = preferences.getString(getString(R.string.preferred_open_action_key),
+                getString(R.string.preferred_open_action_default));
+        if (preferred.equals(getString(R.string.always_ask_open_action_key))
+                || preferred.equals(getString(R.string.show_info_key))) {
+            preferred = (currentLinkType == LinkType.STREAM || currentLinkType == LinkType.PLAYLIST)
+                    ? getString(R.string.video_player_key) : getString(R.string.show_info_key);
+        }
         final ChoiceAvailabilityChecker choiceChecker = new ChoiceAvailabilityChecker(
-                getChoicesForService(currentService, currentLinkType),
-                preferences.getString(getString(R.string.preferred_open_action_key),
-                        getString(R.string.preferred_open_action_default)));
+                getChoicesForService(currentService, currentLinkType), preferred);
 
         // Check for non-player related choices
         if (choiceChecker.isAvailableAndSelected(
@@ -668,6 +686,10 @@ public class RouterActivity extends AppCompatActivity {
         if (!selectedChoiceKey.equals(getString(R.string.video_player_key))) {
             return false;
         }
+        // 귤튜브: 재생목록은 목록 화면이 아니라 바로 재생해야 하므로 영상 하나일 때만
+        if (currentLinkType != LinkType.STREAM) {
+            return false;
+        }
         // "video player" can be handled like "show info" (because VideoDetailFragment can load
         // the stream instead of FetcherService) when...
 
@@ -1019,7 +1041,20 @@ public class RouterActivity extends AppCompatActivity {
                         return; // there is no playable tab
                     }
                 } else if (info instanceof PlaylistInfo) {
-                    playQueue = new PlaylistPlayQueue((PlaylistInfo) info);
+                    // 귤튜브: 공유한 영상이 있으면 그 영상부터
+                    final String startId = org.schabi.newpipe.backtube.BtShare
+                            .startVideo(choice.url);
+                    int start = 0;
+                    if (startId != null) {
+                        final List<StreamInfoItem> items = ((PlaylistInfo) info).getRelatedItems();
+                        for (int i = 0; i < items.size(); i++) {
+                            if (items.get(i).getUrl().contains(startId)) {
+                                start = i;
+                                break;
+                            }
+                        }
+                    }
+                    playQueue = new PlaylistPlayQueue((PlaylistInfo) info, start);
                 } else {
                     return;
                 }
