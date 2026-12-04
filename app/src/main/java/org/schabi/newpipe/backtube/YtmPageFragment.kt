@@ -248,17 +248,59 @@ class YtmPageFragment : BaseFragment() {
             textSize = 16f
         }
         body.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), dp(12), dp(14), dp(6)) })
+        // 종류 고르기 (유튜브 뮤직처럼): 전체 · 노래 · 동영상 · 아티스트 · 앨범 · 재생목록
+        val kinds = listOf<Pair<String, String?>>(
+            "전체" to null, "노래" to YtMusic.FILTER_SONGS, "동영상" to YtMusic.FILTER_VIDEOS,
+            "아티스트" to YtMusic.FILTER_ARTISTS, "앨범" to YtMusic.FILTER_ALBUMS, "재생목록" to YtMusic.FILTER_PLAYLISTS,
+        )
+        var filter: String? = null
+        val chipRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        val chips = ArrayList<TextView>()
         val results = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var goRef: () -> Unit
+        kinds.forEach { (name, f) ->
+            val chip = BtUi.text(c, name, 15f, bold = true).apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
+            BtUi.clickable(chip) {
+                filter = f
+                chips.forEachIndexed { i, ch ->
+                    val on = kinds[i].second == f
+                    ch.background = BtUi.rounded(if (on) BtUi.ACCENT else 0x26808080, dp(18).toFloat())
+                    ch.setTextColor(if (on) Color.BLACK else BtUi.textColor(c))
+                }
+                goRef()
+            }
+            chips += chip
+            chipRow.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
+        chips.forEachIndexed { i, ch ->
+            val on = i == 0
+            ch.background = BtUi.rounded(if (on) BtUi.ACCENT else 0x26808080, dp(18).toFloat())
+            ch.setTextColor(if (on) Color.BLACK else BtUi.textColor(c))
+        }
+        body.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
         body.addView(results)
         fun go() {
             val q = box.text.toString().trim()
             if (q.isEmpty()) return
+            val f = filter
             (c.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(box.windowToken, 0)
+            box.clearFocus()   // 재생 화면에서 돌아올 때 키보드가 다시 뜨지 않게
             results.removeAllViews()
             results.addView(loading())
             val app = c.applicationContext
             bg {
-                val r = runCatching { YtMusic.search(app, q) }
+                val r = runCatching {
+                    if (f == null) YtMusic.search(app, q)
+                    else {
+                        var items = YtMusic.search(app, q, f).firstOrNull()?.items.orEmpty()
+                        // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 뮤직비디오·음원 영상으로 대신
+                        // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 일반 유튜브 검색의 뮤직비디오·음원으로 대신
+                        if (items.count { it.videoId != null } < 3 && f == YtMusic.FILTER_SONGS) items = youtubeSongs(q)
+                        val title = kinds.firstOrNull { it.second == f }?.first.orEmpty()
+                        listOf(YtMusic.Section(if (f == YtMusic.FILTER_SONGS || f == YtMusic.FILTER_VIDEOS) "노래·동영상" else title,
+                            items.map { if (it.videoId != null) it.copy(kind = YtMusic.Kind.SONG) else it }))
+                    }
+                }
                 main.post {
                     if (!isAdded || view == null) return@post
                     results.removeAllViews()
@@ -271,6 +313,7 @@ class YtmPageFragment : BaseFragment() {
                 }
             }
         }
+        goRef = { go() }
         box.setOnEditorActionListener { _, action, ev ->
             if (action == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { go(); true } else false
         }
@@ -280,10 +323,26 @@ class YtmPageFragment : BaseFragment() {
         }, 200)
     }
 
+    /** 일반 유튜브 검색(영상)으로 노래 찾기 */
+    private fun youtubeSongs(q: String): List<YtMusic.Item> {
+        val yt = org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId)
+        val h = yt.searchQHFactory.fromQuery(q, listOf("videos"), "")
+        return org.schabi.newpipe.extractor.search.SearchInfo.getInfo(yt, h).relatedItems
+            .filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+            .filter { it.duration in 60..900 }   // 노래 길이쯤 (1~15분)
+            .mapNotNull { s ->
+                val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1) ?: return@mapNotNull null
+                YtMusic.Item(
+                    s.name, s.uploaderName + " · " + org.schabi.newpipe.util.Localization.getDurationString(s.duration),
+                    s.thumbnails.lastOrNull()?.url, id, null, null, YtMusic.Kind.SONG,
+                )
+            }
+    }
+
     /** 검색 결과 묶음: 노래·동영상은 줄 목록, 나머지는 칸 */
     private fun searchSection(s: YtMusic.Section): View {
         val c = requireContext()
-        if (s.title == "노래·동영상" || s.title == "최상위 결과") {
+        if (s.title == "노래·동영상" || s.title == "최상위 결과" || s.title in listOf("아티스트", "앨범", "재생목록") && s.items.size > 12) {
             val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             box.addView(BtUi.text(c, s.title, 20f, bold = true).apply { setPadding(dp(16), dp(14), dp(16), dp(4)) })
             s.items.forEach { box.addView(ui.songRow(s, it)) }

@@ -66,7 +66,7 @@ public enum StreamDialogDefaultEntry {
     ENQUEUE_NEXT(R.string.enqueue_next_stream, (fragment, item) -> {
             final Context ctx = fragment.requireContext().getApplicationContext();
             fetchItemInfoIfSparse(ctx, item, singlePlayQueue ->
-                NavigationHelper.enqueueNextOnPlayer(ctx, singlePlayQueue));
+                org.schabi.newpipe.backtube.BtQueue.playNext(ctx, singlePlayQueue));
     }),
 
     START_HERE_ON_BACKGROUND(R.string.start_here_on_background, (fragment, item) -> {

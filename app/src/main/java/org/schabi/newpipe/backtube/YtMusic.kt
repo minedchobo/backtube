@@ -159,6 +159,10 @@ object YtMusic {
 
     /** 검색 결과 종류 고르기 (유튜브 뮤직 검색 칩과 같은 값) */
     const val FILTER_VIDEOS = "EgWKAQIQAWoOEAUQCRAEEBUQChAOEBA%3D"
+    const val FILTER_SONGS = "EgWKAQIIAWoOEAUQCRAEEBUQChAOEBA%3D"
+    const val FILTER_ARTISTS = "EgWKAQIgAWoOEAUQCRAEEBUQChAOEBA%3D"
+    const val FILTER_ALBUMS = "EgWKAQIYAWoOEAUQCRAEEBUQChAOEBA%3D"
+    const val FILTER_PLAYLISTS = "EgeKAQQoAEABag4QBRAJEAQQFRAKEA4QEA%3D%3D"
 
     /** 검색: 최상위 결과 + 종류별(아티스트·노래/동영상·앨범·재생목록) 묶음 */
     fun search(c: Context, query: String, filter: String? = null): List<Section> {
@@ -187,6 +191,9 @@ object YtMusic {
                 else -> false
             }
         }
+        // 팟캐스트 '에피소드'는 음악 검색에서 뺌
+        val episode = Regex("^(에피소드|エピソード|Episode|Episodio|Épisode)")
+        all.removeAll { episode.containsMatchIn(it.subtitle) }
         if (filter != null) return listOf(Section("", all))
         val out = ArrayList<Section>()
         if (top.isNotEmpty()) out += Section("최상위 결과", top)

@@ -252,13 +252,11 @@ public final class InfoItemDialog {
          * @return the current {@link Builder} instance
          */
         public Builder addEnqueueEntriesIfNeeded() {
+            // 귤튜브: '다음에 재생'은 늘 보임 (재생 중인 게 없으면 새 재생목록으로 재생)
             final PlayerHolder holder = PlayerHolder.getInstance();
+            addEntry(StreamDialogDefaultEntry.ENQUEUE_NEXT);
             if (holder.isPlayQueueReady()) {
                 addEntry(StreamDialogDefaultEntry.ENQUEUE);
-
-                if (holder.getQueuePosition() < holder.getQueueSize() - 1) {
-                    addEntry(StreamDialogDefaultEntry.ENQUEUE_NEXT);
-                }
             }
             return this;
         }

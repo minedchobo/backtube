@@ -100,7 +100,37 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
         t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
         r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
+        if (it.videoId != null) {
+            // ⋮ = 다음에 재생 / 맨 끝에 추가 (꾹 눌러도 같음)
+            val more = ImageView(c).apply {
+                setImageResource(R.drawable.ic_more_vert)
+                imageTintList = android.content.res.ColorStateList.valueOf(BtUi.textColor(c))
+                alpha = 0.7f
+                setPadding(dp(10), dp(10), dp(4), dp(10))
+            }
+            BtUi.clickable(more) { songMenu(it) }
+            r.addView(more, LinearLayout.LayoutParams(dp(40), dp(48)))
+            r.setOnLongClickListener { _ -> songMenu(it); true }
+        }
         return r
+    }
+
+    /** 노래·영상 메뉴: 다음에 재생 · 재생목록 맨 끝에 추가 */
+    fun songMenu(it: YtMusic.Item) {
+        val vid = it.videoId ?: return
+        val a = f.requireActivity()
+        val v = YtApi.Video(vid, it.title, it.subtitle.substringBefore(" · "), it.thumb)
+        BtSheet.show(a, it.title) { body, d ->
+            body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "다음에 재생",
+                "지금 영상 바로 다음 (재생 중인 게 없으면 새로 재생)") {
+                d.dismiss(); BtQueue.playNext(a, v)
+            })
+            if (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().isPlayQueueReady) {
+                body.addView(BtSheet.row(a, R.drawable.ic_playlist_add, "재생목록 맨 끝에 추가", null) {
+                    d.dismiss(); BtQueue.addToEnd(a, v)
+                })
+            }
+        }
     }
 
     /** 뮤직비디오: 넓은 16:9 그림 */
@@ -117,6 +147,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
         t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         BtUi.clickable(t) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
+        if (it.videoId != null) t.setOnLongClickListener { _ -> songMenu(it); true }
         return t
     }
 

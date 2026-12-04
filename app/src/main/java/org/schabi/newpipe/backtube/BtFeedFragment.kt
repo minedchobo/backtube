@@ -71,6 +71,7 @@ class BtFeedFragment : Fragment() {
             this.adapter = ad
             clipToPadding = false
         }
+        list = rv
         ad.setOnStreamSelectedListener(object : OnClickGesture<StreamInfoItem> {
             override fun selected(selectedItem: StreamInfoItem) {
                 NavigationHelper.openVideoDetailFragment(
@@ -98,7 +99,10 @@ class BtFeedFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         cache[kind]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000 }?.let { show(it.second); return }
-        load(force = false)
+        // 지난번 목록을 폰에 저장해 둔 게 있으면 먼저 바로 보여 주고, 뒤에서 새로 받음
+        val saved = loadDisk(requireContext(), kind)
+        if (saved != null && saved.isNotEmpty()) { show(saved); load(force = false, quiet = true) }
+        else load(force = false)
     }
 
     override fun onDestroyView() {
@@ -106,16 +110,21 @@ class BtFeedFragment : Fragment() {
         adapter = null; swipe = null; msg = null
     }
 
-    private fun load(force: Boolean) {
+    /** quiet = 저장해 둔 목록을 보여 주는 중 (새 목록은 맨 위를 보고 있을 때만 바꿔 끼움) */
+    private fun load(force: Boolean, quiet: Boolean = false) {
         if (loading) return
         loading = true
         val k = kind
         val app = requireContext().applicationContext
-        if (!force) msg?.visibility = View.VISIBLE
+        if (!force && !quiet) msg?.visibility = View.VISIBLE
+        // 일부라도 먼저 오면 바로 보여 줌 (기본 탭: 영상 여러 개를 동시에 받음)
+        val partial: (List<InfoItem>) -> Unit = { items ->
+            main.post { if (adapter != null && !quiet && items.isNotEmpty()) show(items) }
+        }
         Thread {
             val r = runCatching {
                 when (k) {
-                    KIND_BASIC -> basic(app)
+                    KIND_BASIC -> basic(app, partial)
                     KIND_MUSIC -> music()
                     else -> news()
                 }
@@ -126,14 +135,19 @@ class BtFeedFragment : Fragment() {
                 if (adapter == null) return@post
                 r.onSuccess { items ->
                     cache[k] = System.currentTimeMillis() to items
-                    show(items)
+                    saveDisk(app, k, items)
+                    if (!quiet || atTop()) show(items)
                 }.onFailure {
+                    if (quiet) return@onFailure
                     msg?.visibility = View.VISIBLE
                     msg?.text = "불러오지 못했어요. 아래로 당겨 다시 시도해 주세요.\n(${BtErrors.friendly(it.message)})"
                 }
             }
         }.start()
     }
+
+    private var list: RecyclerView? = null
+    private fun atTop() = list?.canScrollVertically(-1) != true
 
     private fun show(items: List<InfoItem>) {
         val ad = adapter ?: return
@@ -169,19 +183,35 @@ class BtFeedFragment : Fragment() {
             return out
         }
 
-        /** 기본: 최근 본 영상 6개의 '이어지는 영상'을 섞음 */
-        private fun basic(app: android.content.Context): List<InfoItem> {
+        private val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+
+        /** 영상의 '이어지는 영상'만 가볍게 (재생 주소 풀기 같은 무거운 일은 안 함) */
+        private fun related(url: String): List<StreamInfoItem> {
+            val ex = yt.getStreamExtractor(url)
+            ex.fetchPage()
+            return ex.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty()
+        }
+
+        /** 기본: 최근 본 영상 6개의 '이어지는 영상'을 동시에 받아 섞음. 먼저 온 것부터 partial 로 보여 줌 */
+        private fun basic(app: android.content.Context, partial: (List<InfoItem>) -> Unit): List<InfoItem> {
             val recent = runCatching {
                 NewPipeDatabase.getInstance(app).streamHistoryDAO().history.blockingFirst()
                     .map { it.streamEntity }.filter { it.serviceId == 0 }.distinctBy { it.url }.take(6)
             }.getOrDefault(emptyList())
             val watched = recent.map { it.url }.toSet()
-            val lists = recent.mapNotNull { s ->
-                runCatching {
-                    StreamInfo.getInfo(yt, s.url).relatedItems.filterIsInstance<StreamInfoItem>()
-                        .filter { it.url !in watched }.shuffled()
-                }.getOrNull()
-            }.filter { it.isNotEmpty() }
+            val done = java.util.Collections.synchronizedList(ArrayList<List<StreamInfoItem>>())
+            val futures = recent.map { s ->
+                pool.submit<Unit> {
+                    runCatching { related(s.url).filter { it.url !in watched }.shuffled() }.getOrNull()
+                        ?.takeIf { it.isNotEmpty() }?.let { l ->
+                            done.add(l)
+                            // 처음 두 개가 오면 우선 보여 줌
+                            if (done.size == 1 || done.size == 2) partial(interleave(synchronized(done) { done.toList() }))
+                        }
+                }
+            }
+            futures.forEach { runCatching { it.get(20, TimeUnit.SECONDS) } }
+            val lists = synchronized(done) { done.toList() }
             if (lists.isNotEmpty()) return interleave(lists)
             // 본 게 없으면 라이브
             return KioskInfo.getInfo(yt, yt.kioskList.getListLinkHandlerFactoryByType("live").fromId("live").url)
@@ -215,18 +245,39 @@ class BtFeedFragment : Fragment() {
             }
             val hot = Regex("(?i)chart|차트|인기|top|hit|best|トップ|ヒット")
             val pick = (lists.filter { hot.containsMatchIn(it.second) } + lists).distinctBy { it.first }.take(3)
-            val songs = pick.mapNotNull { (id, _) ->
-                runCatching {
-                    PlaylistInfo.getInfo(yt, "https://www.youtube.com/playlist?list=$id")
-                        .relatedItems.filterIsInstance<StreamInfoItem>()
-                }.getOrNull()
-            }.filter { it.isNotEmpty() }
+            val songs = pick.map { (id, _) ->
+                pool.submit<List<StreamInfoItem>?> {
+                    runCatching {
+                        PlaylistInfo.getInfo(yt, "https://www.youtube.com/playlist?list=$id")
+                            .relatedItems.filterIsInstance<StreamInfoItem>()
+                    }.getOrNull()
+                }
+            }.mapNotNull { runCatching { it.get(20, TimeUnit.SECONDS) }.getOrNull() }.filter { it.isNotEmpty() }
             if (songs.isNotEmpty()) return interleave(songs)
             return search(if (gl == "KR") "인기 뮤직비디오" else "music video")
         }
 
         private fun news(): List<InfoItem> =
             search(if (Locale.getDefault().language == "ko") "뉴스" else "news")
+
+        // ---- 지난 목록을 폰에 저장 (다음에 열 때 바로 보이게) ----
+        private fun file(c: android.content.Context, k: String) = java.io.File(c.cacheDir, "home_$k.bin")
+
+        fun loadDisk(c: android.content.Context, k: String): List<InfoItem>? = runCatching {
+            val f = file(c, k)
+            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3L * 24 * 3600_000) return null
+            @Suppress("UNCHECKED_CAST")
+            java.io.ObjectInputStream(f.inputStream().buffered()).use { it.readObject() as ArrayList<InfoItem> }
+        }.getOrNull()
+
+        fun saveDisk(c: android.content.Context, k: String, items: List<InfoItem>) {
+            if (items.isEmpty()) return
+            Thread {
+                runCatching {
+                    java.io.ObjectOutputStream(file(c, k).outputStream().buffered()).use { it.writeObject(ArrayList(items.take(120))) }
+                }
+            }.start()
+        }
 
         private fun search(q: String): List<InfoItem> {
             val h = yt.searchQHFactory.fromQuery(q, listOf("videos"), "")

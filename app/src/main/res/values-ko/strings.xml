@@ -497,8 +497,8 @@
     <string name="start_main_player_fullscreen_title">전체화면으로 주 플레이어 시작</string>
     <string name="hash_channel_name">비디오 해시 알림</string>
     <string name="error_report_open_issue_button_text">GitHub에 보고</string>
-    <string name="enqueued_next">다음에 대기열에 추가됨</string>
-    <string name="enqueue_next_stream">다음 대기열에 넣기</string>
+    <string name="enqueued_next">지금 영상 다음에 재생해요</string>
+    <string name="enqueue_next_stream">다음에 재생</string>
     <string name="settings_category_player_notification_summary">현재 재생 중인 스트림 알림 구성</string>
     <string name="show_age_restricted_content_summary">연령 제한(예: 18세 이상)이 있어 어린이에게 적합하지 않을 수 있는 콘텐츠 표시</string>
     <string name="error_report_channel_description">오류 보고 알림</string>
@@ -514,7 +514,7 @@
     <string name="no_dir_yet">다운로드 폴더가 아직 설정되지 않았습니다. 지금 기본 다운로드 폴더를 선택하세요</string>
     <string name="main_page_content_swipe_remove">항목을 스와이프하여 제거</string>
     <string name="show_channel_details">채널 세부정보 표시</string>
-    <string name="enqueue_stream">대기열에 넣기</string>
+    <string name="enqueue_stream">재생목록 맨 끝에 추가</string>
     <string name="enqueued">대기열에 추가됨</string>
     <string name="loading_stream_details">스트림 세부정보 불러오는 중…</string>
     <string name="disable_media_tunneling_title">미디어 터널링 비활성화</string>
