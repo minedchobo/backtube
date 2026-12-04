@@ -166,7 +166,45 @@ class ShortsFragment : BaseFragment() {
 
     // ---------- 쇼츠 모으기 ----------
 
+    /** 화면을 돌리면 화면 전체가 새로 만들어짐 → 보던 쇼츠·위치를 기억해 두었다가 그대로 이어서 */
+    private var restoreItem: StreamInfoItem? = null
+    private var restorePos = 0L
+    private var pendingSeek: Pair<String, Long>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val url = savedInstanceState?.getString("bt_cur_url") ?: return
+        restoreItem = StreamInfoItem(
+            YtAccount.youtubeServiceId, url, savedInstanceState.getString("bt_cur_name") ?: "",
+            org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM
+        ).apply {
+            uploaderName = savedInstanceState.getString("bt_cur_up")
+            uploaderUrl = savedInstanceState.getString("bt_cur_upurl")
+            savedInstanceState.getString("bt_cur_thumb")?.let {
+                thumbnails = listOf(org.schabi.newpipe.extractor.Image(it, -1, -1, org.schabi.newpipe.extractor.Image.ResolutionLevel.UNKNOWN))
+            }
+        }
+        restorePos = savedInstanceState.getLong("bt_cur_pos", 0L)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val it = items.getOrNull(current) ?: return
+        outState.putString("bt_cur_url", it.url)
+        outState.putString("bt_cur_name", urlCache[it.url]?.name ?: it.name)
+        outState.putString("bt_cur_up", it.uploaderName)
+        outState.putString("bt_cur_upurl", it.uploaderUrl)
+        outState.putString("bt_cur_thumb", it.thumbnails.firstOrNull()?.url)
+        outState.putLong("bt_cur_pos", player?.currentPosition ?: 0L)
+    }
+
     private fun loadFeed() {
+        // 돌리기 전 보던 쇼츠를 맨 앞에 두고 그 자리부터 이어서 재생
+        restoreItem?.let { r ->
+            restoreItem = null
+            append(listOf(r))
+            if (restorePos > 0) pendingSeek = r.url to restorePos
+        }
         val app = requireContext().applicationContext
         Thread {
             runCatching { collect(app) { batch -> view?.post { append(batch) } } }
@@ -454,6 +492,7 @@ class ShortsFragment : BaseFragment() {
             return
         }
         p.setMediaSource(source)
+        pendingSeek?.takeIf { it.first == info.url }?.let { p.seekTo(it.second); pendingSeek = null }
         p.prepare()
         if (isResumed) p.play()
         preloadNext()

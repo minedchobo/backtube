@@ -159,11 +159,23 @@ class ErrorUtil {
                 // fallback to showing a notification if no root view is available
                 createNotification(context, errorInfo)
             } else {
-                Snackbar.make(rootView, errorInfo.getMessage(context), Snackbar.LENGTH_LONG)
-                    .setActionTextColor(Color.YELLOW)
-                    .setAction(context.getString(R.string.error_snackbar_action).uppercase()) {
-                        context.startActivity(getErrorActivityIntent(context, errorInfo))
-                    }.show()
+                // 귤튜브: 화면이 아직 붙기 전(앱 다시 열 때 등)이면 Snackbar 가 붙을 곳이 없어 앱이 꺼졌음
+                // → 화면 전체(content)에 붙이고, 그래도 안 되면 짧은 알림(Toast)으로
+                val target = if (rootView.isAttachedToWindow) rootView
+                    else (context as? Activity)?.findViewById<View>(android.R.id.content)
+                        ?.takeIf { it.isAttachedToWindow }
+                try {
+                    if (target == null) throw IllegalArgumentException("not attached")
+                    Snackbar.make(target, errorInfo.getMessage(context), Snackbar.LENGTH_LONG)
+                        .setActionTextColor(Color.YELLOW)
+                        .setAction(context.getString(R.string.error_snackbar_action).uppercase()) {
+                            context.startActivity(getErrorActivityIntent(context, errorInfo))
+                        }.show()
+                } catch (e: IllegalArgumentException) {
+                    android.widget.Toast.makeText(
+                        context, errorInfo.getMessage(context), android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }

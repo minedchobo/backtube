@@ -84,7 +84,7 @@ class QueuePanel(
             list?.adapter?.notifyDataSetChanged()
         }
         (bar?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val want = bottomOf() + dp(8)
+            val want = bottomOf()
             if (lp.bottomMargin != want) { lp.bottomMargin = want; bar?.layoutParams = lp }
         }
     }
@@ -94,9 +94,14 @@ class QueuePanel(
         val b = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = BtUi.rounded(bg, dp(14).toFloat())
+            // 아래 탭 줄에 딱 붙게 (위쪽만 둥글게)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(bg)
+                val r = dp(14).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
             elevation = dp(6).toFloat()
-            setPadding(dp(14), dp(10), dp(10), dp(10))
+            setPadding(dp(16), dp(10), dp(12), dp(10))
         }
         b.addView(BtUi.icon(a, R.drawable.ic_playlist_play, 26, BtUi.ACCENT))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
@@ -107,7 +112,7 @@ class QueuePanel(
         b.addView(BtUi.icon(a, R.drawable.ic_bt_expand_less, 28))
         BtUi.clickable(b) { openPanel() }
         root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(dp(10), 0, dp(10), bottomOf() + dp(8))
+            setMargins(0, 0, 0, bottomOf())
         })
         bar = b
     }
