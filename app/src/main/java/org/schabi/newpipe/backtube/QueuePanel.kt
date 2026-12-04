@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.res.ColorStateList
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -24,6 +26,9 @@ import org.schabi.newpipe.util.image.CoilHelper
  * 재생목록으로 틀었을 때 (유튜브처럼):
  *  - 영상 화면 아래쪽에 [다음: 곡 이름 ^] 막대
  *  - 누르면 영상 바로 아래부터 목록 창: 반복(전체 → 한 곡 → 끔)·섞기 버튼, 지금 곡 표시, 누르면 그 곡으로
+ *  - 세로: 창 위쪽(손잡이·제목)을 끌어 높이 조절 — 화면 맨 위까지 펼치기, 아래로 많이 내리면 닫힘
+ *  - 가로(태블릿): 오른쪽 추천 영상 칸을 재생목록이 꽉 채우고, 옆으로 밀면 추천 영상 ↔ 재생목록 (페이지 넘기듯)
+ *  - 세로에서 고른 비율은 기억함
  */
 class QueuePanel(
     private val a: Activity,
@@ -33,6 +38,8 @@ class QueuePanel(
     /** 막대를 올려 둘 아래 여백 (아래 탭 줄 높이) */
     private val bottomOf: () -> Int,
     private val playerOf: () -> Player?,
+    /** 가로(태블릿)에서 목록을 세울 오른쪽 칸 (추천 영상 칸). 없으면 null */
+    private val sideOf: () -> View? = { null },
 ) {
     private fun dp(v: Int) = BtUi.dp(a, v)
     private val dark = BtSheet.isDark(a)
@@ -48,9 +55,228 @@ class QueuePanel(
     private var list: RecyclerView? = null
     private var fullscreen = false
     private var queue: PlayQueue? = null
+    /** 지금 열린 창이 가로 칸 모드인지 */
+    private var panelSide = false
+    /** 손가락으로 높이 조절 중 (그동안 저장된 비율로 되돌리지 않음) */
+    private var resizing = false
+    /** 가로 칸에서 사용자가 닫은 큐 (그 큐에선 다시 자동으로 안 펼침) */
+    private var sideClosedFor: PlayQueue? = null
+    private val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(a)
+    private val layoutWatch = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post { applyLayout() } }
+    init {
+        root.addOnLayoutChangeListener(layoutWatch)
+        currentRef = java.lang.ref.WeakReference(this)
+    }
+
+    /** 가로 칸 위치 (root 기준 왼쪽, 위, 너비, 높이). 세로면 null */
+    private fun sideRect(): IntArray? {
+        val s = sideOf() ?: return null
+        if (s.visibility == View.GONE || s.width <= 0 || s.height <= 0) return null
+        val r = IntArray(2); val v = IntArray(2)
+        root.getLocationInWindow(r); s.getLocationInWindow(v)
+        return intArrayOf(v[0] - r[0], v[1] - r[1], s.width, s.height)
+    }
+
+    /** 세로 창 높이 비율 = 화면 높이 대비 (기본: 영상 아래부터 끝까지) */
+    private fun ratio(): Float {
+        val saved = prefs.getFloat(RATIO_KEY, -1f)
+        if (saved > 0f) return saved
+        val h = root.height
+        return if (h > 0) ((h - topOf()).toFloat() / h).coerceIn(MIN_PORT, 1f) else 0.6f
+    }
+
+    /** 창·막대 크기와 위치를 지금 화면에 맞춤 (회전·크기 바뀜 때도) */
+    private fun applyLayout() {
+        val side = sideRect()
+        val q = queue
+        // 가로(태블릿)면 오른쪽 칸에 재생목록을 바로 펼쳐 둠 (밀어서 닫으면 그 재생목록에선 막대로)
+        if (panel == null && side != null && q != null && q.size() > 1 && !fullscreen && sideClosedFor !== q) {
+            openPanel(animate = false); return
+        }
+        val p = panel
+        if (p != null && !resizing) {
+            if ((side != null) != panelSide) {
+                // 돌렸음: 세로 → 가로면 오른쪽 칸으로 다시 열고, 가로 → 세로면 닫고 막대만
+                val wasSide = panelSide
+                closePanel()
+                if (wasSide) refresh() else openPanel(animate = false)
+                return
+            }
+            val lp = p.layoutParams as? FrameLayout.LayoutParams ?: return
+            val want = panelParams(side)
+            if (lp.width != want.width || lp.height != want.height || lp.leftMargin != want.leftMargin ||
+                lp.topMargin != want.topMargin || lp.gravity != want.gravity) p.layoutParams = want
+        }
+        (bar?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val bottom = if (side != null) maxOf(bottomOf(), root.height - (side[1] + side[3])) else bottomOf()
+            val w = side?.get(2) ?: MATCH_PARENT
+            val l = side?.get(0) ?: 0
+            if (lp.bottomMargin != bottom || lp.width != w || lp.leftMargin != l) {
+                lp.bottomMargin = bottom; lp.width = w; lp.leftMargin = l
+                lp.gravity = Gravity.BOTTOM or Gravity.START
+                bar?.layoutParams = lp
+            }
+        }
+    }
+
+    private fun panelParams(side: IntArray?): FrameLayout.LayoutParams = if (side != null) {
+        FrameLayout.LayoutParams(side[2], side[3], Gravity.TOP or Gravity.START).apply {
+            leftMargin = side[0]; topMargin = side[1]
+        }
+    } else {
+        FrameLayout.LayoutParams(MATCH_PARENT, (root.height * ratio()).toInt().coerceAtLeast(dp(160)), Gravity.BOTTOM)
+    }
+
+    /** 세로: 끌어서 높이 바꾸기. dy = 손가락이 움직인 만큼(아래가 +) */
+    private fun dragBy(dy: Float) {
+        val p = panel ?: return
+        if (panelSide) return
+        val lp = p.layoutParams as? FrameLayout.LayoutParams ?: return
+        // 아래로 내리면 닫히도록 최소보다 조금 더 내려갈 수 있음
+        lp.height = (lp.height - dy).toInt().coerceIn(dp(120), root.height)
+        p.layoutParams = lp
+    }
+
+    private fun dragEnd() {
+        val p = panel ?: return
+        if (panelSide) return
+        val total = root.height.takeIf { it > 0 } ?: return
+        val r = p.layoutParams.height.toFloat() / total
+        if (r < MIN_PORT) { closePanel(); refresh(); return }
+        // 거의 끝까지 올렸으면 맨 위에 딱 붙임
+        prefs.edit().putFloat(RATIO_KEY, if (r > 0.95f) 1f else r).apply()
+        applyLayout()
+    }
+
+    // ---- 가로 칸: 옆으로 밀어 재생목록 ↔ 추천 영상 ----
+    private val slop = ViewConfiguration.get(a).scaledTouchSlop
+    private var swTracking = false
+    private var swActive = false
+    private var swDownX = 0f
+    private var swDownY = 0f
+    private var swStartX = 0f
+    private var swStartTx = 0f
+
+    private fun setSlide(p: View, tx: Float) {
+        p.translationX = tx
+        // 왼쪽 영상 위로 넘어가는 부분은 안 그림
+        p.clipBounds = android.graphics.Rect((-tx).toInt().coerceAtLeast(0), 0, p.width.coerceAtLeast(1), p.height.coerceAtLeast(1))
+    }
+
+    /** 액티비티 터치를 먼저 봄. 옆으로 미는 중이면 true (아래 뷰엔 안 보냄) */
+    private fun onTouch(e: MotionEvent): Boolean {
+        val q = queue
+        if (fullscreen || q == null || q.size() <= 1) { swTracking = false; swActive = false; return false }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swActive = false
+                val s = sideRect()
+                val r = IntArray(2); root.getLocationOnScreen(r)
+                val x = e.rawX - r[0]; val y = e.rawY - r[1]
+                swTracking = s != null && x >= s[0] && x < s[0] + s[2] && y >= s[1] && y < s[1] + s[3]
+                swDownX = e.rawX; swDownY = e.rawY
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!swTracking) return false
+                val dx = e.rawX - swDownX; val dy = e.rawY - swDownY
+                if (!swActive) {
+                    if (kotlin.math.abs(dy) > slop * 2 && kotlin.math.abs(dy) > kotlin.math.abs(dx)) { swTracking = false; return false }
+                    if (kotlin.math.abs(dx) < slop * 2 || kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.5f) return false
+                    val s = sideRect() ?: run { swTracking = false; return false }
+                    if (panel != null && dx < 0) {
+                        swStartTx = 0f                         // 재생목록 → 왼쪽으로 밀어 추천 영상
+                    } else if (panel == null && dx > 0) {
+                        openPanel(animate = false)             // 추천 영상 → 오른쪽으로 밀어 재생목록
+                        val p = panel ?: run { swTracking = false; return false }
+                        swStartTx = -s[2].toFloat()
+                        setSlide(p, swStartTx)
+                    } else { swTracking = false; return false }
+                    swActive = true; swStartX = e.rawX
+                    // 아래 목록이 누름 상태로 남지 않게 취소를 보냄
+                    val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL
+                    a.window.superDispatchTouchEvent(c); c.recycle()
+                }
+                val p = panel ?: return true
+                setSlide(p, (swStartTx + e.rawX - swStartX).coerceIn(-p.width.toFloat(), 0f))
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val was = swActive
+                swTracking = false; swActive = false
+                if (!was) return false
+                val p = panel ?: return true
+                val w = p.width.toFloat()
+                // 처음 위치에서 1/4 넘게 밀었으면 넘김
+                val moved = p.translationX - swStartTx
+                val toList = if (swStartTx == 0f) moved > -w / 4 else moved > w / 4
+                val target = if (toList) 0f else -w
+                val anim = android.animation.ValueAnimator.ofFloat(p.translationX, target).setDuration(180)
+                anim.addUpdateListener { setSlide(p, it.animatedValue as Float) }
+                anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (toList) { p.translationX = 0f; p.clipBounds = null; sideClosedFor = null }
+                        else if (panel === p) { sideClosedFor = queue; closePanel(); refresh() }
+                    }
+                })
+                anim.start()
+                return true
+            }
+        }
+        return swActive
+    }
+
+    /** 위아래로 끌면 [dragBy] 로 보내는 영역 (안의 버튼 누르기는 그대로 됨) */
+    private inner class DragZone : LinearLayout(a) {
+        private var downY = 0f
+        private var lastY = 0f
+        private var dragging = false
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY; lastY = e.rawY; dragging = false
+                    // 영상 화면(아래 창) 이 먼저 끌어가지 않게
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> if (!dragging && kotlin.math.abs(e.rawY - downY) > slop) {
+                    dragging = true; lastY = e.rawY
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+            }
+            return dragging
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY; lastY = e.rawY; dragging = false
+                    // 영상 화면(아래 창) 이 먼저 끌어가지 않게
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && kotlin.math.abs(e.rawY - downY) > slop) {
+                        dragging = true; lastY = e.rawY
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (dragging) { resizing = true; dragBy(e.rawY - lastY); lastY = e.rawY }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) { resizing = false; dragEnd() }
+                    dragging = false; resizing = false
+                }
+            }
+            return true
+        }
+    }
+
+    private fun handleBar(): View = View(a).apply { background = BtUi.rounded(0x77808080, dp(3).toFloat()) }
 
     private fun titleOf(q: PlayQueue?): String =
         if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue) MusicResume.load(a)?.title?.ifEmpty { null } ?: "재생목록" else "재생목록"
+
+    private fun subText(q: PlayQueue) =
+        "${q.index + 1}/${q.size()}" + if (panelSide) "  ·  ← 밀면 추천 영상" else ""
 
     fun setFullscreen(f: Boolean) {
         fullscreen = f
@@ -76,17 +302,14 @@ class QueuePanel(
         val loop = playerOf()?.repeatMode == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL
         val next = q.getItem(idx + 1) ?: if (loop) q.getItem(0) else null
         barNext?.text = if (next != null) "다음: ${next.title}" else "마지막 영상이에요"
-        barSub?.text = "${titleOf(queue)} · ${idx + 1}/${q.size()}"
+        barSub?.text = "${titleOf(queue)} · ${idx + 1}/${q.size()}" + if (sideRect() != null) "  ·  → 밀면 재생목록" else ""
         bar?.visibility = if (panel == null) View.VISIBLE else View.GONE
         panel?.let {
-            panelSub?.text = "${idx + 1}/${q.size()}"
+            panelSub?.text = subText(q)
             paintModes()
             list?.adapter?.notifyDataSetChanged()
         }
-        (bar?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val want = bottomOf()
-            if (lp.bottomMargin != want) { lp.bottomMargin = want; bar?.layoutParams = lp }
-        }
+        applyLayout()
     }
 
     private fun ensureBar() {
@@ -117,18 +340,25 @@ class QueuePanel(
         bar = b
     }
 
-    private fun openPanel() {
+    private fun openPanel(animate: Boolean = true) {
         if (panel != null) return
         val q = queue ?: return
+        val side = sideRect()
+        panelSide = side != null
         val p = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(if (dark) 0xFF141414.toInt() else 0xFFFFFFFF.toInt())
             isClickable = true
             elevation = dp(8).toFloat()
         }
-        // 손잡이
-        p.addView(View(a).apply { background = BtUi.rounded(0x55808080, dp(3).toFloat()) },
-            LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
+        // 위쪽 = 끌어서 높이 조절 (세로). 가로 칸은 아래 손잡이로
+        val top: LinearLayout = if (panelSide) LinearLayout(a) else DragZone()
+        top.orientation = LinearLayout.VERTICAL
+        if (!panelSide) {
+            top.addView(handleBar(), LinearLayout.LayoutParams(dp(44), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(10); bottomMargin = dp(2)
+            })
+        }
         val head = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -136,13 +366,13 @@ class QueuePanel(
         }
         val titles = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         panelTitle = BtUi.text(a, titleOf(queue), 19f, bold = true, lines = 1).apply { ellipsize = TextUtils.TruncateAt.END }
-        panelSub = BtUi.text(a, "${q.index + 1}/${q.size()}", 13f, alpha = 0.65f)
+        panelSub = BtUi.text(a, subText(q), 13f, alpha = 0.65f)
         titles.addView(panelTitle); titles.addView(panelSub)
         head.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val close = FrameLayout(a).apply { setPadding(dp(10), dp(10), dp(10), dp(10)); addView(BtUi.icon(a, R.drawable.ic_close, 26)) }
-        BtUi.clickable(close) { closePanel(); refresh() }
+        BtUi.clickable(close) { if (panelSide) sideClosedFor = queue; closePanel(); refresh() }
         head.addView(close)
-        p.addView(head)
+        top.addView(head)
         // 반복 · 섞기 (왼쪽 위, 유튜브처럼)
         val modes = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -174,7 +404,8 @@ class QueuePanel(
         }
         modes.addView(repeatBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
         modes.addView(shuffleBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
-        p.addView(modes)
+        top.addView(modes)
+        p.addView(top)
         p.addView(View(a).apply { setBackgroundColor(0x22808080) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
         val rv = RecyclerView(a).apply {
             layoutManager = LinearLayoutManager(a)
@@ -182,13 +413,15 @@ class QueuePanel(
         }
         p.addView(rv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         list = rv
-        root.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { topMargin = topOf() })
+        root.addView(p, panelParams(side))
         panel = p
         bar?.visibility = View.GONE
         paintModes()
         rv.scrollToPosition(maxOf(0, q.index - 1))
-        p.translationY = dp(400).toFloat(); p.alpha = 0f
-        p.animate().translationY(0f).alpha(1f).setDuration(200).start()
+        if (animate) {
+            if (panelSide) p.alpha = 0f else { p.translationY = dp(400).toFloat(); p.alpha = 0f }
+            p.animate().translationY(0f).alpha(1f).setDuration(200).start()
+        }
         openRef = java.lang.ref.WeakReference(this)
     }
 
@@ -262,9 +495,21 @@ class QueuePanel(
 
     companion object {
         private var openRef: java.lang.ref.WeakReference<QueuePanel>? = null
+        private const val MIN_PORT = 0.25f
+        private const val RATIO_KEY = "bt_queue_ratio_port"
+        private var currentRef: java.lang.ref.WeakReference<QueuePanel>? = null
+
+        /** MainActivity.dispatchTouchEvent 에서 먼저 부름. true 면 그 터치는 여기서 씀 */
+        @JvmStatic
+        fun dispatchTouch(e: MotionEvent): Boolean = try {
+            currentRef?.get()?.onTouch(e) ?: false
+        } catch (t: Throwable) { false }
 
         /** 뒤로 가기: 열린 목록 창 닫기. */
         @JvmStatic
-        fun closeOpen(): Boolean = openRef?.get()?.let { val r = it.closePanel(); it.refresh(); r } ?: false
+        fun closeOpen(): Boolean = openRef?.get()?.let {
+            if (it.panelSide) it.sideClosedFor = it.queue
+            val r = it.closePanel(); it.refresh(); r
+        } ?: false
     }
 }

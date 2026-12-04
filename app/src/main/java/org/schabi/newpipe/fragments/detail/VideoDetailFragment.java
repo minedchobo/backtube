@@ -246,7 +246,8 @@ public final class VideoDetailFragment
                     () -> binding == null ? 0 : binding.detailThumbnailRootLayout.getBottom(),
                     () -> binding == null || binding.tabLayout.getVisibility() != View.VISIBLE
                             ? 0 : binding.tabLayout.getHeight(),
-                    () -> player);
+                    () -> player,
+                    () -> binding == null ? null : binding.relatedItemsLayout);
         }
         return queuePanel;
     }
