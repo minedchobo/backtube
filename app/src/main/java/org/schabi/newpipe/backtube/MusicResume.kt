@@ -56,6 +56,12 @@ object MusicResume {
         // 뮤비도 보이게 일반 플레이어로. 앱을 나가거나 화면을 끄면 소리만 계속(기본 설정).
         // 곡은 늘 처음부터 (Player 가 MusicPlayQueue 는 이어보기 안 함)
         NavigationHelper.playOnMainPlayer(c, queue, false)
+        // 폰에서는 유튜브 뮤직처럼 음악 재생 화면을 띄움 (영상은 작게 접어 둠, '동영상'을 누르면 크게)
+        val act = c as? android.app.Activity
+        if (act != null && act.resources.configuration.screenWidthDp < 840) {
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            MusicNowPlaying.openWhenReady(act)
+        }
     }
 
     /** Player 가 곡이 바뀔 때 부른다. */

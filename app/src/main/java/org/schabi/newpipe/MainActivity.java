@@ -624,6 +624,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 귤튜브: 쇼츠 댓글 창이 열려 있으면 그것부터 닫음
         if (org.schabi.newpipe.backtube.ShortsComments.closeOpen()
+                || org.schabi.newpipe.backtube.MusicNowPlaying.closeOpen()
                 || org.schabi.newpipe.backtube.QueuePanel.closeOpen()) {
             return;
         }

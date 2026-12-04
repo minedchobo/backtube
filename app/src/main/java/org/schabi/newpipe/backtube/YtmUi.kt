@@ -18,15 +18,22 @@ import org.schabi.newpipe.ytaccount.YtApi
  * 귤튜브: 유튜브 뮤직 칸 그리기 (음악 탭·아티스트·앨범·검색 화면이 같이 씀).
  * 노래=4줄씩 넘기는 목록, 뮤비=넓은 그림, 아티스트=동그라미, 앨범·재생목록=네모 + 재생 버튼.
  */
-class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
-    private var busy = false
-    private fun dp(v: Int) = BtUi.dp(f.requireContext(), v)
+class YtmUi(
+    private val act: () -> androidx.fragment.app.FragmentActivity,
+    private val alive: () -> Boolean,
+    private val afterPlayed: () -> Unit,
+) {
+    /** 화면(프래그먼트)에서 쓸 때 */
+    constructor(f: Fragment, afterPlayed: () -> Unit) : this({ f.requireActivity() }, { f.isAdded }, afterPlayed)
 
-    private val tabletLike get() = f.resources.configuration.smallestScreenWidthDp >= 600
+    private var busy = false
+    private fun dp(v: Int) = BtUi.dp(act(), v)
+
+    private val tabletLike get() = act().resources.configuration.smallestScreenWidthDp >= 600
 
     /** 유튜브 뮤직처럼 칸마다 모양이 다름: 노래=4줄씩 넘기는 목록, 뮤비=넓은 그림, 아티스트=동그라미, 앨범·재생목록=네모 */
     fun shelf(sec: YtMusic.Section): View {
-        val c = f.requireContext()
+        val c = act()
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(4)) }
         val playable = sec.items.filter { it.videoId != null }
         // 머리: 작은 윗글 + 제목 + [모두 재생]
@@ -68,7 +75,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
 
     /** 노래 칸: 4줄씩 한 묶음, 옆으로 넘김 (유튜브 뮤직 '빠른 선곡'처럼) */
     private fun songPages(sec: YtMusic.Section): View {
-        val c = f.requireContext()
+        val c = act()
         val colW = if (tabletLike) 380 else 300
         val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
         sec.items.chunked(4).forEach { group ->
@@ -80,7 +87,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
     }
 
     fun songRow(sec: YtMusic.Section, it: YtMusic.Item): View {
-        val c = f.requireContext()
+        val c = act()
         val r = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -118,7 +125,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
     /** 노래·영상 메뉴: 다음에 재생 · 재생목록 맨 끝에 추가 */
     fun songMenu(it: YtMusic.Item) {
         val vid = it.videoId ?: return
-        val a = f.requireActivity()
+        val a = act()
         val v = YtApi.Video(vid, it.title, it.subtitle.substringBefore(" · "), it.thumb)
         BtSheet.show(a, it.title) { body, d ->
             body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "다음에 재생",
@@ -135,7 +142,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
 
     /** 뮤직비디오: 넓은 16:9 그림 */
     private fun videoTile(sec: YtMusic.Section, it: YtMusic.Item): View {
-        val c = f.requireContext()
+        val c = act()
         val w = if (tabletLike) 300 else 250
         val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
         val img = ImageView(c).apply {
@@ -153,7 +160,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
 
     /** 아티스트: 동그라미 */
     private fun artistTile(it: YtMusic.Item): View {
-        val c = f.requireContext()
+        val c = act()
         val w = if (tabletLike) 160 else 130
         val t = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -174,7 +181,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
 
     /** 앨범·재생목록: 네모 그림 + 오른쪽 아래 재생 동그라미 (누르면 바로 재생, 그림을 누르면 곡 목록) */
     private fun squareTile(it: YtMusic.Item, onPlay: (() -> Unit)?): View {
-        val c = f.requireContext()
+        val c = act()
         val w = if (tabletLike) 180 else 150
         val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
         val frame = FrameLayout(c)
@@ -208,8 +215,8 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
         if (songs.isEmpty()) return
         val start = songs.indexOf(from).coerceAtLeast(0)
         MusicResume.play(
-            f.requireContext(), "ytm:" + sec.title.ifEmpty { "music" }, sec.title.ifEmpty { "유튜브 뮤직" },
-            songs.first().thumb, songs.map { YtApi.Video(it.videoId!!, it.title, it.subtitle, it.thumb) },
+            act(), "ytm:" + sec.title.ifEmpty { "music" }, sec.title.ifEmpty { "유튜브 뮤직" },
+            songs.first().thumb, songs.map { YtApi.Video(it.videoId!!, it.title, it.subtitle.substringBefore(" · ").ifBlank { null }, it.thumb) },
             start = start, shuffle = false
         )
         afterPlayed()
@@ -219,7 +226,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
     fun playPlaylist(playlistId: String, title: String, thumb: String?) {
         if (busy) return
         busy = true
-        val c = f.requireContext()
+        val c = act()
         Toast.makeText(c, "'$title' 불러오는 중…", Toast.LENGTH_SHORT).show()
         Thread {
             val r = runCatching {
@@ -234,22 +241,22 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 busy = false
-                if (!f.isAdded) return@post
+                if (!alive()) return@post
                 r.onSuccess { songs ->
-                    MusicResume.play(f.requireContext(), "ytm:$playlistId", title, thumb ?: songs.firstOrNull()?.thumbnail, songs, shuffle = false)
+                    MusicResume.play(act(), "ytm:$playlistId", title, thumb ?: songs.firstOrNull()?.thumbnail, songs, shuffle = false)
                     afterPlayed()
-                }.onFailure { Toast.makeText(f.requireContext(), "불러오지 못했어요: ${it.message}", Toast.LENGTH_LONG).show() }
+                }.onFailure { Toast.makeText(act(), "불러오지 못했어요: ${it.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
 
     fun openYtm(it: YtMusic.Item) {
-        val fm = f.requireActivity().supportFragmentManager
+        val fm = act().supportFragmentManager
         val bid = it.browseId
         when {
             it.videoId != null -> {
                 MusicResume.play(
-                    f.requireContext(), "ytm:" + it.videoId, it.title, it.thumb,
+                    act(), "ytm:" + it.videoId, it.title, it.thumb,
                     listOf(YtApi.Video(it.videoId, it.title, it.subtitle, it.thumb)), shuffle = false
                 )
                 afterPlayed()
@@ -257,7 +264,7 @@ class YtmUi(private val f: Fragment, private val afterPlayed: () -> Unit) {
             bid != null && (bid.startsWith("UC") || bid.startsWith("MPRE") || bid.startsWith("VL")) ->
                 YtmPageFragment.open(fm, bid, it.title)
             it.playlistId != null -> YtmPageFragment.open(fm, "VL" + it.playlistId, it.title)
-            else -> Toast.makeText(f.requireContext(), "이 항목은 열 수 없어요.", Toast.LENGTH_SHORT).show()
+            else -> Toast.makeText(act(), "이 항목은 열 수 없어요.", Toast.LENGTH_SHORT).show()
         }
     }
 }

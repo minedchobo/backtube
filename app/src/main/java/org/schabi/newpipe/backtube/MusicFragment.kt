@@ -409,7 +409,40 @@ class MusicFragment : BaseFragment() {
         val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
         tiles.forEach { t -> strip.addView(tile(t.first, t.second, t.third), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT)) }
         body.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
+        addRecommendations()
     }
+
+    /**
+     * 유튜브 뮤직 홈처럼 아래로 이어지는 추천.
+     *  - 유튜브 뮤직 홈이 열리는 곳(예: 일본)이면 그 칸들을 그대로
+     *  - 막힌 곳(한국)이면 마지막으로 들은 곡의 '관련 항목'(추천 재생목록·비슷한 아티스트·다른 영상)
+     */
+    private fun addRecommendations() {
+        val c = requireContext()
+        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(box)
+        val app = c.applicationContext
+        // 마지막으로 듣던 곡과 그 앞 곡들 (최대 3곡)
+        val recent = MusicResume.load(c)?.let { s -> (s.index downTo maxOf(0, s.index - 2)).mapNotNull { s.songs.getOrNull(it) } }.orEmpty()
+        Thread {
+            val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
+            val secs = (home as? YtMusic.Result.Ok)?.sections?.takeIf { it.isNotEmpty() }
+                ?: run {
+                    val seen = HashSet<String>()
+                    recent.flatMap { v ->
+                        runCatching { YtMusic.related(app, v.id) }.getOrNull().orEmpty().map { s ->
+                            s.copy(strapline = "'${YtLyricsTitle(v.title)}' 들었으니")
+                        }
+                    }.filter { seen.add(it.title) }
+                }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (!isAdded || view == null) return@post
+                secs.forEach { s -> runCatching { box.addView(shelf(s)) } }
+            }
+        }.start()
+    }
+
+    private fun YtLyricsTitle(t: String) = BtLyrics.cleanTitle(t).take(24)
 
     /** 빠른 선곡 한 칸: [작은 그림 | 이름] */
     private fun quickRow(id: String, title: String, p: YtApi.Playlist?): View {

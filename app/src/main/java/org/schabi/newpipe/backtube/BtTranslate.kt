@@ -57,7 +57,9 @@ object BtTranslate {
             }
             done[original]?.let { t -> showing.add(original); show(t); button.text = "원문 보기"; return@setOnClickListener }
             button.text = "번역 중…"
-            translate(original, onModel = { if (button.tag == original) button.text = "번역 모델 받는 중… (처음 한 번)" }) { r ->
+            // 이 앱은 ML Kit 가 저절로 준비되지 않아서 직접 준비 (안 하면 꺼짐)
+            runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(button.context.applicationContext) }
+            try { translate(original, onModel = { if (button.tag == original) button.text = "번역 모델 받는 중… (처음 한 번)" }) { r ->
                 if (button.tag != original) return@translate
                 r.onSuccess { t ->
                     done[original] = t; showing.add(original)
@@ -65,6 +67,8 @@ object BtTranslate {
                 }.onFailure {
                     button.text = "번역하지 못했어요 · 다시"
                 }
+            } } catch (e: Throwable) {
+                button.text = "번역하지 못했어요 · 다시"
             }
         }
     }

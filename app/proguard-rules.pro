@@ -57,3 +57,9 @@
 
 # See https://github.com/TeamNewPipe/NewPipe/issues/13508
 -keep class org.ocpsoft.prettytime.i18n.Resources* { *; }
+
+# 귤튜브: 댓글 번역(ML Kit) — 이름으로 만드는 부품들을 줄이기에서 빼기 (안 빼면 번역이 안 되고 꺼짐)
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+-dontwarn com.google.mlkit.**

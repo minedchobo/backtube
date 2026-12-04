@@ -564,8 +564,16 @@ public final class VideoDetailFragment
                     VideoDetailPlayerCrasher.onCrashThePlayer(requireContext(), player));
         }
 
-        final View.OnClickListener overlayListener = v -> bottomSheetBehavior
-                .setState(BottomSheetBehavior.STATE_EXPANDED);
+        // 귤튜브: 음악(재생목록 음악)이면 작은 플레이어를 눌렀을 때 음악 재생 화면으로
+        final View.OnClickListener overlayListener = v -> {
+            if (player != null && player.getPlayQueue()
+                    instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue
+                    && activity != null) {
+                org.schabi.newpipe.backtube.MusicNowPlaying.open(activity);
+            } else {
+                bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+            }
+        };
         binding.overlayThumbnail.setOnClickListener(overlayListener);
         binding.overlayMetadataLayout.setOnClickListener(overlayListener);
         binding.overlayButtonsLayout.setOnClickListener(overlayListener);

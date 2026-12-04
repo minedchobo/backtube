@@ -1104,6 +1104,11 @@ public final class Player implements PlaybackListener, Listener {
                 changeState(playWhenReady ? STATE_PLAYING : STATE_PAUSED);
                 break;
             case com.google.android.exoplayer2.Player.STATE_ENDED: // 4
+                // 귤튜브: 막 틀었을 때(아직 곡이 하나도 안 들어옴) 오는 가짜 '끝남'은 무시
+                // — 안 그러면 다음 곡으로 넘어갔다가 1번 곡으로 돌아가 버림 (누른 곡이 아닌 첫 곡이 나오던 문제)
+                if (simpleExoPlayer.getCurrentTimeline().isEmpty()) {
+                    break;
+                }
                 changeState(STATE_COMPLETED);
                 saveStreamProgressStateCompleted();
                 isPrepared = false;

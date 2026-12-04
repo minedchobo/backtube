@@ -248,6 +248,28 @@ object YtMusic {
         return Page(header, tracks, sections(json, skipTracks = imm == null))
     }
 
+    // ---------- 재생 화면: 관련 항목 · 가사 (유튜브 뮤직 '다음' 화면의 탭) ----------
+
+    private fun watchTabs(c: Context, videoId: String): Pair<String?, String?> {
+        val json = post(c, "next", JSONObject().put("videoId", videoId).put("isAudioOnly", true))
+        val ids = Regex("\"browseId\":\"(MP(LY|TR)[\\w-]+)\"").findAll(json.toString()).map { it.groupValues[1] }.toList()
+        return ids.firstOrNull { it.startsWith("MPLY") } to ids.firstOrNull { it.startsWith("MPTR") }
+    }
+
+    /** 관련 항목 (비슷한 노래·아티스트·재생목록) */
+    fun related(c: Context, videoId: String): List<Section> {
+        val id = watchTabs(c, videoId).second ?: return emptyList()
+        return sections(post(c, "browse", JSONObject().put("browseId", id)), skipTracks = false)
+    }
+
+    /** 유튜브 뮤직이 가진 가사 (없으면 null) */
+    fun lyrics(c: Context, videoId: String): String? {
+        val id = watchTabs(c, videoId).first ?: return null
+        val json = post(c, "browse", JSONObject().put("browseId", id))
+        val d = findFirst(json, "musicDescriptionShelfRenderer") ?: return null
+        return runs(d.optJSONObject("description")).ifBlank { null }
+    }
+
     private fun items(arr: JSONArray?): List<Item> {
         if (arr == null) return emptyList()
         val out = ArrayList<Item>()
