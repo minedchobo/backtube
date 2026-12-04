@@ -418,10 +418,12 @@ class MusicFragment : BaseFragment() {
         val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
         fun fill(music: Map<String, List<String>>?) {
             strip.removeAllViews()
-            tiles.filter { t -> t.third == null || music == null || music.containsKey(t.first) }.forEach { t ->
+            // 아직 음악 재생목록을 모르면 좋아요 목록만 (일반 재생목록이 잠깐 떴다 사라지지 않게)
+            tiles.filter { t -> t.third == null || (music != null && music.containsKey(t.first)) }.forEach { t ->
                 strip.addView(tile(t.first, t.second, t.third, music?.get(t.first)), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
             }
         }
+        if (musicLists == null) musicLists = loadMusicLists(c)
         fill(musicLists)
         body.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
         if (musicLists == null || System.currentTimeMillis() - musicListsAt > 30 * 60_000) {
@@ -436,7 +438,7 @@ class MusicFragment : BaseFragment() {
                         .mapValues { (_, v) -> v.mapNotNull { it.thumbnail }.take(4) }
                 }.getOrNull()
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    if (res != null) { musicLists = res; musicListsAt = System.currentTimeMillis() }
+                    if (res != null) { musicLists = res; musicListsAt = System.currentTimeMillis(); saveMusicLists(app, res) }
                     if (isAdded && view != null && res != null) fill(res)
                 }
             }.start()
@@ -561,11 +563,23 @@ class MusicFragment : BaseFragment() {
             t.addView(BtUi.text(c, "${BtLyrics.cleanArtist(v.channel) ?: ""} 외", 13f, alpha = 0.65f, lines = 1).apply {
                 setPadding(dp(2), 0, dp(2), 0); ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            BtUi.clickable(t) { BtMix.start(requireActivity(), v.id, v.title, v.channel, v.thumbnail) }
+            BtUi.clickable(t) { YtmPageFragment.openMix(requireActivity().supportFragmentManager, v) }
             strip.addView(t, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         }
         box.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
     }
+
+    /** 음악 재생목록 고른 결과를 폰에 저장 (다음 실행 때 바로) */
+    private fun saveMusicLists(c: android.content.Context, m: Map<String, List<String>>) {
+        val o = org.json.JSONObject()
+        m.forEach { (k, v) -> o.put(k, org.json.JSONArray(v)) }
+        c.getSharedPreferences("bt_music_lists", 0).edit().putString("m", o.toString()).apply()
+    }
+
+    private fun loadMusicLists(c: android.content.Context): Map<String, List<String>>? = runCatching {
+        val o = org.json.JSONObject(c.getSharedPreferences("bt_music_lists", 0).getString("m", null) ?: return null)
+        o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) } } }
+    }.getOrNull()
 
     /** 재생목록 화면 열기 (바로 틀지 않고 곡 목록 · ▶ 로 시작) */
     private fun openList(id: String, title: String) {

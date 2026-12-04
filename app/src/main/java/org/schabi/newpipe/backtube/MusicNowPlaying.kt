@@ -97,6 +97,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     private var sheet: LinearLayout? = null
     private var sheetBody: FrameLayout? = null
     private var sheetTab = 0
+    private var sheetFrame: View? = null
+    private var sheetDim: View? = null
     private var tabViews = ArrayList<TextView>()
     private var lyricViews: List<TextView> = emptyList()
     private var lyric: BtLyrics.Lyrics? = null
@@ -265,6 +267,26 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         lyricsBox!!.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(330))
         relatedBox = card("관련 항목", null).second
         val scroll = ScrollView(a).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(page) }
+        // 맨 위에서 아래로 끌어내리면 접힘 (일반 영상 화면처럼)
+        var pullFrom = -1f
+        scroll.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (pullFrom < 0 && scroll.scrollY == 0) pullFrom = e.rawY
+                    val dy = if (pullFrom >= 0) e.rawY - pullFrom else 0f
+                    if (pullFrom >= 0 && dy > 0 && scroll.scrollY == 0) { root.translationY = dy; true }
+                    else { if (dy < 0) pullFrom = -1f; false }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pullFrom = -1f
+                    if (root.translationY > 0f) {
+                        if (root.translationY > dp(120)) close() else root.animate().translationY(0f).setDuration(160).start()
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
         root.addView(BtUi.centered(a, scroll, maxDp = 620), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         BtUi.clickable(playBtn) { player()?.playPause(); tick() }
@@ -289,28 +311,68 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     }
 
     /** 그림을 옆으로 밀면 다음/이전 곡 */
+    /**
+     * 그림을 옆으로 밀어 다음·이전 곡. 너무 쉽게 넘어가지 않게: 폭의 35% 이상 밀거나 빠르게 튕겨야 함.
+     * 세로로 움직이면 화면 스크롤로 넘김. 넘길 때 새 곡 그림을 먼저 넣고 반대쪽에서 부드럽게 들어옴.
+     */
     private fun swipe() = object : View.OnTouchListener {
-        var downX = 0f
-        var moved = false
+        var downX = 0f; var downY = 0f
+        var lastX = 0f; var lastT = 0L; var vx = 0f
+        var horizontal = false
+        var decided = false
+        var vt: android.view.VelocityTracker? = null
+        val slop = android.view.ViewConfiguration.get(a).scaledTouchSlop
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; moved = false; v.parent?.requestDisallowInterceptTouchEvent(true) }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastT = e.eventTime; vx = 0f
+                    horizontal = false; decided = false
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e)
+                    art.animate().cancel()
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX
-                    if (abs(dx) > dp(8)) moved = true
-                    art.translationX = dx; art.alpha = 1f - minOf(0.6f, abs(dx) / v.width)
+                    vt?.addMovement(e)
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!decided && (abs(dx) > slop * 2 || abs(dy) > slop * 2)) {
+                        decided = true
+                        horizontal = abs(dx) > abs(dy) * 1.5f
+                        if (horizontal) v.parent?.requestDisallowInterceptTouchEvent(true) else return false
+                    }
+                    if (horizontal) {
+                        val dt = (e.eventTime - lastT).coerceAtLeast(1)
+                        vx = (e.rawX - lastX) / dt; lastX = e.rawX; lastT = e.eventTime
+                        art.translationX = dx * 0.9f
+                        val f = minOf(1f, abs(dx) / v.width)
+                        art.alpha = 1f - f * 0.5f
+                        art.scaleX = 1f - f * 0.06f; art.scaleY = art.scaleX
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dx = e.rawX - downX
-                    if (abs(dx) > v.width / 4f) {
-                        val next = dx < 0
-                        art.animate().translationX(if (next) -v.width.toFloat() else v.width.toFloat()).alpha(0f).setDuration(140).withEndAction {
-                            if (next) player()?.playNext() else player()?.playPrevious()
-                            art.translationX = if (next) v.width * 0.6f else -v.width * 0.6f
-                            art.animate().translationX(0f).alpha(1f).setDuration(180).start()
-                        }.start()
+                    vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                    val vel = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    // 빠르게 튕긴 것: 초당 2000dp 이상 + 100dp 이상 움직임 (살짝 스친 건 안 넘어감)
+                    val fling = abs(vel) > dp(2000) && abs(dx) > dp(100) && (vel < 0) == (dx < 0)
+                    val commit = horizontal && e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > maxOf(v.width * 0.35f, dp(120).toFloat()) || fling)
+                    val q = player()?.playQueue
+                    val next = dx < 0
+                    val target = q?.let { if (next) it.index + 1 else it.index - 1 }
+                    if (commit && q != null && target != null && target >= 0 && target < q.size()) {
+                        val w = v.width.toFloat()
+                        art.animate().translationX(if (next) -w else w).alpha(0f).setDuration(170)
+                            .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
+                                // 새 곡 그림을 먼저 넣어 두고(뚝 바뀌지 않게) 반대쪽에서 들어옴
+                                q.getItem(target)?.let { CoilHelper.loadThumbnail(art, it.thumbnails) }
+                                if (next) player()?.playNext() else player()?.playPrevious()
+                                art.translationX = if (next) w * 0.5f else -w * 0.5f
+                                art.scaleX = 0.94f; art.scaleY = 0.94f
+                                art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)
+                                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                            }.start()
                     } else {
-                        art.animate().translationX(0f).alpha(1f).setDuration(150).start()
+                        art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(200)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(0.8f)).start()
                     }
                 }
             }
@@ -550,9 +612,16 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         s.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         sheetBody = body
         val h = (root.height - dp(36)).coerceAtLeast(dp(300))
-        root.addView(s, FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.BOTTOM))
+        // 팝업처럼: 뒤는 어둡게(누르면 닫힘), 창은 어디서든 맨 위에서 아래로 끌면 닫힘
+        val dim = View(a).apply { setBackgroundColor(0x99000000.toInt()); alpha = 0f; setOnClickListener { closeSheet() } }
+        root.addView(dim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        dim.animate().alpha(1f).setDuration(200).start()
+        val fr = BtSheet.SwipeDownFrame(a) { closeSheet() }
+        fr.addView(s, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(fr, FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.BOTTOM))
+        sheetDim = dim; sheetFrame = fr
         s.translationY = h.toFloat()
-        s.animate().translationY(0f).setDuration(220).start()
+        s.animate().translationY(0f).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         sheet = s
     }
 
@@ -560,7 +629,10 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         val s = sheet ?: return false
         sheet = null; sheetBody = null; queueList = null; lyricScroll = null; lyricViews = emptyList()
         main.post { fillLyricsCard() }
-        s.animate().translationY(s.height.toFloat()).setDuration(180).withEndAction { root.removeView(s) }.start()
+        val fr = sheetFrame; val dim = sheetDim
+        sheetFrame = null; sheetDim = null
+        dim?.animate()?.alpha(0f)?.setDuration(180)?.withEndAction { root.removeView(dim) }?.start()
+        s.animate().translationY(s.height.toFloat()).setDuration(180).withEndAction { root.removeView(fr ?: s) }.start()
         return true
     }
 
@@ -671,7 +743,14 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 row.addView(ImageView(a).apply { id = android.R.id.checkbox; setPadding(0, dp(4), dp(12), dp(4)) },
                     LinearLayout.LayoutParams(dp(40), dp(32)))
                 val img = ImageView(a).apply { id = android.R.id.icon; scaleType = ImageView.ScaleType.CENTER_CROP; background = BtUi.rounded(0x33FFFFFF, dp(6).toFloat()); clipToOutline = true }
-                row.addView(img, LinearLayout.LayoutParams(dp(54), dp(54)))
+                // 그림 위에 '재생 중' 막대 (지금 곡만)
+                val imgBox = FrameLayout(a)
+                imgBox.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                imgBox.addView(View(a).apply { id = android.R.id.background; setBackgroundColor(0x88000000.toInt()) },
+                    FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                imgBox.addView(BtEqualizer(a).apply { id = android.R.id.progress },
+                    FrameLayout.LayoutParams(dp(20), dp(18), Gravity.CENTER))
+                row.addView(imgBox, LinearLayout.LayoutParams(dp(54), dp(54)))
                 val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
                 col.addView(BtUi.text(a, "", 15f, bold = true, lines = 2).apply { id = android.R.id.text1; setTextColor(white); ellipsize = TextUtils.TruncateAt.END })
                 col.addView(BtUi.text(a, "", 13f, lines = 1).apply { id = android.R.id.text2; setTextColor(dim); ellipsize = TextUtils.TruncateAt.END })
@@ -688,7 +767,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 val it = qq.getItem(position) ?: return
                 val isCur = position == qq.index
                 h.itemView.findViewById<TextView>(android.R.id.text1).apply {
-                    text = (if (isCur) "▶ " else "") + it.title; setTextColor(if (isCur) BtUi.ACCENT else white)
+                    text = it.title; setTextColor(if (isCur) BtUi.ACCENT else white)
                 }
                 h.itemView.findViewById<TextView>(android.R.id.text2).text =
                     it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
@@ -700,13 +779,15 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 box.setImageResource(if (on) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_circle_outline)
                 box.imageTintList = ColorStateList.valueOf(if (on) BtUi.ACCENT else dim)
                 val right = h.itemView.findViewById<ImageView>(android.R.id.icon2)
+                h.itemView.findViewById<View>(android.R.id.background).visibility = if (isCur) View.VISIBLE else View.GONE
+                h.itemView.findViewById<BtEqualizer>(android.R.id.progress).apply {
+                    visibility = if (isCur) View.VISIBLE else View.GONE
+                    playing = isCur && player()?.isPlaying == true
+                }
                 if (isCur && !editMode) {
-                    right.setImageResource(if (player()?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play_arrow)
-                    right.imageTintList = ColorStateList.valueOf(Color.BLACK)
-                    right.background = BtUi.rounded(white, dp(20).toFloat())
-                    right.setPadding(dp(10), dp(10), dp(10), dp(10))
-                    right.setOnTouchListener(null)
-                    BtUi.clickable(right) { player()?.playPause(); main.postDelayed({ rv.adapter?.notifyItemChanged(qq.index) }, 200) }
+                    // 지금 곡: 오른쪽은 비움 (누르면 재생/일시정지는 막대 그림으로 표시)
+                    right.setImageDrawable(null); right.background = null
+                    right.setOnTouchListener(null); right.setOnClickListener(null)
                 } else {
                     right.setImageResource(R.drawable.ic_drag_handle)
                     right.imageTintList = ColorStateList.valueOf(dim)
@@ -727,6 +808,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                         if (!picked.remove(item)) picked.add(item)
                         hSub.text = "고른 곡 ${picked.size}개"
                         notifyItemChanged(p)
+                    } else if (p == qq.index) {
+                        player()?.playPause(); main.postDelayed({ notifyItemChanged(p) }, 250)
                     } else qq.setIndex(p)
                 }
             }
@@ -784,7 +867,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         })
         helper.attachToRecyclerView(rv)
         touchHelper = helper
-        q?.let { rv.scrollToPosition(it.index) }
+        q?.let { (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it.index, 0) }
         queueList = rv
         wrap.addView(rv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 

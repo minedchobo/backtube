@@ -105,7 +105,14 @@ class ShortsFragment : BaseFragment() {
                 }
             })
         }
-        root.addView(pager, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // 첫 쇼츠에서 아래로 당기면 전체 새로고침
+        val sw = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(c).apply {
+            setColorSchemeColors(BtUi.ACCENT)
+            setOnChildScrollUpCallback { _, _ -> pager.currentItem > 0 || items.isEmpty() }
+            setOnRefreshListener { refreshAll(); isRefreshing = false }
+        }
+        sw.addView(pager, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(sw, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         status = BtUi.text(c, "쇼츠를 모으는 중…", 16f).apply {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -113,8 +120,8 @@ class ShortsFragment : BaseFragment() {
         root.addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         if (items.isNotEmpty()) {
             status.visibility = View.GONE
-            // 다른 탭에 갔다 돌아옴: 봤던 쇼츠 말고 그다음 것부터
-            val target = (lastPlayed + if (rotating) 0 else 1).coerceIn(0, items.size - 1)
+            // 다른 탭에 갔다 돌아옴: 보던 쇼츠 그대로
+            val target = lastPlayed.coerceIn(0, items.size - 1)
             pager.setCurrentItem(target, false)
         }
         rootFrame = root
@@ -127,10 +134,6 @@ class ShortsFragment : BaseFragment() {
         if (!loaded) {
             loaded = true
             loadFeed()
-        } else if (leftTab && current + 1 in items.indices) {
-            // 다른 탭 보고 돌아옴: 보던 쇼츠 말고 새 쇼츠
-            leftTab = false
-            pager.setCurrentItem(current + 1, false)
         } else if (player == null || current !in items.indices) {
             if (items.isNotEmpty()) pager.post { playAt(pager.currentItem) }
         } else {
@@ -199,6 +202,20 @@ class ShortsFragment : BaseFragment() {
         outState.putString("bt_cur_upurl", it.uploaderUrl)
         outState.putString("bt_cur_thumb", it.thumbnails.firstOrNull()?.url)
         outState.putLong("bt_cur_pos", player?.currentPosition ?: 0L)
+    }
+
+    /** 전체 새로고침 (첫 쇼츠에서 아래로 당김) */
+    private fun refreshAll() {
+        // 지금까지 화면에 나온 쇼츠는 본 것으로 → 새로고침하면 새 쇼츠부터
+        val upto = maxOf(current, lastPlayed, 0)
+        items.take(upto + 1).forEach { SeenShorts.mark(requireContext(), it.url) }
+        releasePre()
+        player?.release(); player = null
+        current = -1; lastPlayed = 0
+        items.clear()
+        pager.adapter?.notifyDataSetChanged()
+        status.text = "새 쇼츠를 모으는 중…"; status.visibility = View.VISIBLE
+        loadFeed()
     }
 
     private fun loadFeed() {

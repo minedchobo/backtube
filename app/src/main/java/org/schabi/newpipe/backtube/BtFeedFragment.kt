@@ -59,13 +59,14 @@ class BtFeedFragment : Fragment() {
         val c = requireContext()
         val ad = InfoListAdapter(c)
         adapter = ad
-        val mode = ThemeHelper.getItemViewMode(c)
+        val mode0 = ThemeHelper.getItemViewMode(c)
+        // 귤튜브: 넓은 화면은 칸을 꽉 채우는 카드로 (고정 폭 그리드는 영상 사이가 멀고 작아 보였음)
+        val wideGrid = mode0 == ItemViewMode.GRID
+        val mode = if (wideGrid) ItemViewMode.CARD else mode0
         ad.setItemViewMode(mode)
         val rv = RecyclerView(c).apply {
-            layoutManager = if (mode == ItemViewMode.GRID) {
-                var w = resources.getDimensionPixelSize(R.dimen.video_item_grid_thumbnail_image_width)
-                w += (24 * resources.displayMetrics.density).toInt()
-                val span = maxOf(1, resources.displayMetrics.widthPixels / w)
+            layoutManager = if (wideGrid) {
+                val span = maxOf(2, resources.configuration.screenWidthDp / 300)
                 GridLayoutManager(c, span).also { it.spanSizeLookup = ad.getSpanSizeLookup(span) }
             } else LinearLayoutManager(c)
             this.adapter = ad

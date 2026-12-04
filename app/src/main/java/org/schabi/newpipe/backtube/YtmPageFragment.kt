@@ -84,6 +84,7 @@ class YtmPageFragment : BaseFragment() {
     private fun load(id: String) {
         if (id == LIKED_ID) { show(likedPage()); return }
         if (id.startsWith(ACCOUNT_PREFIX)) { loadAccountList(id.removePrefix(ACCOUNT_PREFIX)); return }
+        if (id.startsWith(MIX_PREFIX)) { loadMix(id.removePrefix(MIX_PREFIX)); return }
         pageData?.let { show(it); return }
         body.removeAllViews()
         body.addView(loading())
@@ -311,6 +312,28 @@ class YtmPageFragment : BaseFragment() {
     private fun numberedRow(sec: YtMusic.Section, it: YtMusic.Item, n: Int): View =
         ui.songRow(sec, it.copy(rank = null), showArt = browseId?.startsWith("MPRE") != true)
 
+    /** 믹스 목록 화면 (만들어서 보여 주고 ▶ 로 재생) */
+    private fun loadMix(arg: String) {
+        pageData?.let { show(it); return }
+        val f = arg.split('	')
+        val seedId = f.getOrNull(0) ?: return
+        val t = f.getOrNull(1).orEmpty(); val who = f.getOrNull(2)?.ifEmpty { null }; val th = f.getOrNull(3)?.ifEmpty { null }
+        body.removeAllViews()
+        body.addView(loading())
+        val app = requireContext().applicationContext
+        bg {
+            val r = runCatching { BtMix.build(app, seedId, t, who, th) }
+            main.post {
+                if (!isAdded || view == null) return@post
+                val vids = r.getOrDefault(emptyList())
+                val tracks = vids.map { YtMusic.Item(it.title, it.channel ?: "", it.thumbnail, it.id, null, null, YtMusic.Kind.SONG) }
+                val names = vids.mapNotNull { BtLyrics.cleanArtist(it.channel) }.distinct().take(4).joinToString(", ")
+                val p = YtMusic.Page(YtMusic.Header(titleArg, names, "믹스 · ${vids.size}곡", th, null, null, null, null, false), tracks, emptyList())
+                pageData = p; show(p)
+            }
+        }
+    }
+
     /** 내 유튜브 재생목록 (계정) — 바로 틀지 않고 곡 목록 · ▶ */
     private fun loadAccountList(plId: String) {
         pageData?.let { show(it); return }
@@ -485,6 +508,14 @@ class YtmPageFragment : BaseFragment() {
 
         /** '좋아요 표시한 곡' 화면 */
         const val LIKED_ID = "BT_LIKED"
+        const val MIX_PREFIX = "BT_MIX:"
+
+        /** 믹스 카드 → 믹스 목록 화면 */
+        @JvmStatic
+        fun openMix(fm: FragmentManager, v: org.schabi.newpipe.ytaccount.YtApi.Video) =
+            open(fm, MIX_PREFIX + listOf(v.id, v.title, v.channel ?: "", v.thumbnail ?: "").joinToString("	"),
+                BtLyrics.cleanTitle(v.title).take(24) + " 믹스")
+
         /** 내 계정 재생목록: ACCOUNT_PREFIX + 재생목록 id */
         const val ACCOUNT_PREFIX = "BT_PL:"
 
