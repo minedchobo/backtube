@@ -546,6 +546,7 @@ public final class VideoDetailFragment
                         dialog -> dialog.show(getParentFragmentManager(), TAG)));
             }
         }));
+        setupListenAsMusic();
         binding.detailControlsDownload.setOnClickListener(v -> {
             if (PermissionHelper.checkStoragePermissions(activity,
                     PermissionHelper.DOWNLOAD_DIALOG_REQUEST_CODE)) {
@@ -1670,7 +1671,9 @@ public final class VideoDetailFragment
         checkLiveChat(info);
 
         animate(binding.detailThumbnailPlayButton, true, 200);
-        binding.detailVideoTitleView.setText(title);
+        // 귤튜브: 목록에서 본 (폰 언어) 제목과 같게
+        binding.detailVideoTitleView.setText(
+                org.schabi.newpipe.backtube.BtTitles.display(info.getUrl(), title));
         // 귤튜브: 유튜브처럼 구독 버튼·좋아요 누르기
         org.schabi.newpipe.backtube.DetailExtras.bind(activity, binding.detailVideoTitleView,
                 binding.detailUploaderRootLayout, binding.detailThumbsUpImgView,
@@ -2410,6 +2413,52 @@ public final class VideoDetailFragment
     /*
      * Remove unneeded information while waiting for a next task
      * */
+    /** 귤튜브: 다운로드는 아래 줄(공유·브라우저 옆)로, 그 자리에 '음악으로 듣기' */
+    private boolean listenAsMusicAdded = false;
+
+    private void setupListenAsMusic() {
+        if (listenAsMusicAdded) {
+            return;
+        }
+        listenAsMusicAdded = true;
+        final android.widget.TextView dl = binding.detailControlsDownload;
+        final android.view.ViewGroup primary = (android.view.ViewGroup) dl.getParent();
+        final int at = primary.indexOfChild(dl);
+        final android.view.ViewGroup.LayoutParams lp = dl.getLayoutParams();
+        primary.removeView(dl);
+        binding.detailSecondaryControlPanel.addView(dl, 2,
+                new android.widget.LinearLayout.LayoutParams(lp.width, lp.height, 1f));
+        final android.widget.TextView music = new android.widget.TextView(dl.getContext());
+        music.setText("음악으로 듣기");
+        music.setGravity(android.view.Gravity.CENTER);
+        music.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dl.getTextSize());
+        music.setTextColor(dl.getTextColors());
+        music.setPadding(0, dl.getPaddingTop(), 0, dl.getPaddingBottom());
+        music.setBackground(dl.getBackground() == null ? null
+                : dl.getBackground().getConstantState() == null ? null
+                : dl.getBackground().getConstantState().newDrawable());
+        music.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_music_note, 0, 0);
+        music.setCompoundDrawableTintList(dl.getCompoundDrawableTintList());
+        music.setOnClickListener(v -> {
+            final StreamInfo info = currentInfo;
+            if (info == null || activity == null) {
+                return;
+            }
+            final String id = org.schabi.newpipe.ytaccount.YtApi.Companion
+                    .videoIdFromUrl(info.getUrl());
+            if (id == null) {
+                return;
+            }
+            final String thumb = info.getThumbnails().isEmpty() ? null
+                    : info.getThumbnails().get(info.getThumbnails().size() - 1).getUrl();
+            // 이 곡에서 시작하는 믹스로 음악 화면에서 이어 듣기
+            org.schabi.newpipe.backtube.BtMix.start(activity, id, info.getName(),
+                    info.getUploaderName(), thumb);
+        });
+        primary.addView(music, at, new android.widget.LinearLayout.LayoutParams(
+                lp.width, lp.height, 1f));
+    }
+
     private void cleanUp() {
         // New beginning
         stack.clear();

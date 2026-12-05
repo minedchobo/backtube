@@ -39,6 +39,7 @@ class NowPlayingPanel(private val a: Activity) {
     /** 곡이 바뀌면 부름 (음악 탭의 '이어 듣기' 카드 새로 그리기) */
     var onSongChanged: (() -> Unit)? = null
     private var plusView: TextView? = null
+    private var scroller: androidx.core.widget.NestedScrollView? = null
     private var dragHelper: androidx.recyclerview.widget.ItemTouchHelper? = null
 
     val view: LinearLayout = LinearLayout(a).apply {
@@ -95,7 +96,7 @@ class NowPlayingPanel(private val a: Activity) {
     init {
         // 화면이 낮아도 버튼까지 내려 볼 수 있게 칸 전체가 위아래로 움직임
         val v = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        view.addView(androidx.core.widget.NestedScrollView(a).apply {
+        view.addView(androidx.core.widget.NestedScrollView(a).also { scroller = it }.apply {
             isVerticalScrollBarEnabled = false
             addView(v, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -295,6 +296,8 @@ class NowPlayingPanel(private val a: Activity) {
     private fun refresh(force: Boolean) {
         val q = player()?.playQueue ?: return
         if (!force && q === shownQueue && q.index == shownIndex && q.size() == shownSize) return
+        // 새 목록(믹스 등)이 시작되면 맨 위(앨범 그림)로
+        if (q !== shownQueue) scroller?.post { scroller?.smoothScrollTo(0, 0) }
         shownQueue = q; shownIndex = q.index; shownSize = q.size()
         val it = q.item ?: return
         title.text = it.title

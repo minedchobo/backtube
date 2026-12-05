@@ -128,4 +128,27 @@ public class CommentsFragment extends BaseListInfoFragment<CommentsInfoItem, Com
         itemsList.scrollToPosition(position);
         return true;
     }
+
+    /** 귤튜브: 방금 쓴 내 댓글을 목록 맨 위에 바로 보여 줌 (다시 들어가지 않아도) */
+    public void btAddMyComment(final String id, final String text, final String author,
+                               final String avatar) {
+        if (infoListAdapter == null) {
+            return;
+        }
+        final CommentsInfoItem item = new CommentsInfoItem(serviceId, url, author);
+        item.setCommentId(id);
+        item.setCommentText(new org.schabi.newpipe.extractor.stream.Description(text,
+                org.schabi.newpipe.extractor.stream.Description.Type.PLAIN_TEXT));
+        item.setUploaderName(author);
+        item.setTextualUploadDate("방금");
+        if (avatar != null) {
+            item.setUploaderAvatars(java.util.List.of(new org.schabi.newpipe.extractor.Image(
+                    avatar, -1, -1, org.schabi.newpipe.extractor.Image.ResolutionLevel.UNKNOWN)));
+        }
+        infoListAdapter.getItemsList().add(0, item);
+        infoListAdapter.notifyDataSetChanged();
+        if (itemsList != null) {
+            itemsList.scrollToPosition(0);
+        }
+    }
 }

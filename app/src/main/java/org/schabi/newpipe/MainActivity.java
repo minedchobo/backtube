@@ -530,6 +530,7 @@ public class MainActivity extends AppCompatActivity {
         org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.onResume(this);
         // 귤튜브: 음악일 땐 아래 작은 플레이어를 스포티파이 모양으로
         org.schabi.newpipe.backtube.MusicMiniBar.attach(this);
+        org.schabi.newpipe.backtube.BtDownloadToast.setHost(this);
         // Change the date format to match the selected language on resume
         Localization.initPrettyTime(Localization.resolvePrettyTime());
         super.onResume();

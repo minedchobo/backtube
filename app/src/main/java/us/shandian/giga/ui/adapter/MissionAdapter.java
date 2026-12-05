@@ -199,7 +199,24 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
 
         Utility.FileType type = Utility.getFileType(item.mission.kind, item.mission.storage.getName());
 
-        h.icon.setImageResource(Utility.getIconForFileType(type));
+        // 귤튜브: 영상 썸네일 보이기 (없으면 원래 파일 종류 그림)
+        final String vid = org.schabi.newpipe.ytaccount.YtApi.Companion
+                .videoIdFromUrl(item.mission.source);
+        final float dens = mContext.getResources().getDisplayMetrics().density;
+        if (vid != null) {
+            h.icon.getLayoutParams().width = (int) (128 * dens);
+            h.icon.setPadding(0, 0, 0, 0);
+            h.icon.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            org.schabi.newpipe.util.image.CoilHelper.INSTANCE.loadThumbnail(h.icon,
+                    "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg");
+        } else {
+            h.icon.getLayoutParams().width = (int) (72 * dens);
+            h.icon.setPadding((int) (10 * dens), (int) (10 * dens), (int) (10 * dens),
+                    (int) (10 * dens));
+            h.icon.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+            h.icon.setImageResource(Utility.getIconForFileType(type));
+        }
+        h.icon.requestLayout();
         h.name.setText(item.mission.storage.getName());
 
         h.progress.setColors(Utility.getBackgroundForFileType(mContext, type), Utility.getForegroundForFileType(mContext, type));

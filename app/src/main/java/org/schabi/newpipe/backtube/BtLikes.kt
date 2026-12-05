@@ -70,8 +70,52 @@ object BtLikes {
         if (YtAccount.isLoggedIn(app)) Thread {
             runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
             if (want) synchronized(ytIds) { ytIds.add(v.id) }
+            pushToAccount(app, v.id, want)
         }.start()
         return want
+    }
+
+    private fun currentVideo(): YtApi.Video? {
+        val it = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue?.item ?: return null
+        val vid = YtApi.videoIdFromUrl(it.url) ?: return null
+        return YtApi.Video(vid, it.title, it.uploader, it.thumbnails.lastOrNull()?.url)
+    }
+
+    /** 알림에서: 지금 곡이 좋아요 표시한 곡인지 */
+    fun isCurrentLiked(c: Context) = isLiked(c, currentVideo()?.id)
+
+    /** 알림의 + 버튼: 지금 곡을 넣거나 뺌 */
+    fun toggleCurrent(c: Context) {
+        val v = currentVideo() ?: return
+        val app = c.applicationContext
+        val l = load(app)
+        val want = !isLiked(app, v.id)
+        if (want) { l.removeAll { it.id == v.id }; l.add(0, v) } else { l.removeAll { it.id == v.id }; ytIds.remove(v.id) }
+        save(app)
+        main.post { changed() }
+        Toast.makeText(app, if (want) "좋아요 표시한 곡에 추가했어요" else "좋아요 표시한 곡에서 뺐어요", Toast.LENGTH_SHORT).show()
+        if (YtAccount.isLoggedIn(app)) Thread {
+            runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
+            pushToAccount(app, v.id, want)
+        }.start()
+    }
+
+    // ---- 기기 사이 연동: 유튜브 계정의 비공개 재생목록 '좋아요 표시한 곡 (귤튜브)' 에도 저장 ----
+    private const val PL_TITLE = "좋아요 표시한 곡 (귤튜브)"
+    private var plId: String? = null
+
+    private fun playlistId(api: YtApi): String =
+        plId ?: (api.playlists().firstOrNull { it.title == PL_TITLE }?.id ?: api.createPlaylist(PL_TITLE, "private")).also { plId = it }
+
+    /** 백그라운드에서: 계정 재생목록에 넣거나 뺌 */
+    private fun pushToAccount(app: Context, id: String, add: Boolean) {
+        runCatching {
+            val api = YtApi(YtAccount.tokenBlocking(app) ?: return)
+            val pl = playlistId(api)
+            val item = api.playlistItemId(pl, id)
+            if (add && item == null) api.addToPlaylist(pl, id)
+            if (!add && item != null) api.removePlaylistItem(item)
+        }
     }
 
     /** 유튜브 좋아요 목록을 30분에 한 번 읽어 ✓ 표시에 씀 */
@@ -82,9 +126,26 @@ object BtLikes {
         val app = c.applicationContext
         if (!YtAccount.isLoggedIn(app)) return
         Thread {
-            val ids = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).likedVideos().map { it.id } }.getOrNull() ?: return@Thread
-            synchronized(ytIds) { ytIds.clear(); ytIds.addAll(ids) }
-            main.post { changed() }
+            val ids = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).likedVideos().map { it.id } }.getOrNull()
+            if (ids != null) synchronized(ytIds) { ytIds.clear(); ytIds.addAll(ids) }
+            // 계정 재생목록과 맞추기 (다른 기기에서 넣은 곡도 보이게). 처음 한 번은 이 기기 곡을 올림
+            val remote = runCatching {
+                val api = YtApi(YtAccount.tokenBlocking(app) ?: error("x"))
+                val pl = playlistId(api)
+                val prefs = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                var list = api.playlistVideos(pl)
+                if (!prefs.getBoolean("uploaded", false)) {
+                    val have = list.map { it.id }.toSet()
+                    load(app).reversed().filter { it.id !in have }.forEach { runCatching { api.addToPlaylist(pl, it.id) } }
+                    prefs.edit().putBoolean("uploaded", true).apply()
+                    list = api.playlistVideos(pl)
+                }
+                list.reversed()   // 최근에 넣은 곡이 먼저
+            }.getOrNull()
+            main.post {
+                if (remote != null) { val l = load(app); l.clear(); l.addAll(remote); save(app) }
+                changed()
+            }
         }.start()
     }
 }

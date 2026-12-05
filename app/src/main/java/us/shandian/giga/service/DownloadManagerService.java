@@ -257,6 +257,8 @@ public class DownloadManagerService extends Service {
         if (mHandler == null) return true;
 
         DownloadMission mission = (DownloadMission) msg.obj;
+        // 귤튜브: 화면 위 작은 다운로드 알림
+        org.schabi.newpipe.backtube.BtDownloadToast.onMessage(msg.what, mission);
 
         switch (msg.what) {
             case MESSAGE_FINISHED:

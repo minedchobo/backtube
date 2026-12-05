@@ -128,8 +128,17 @@ class ShortsFragment : BaseFragment() {
         return root
     }
 
+    /** 탭 화면이 다시 만들어질 때 잠깐 '재생 중' 상태가 됐다가 바로 내려가는 경우가 있어
+     *  (음악 화면에서 뒤로 올 때 쇼츠 소리가 갑자기 나던 원인) → 잠깐 기다렸다 진짜 보이는 탭일 때만 재생 */
+    private val resumeRun = Runnable { if (isResumed && view?.isShown == true) doResume() }
+
     override fun onResume() {
         super.onResume()
+        view?.removeCallbacks(resumeRun)
+        view?.postDelayed(resumeRun, 300)
+    }
+
+    private fun doResume() {
         refreshSubscribed()
         if (!loaded) {
             loaded = true
@@ -144,6 +153,7 @@ class ShortsFragment : BaseFragment() {
 
     override fun onPause() {
         super.onPause()
+        view?.removeCallbacks(resumeRun)
         player?.pause()
         // 앱은 그대로인데 이 탭만 멈춤 = 다른 탭으로 감 (앱을 나간 거면 돌아와서 같은 쇼츠)
         leftTab = activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
@@ -387,8 +397,10 @@ class ShortsFragment : BaseFragment() {
 
     private fun playAt(pos: Int) {
         if (pos !in items.indices || !isAdded) return
-        current = pos
         lastPlayed = pos
+        // 다른 탭을 보는 중(쇼츠 목록이 뒤에서 다 모임 등)이면 소리 내지 않음 — 쇼츠 탭에 오면 그때 재생
+        if (!isResumed || view?.isShown != true) { current = -1; return }
+        current = pos
         val item = items[pos]
         SeenShorts.mark(requireContext(), item.url)
         val pr = pre

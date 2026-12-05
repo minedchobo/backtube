@@ -41,7 +41,7 @@ import org.schabi.newpipe.ytaccount.YtApi
 class YtmPageFragment : BaseFragment() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var body: LinearLayout
-    private val ui by lazy { YtmUi(this) { NowPlayingPanel.collapsePlayerIfWide(requireActivity()) } }
+    private val ui by lazy { YtmUi(this) { NowPlayingPanel.collapsePlayerIfWide(requireActivity()) }.also { it.openMixAsList = false } }
     private val browseId get() = arguments?.getString(ARG_ID)
     private val titleArg get() = arguments?.getString(ARG_TITLE).orEmpty()
     /** 받아 둔 화면 (뒤로 가기로 돌아오면 화면이 새로 만들어지므로 이걸로 다시 그림 — 예전엔 검은 화면) */
@@ -85,12 +85,32 @@ class YtmPageFragment : BaseFragment() {
         if (id == LIKED_ID) { show(likedPage()); return }
         if (id.startsWith(ACCOUNT_PREFIX)) { loadAccountList(id.removePrefix(ACCOUNT_PREFIX)); return }
         if (id.startsWith(MIX_PREFIX)) { loadMix(id.removePrefix(MIX_PREFIX)); return }
+        if (id.startsWith(SEC_PREFIX)) {
+            val sec = sections[id.removePrefix(SEC_PREFIX)] ?: return
+            val songs = sec.items.filter { it.videoId != null }
+            show(YtMusic.Page(YtMusic.Header(sec.title, songs.mapNotNull { it.subtitle.substringBefore(" • ").substringBefore(" · ").ifBlank { null } }.distinct().take(4).joinToString(", "),
+                "${songs.size}곡", songs.firstOrNull()?.thumb, null, null, null, null, false), songs, emptyList()))
+            return
+        }
         pageData?.let { show(it); return }
         body.removeAllViews()
         body.addView(loading())
         val app = requireContext().applicationContext
         bg {
-            val r = runCatching { YtMusic.page(app, id) }
+            val r = runCatching {
+                val p = YtMusic.page(app, id)
+                // 유튜브 뮤직이 곡 목록을 안 줄 때가 있음(일부 재생목록) → 유튜브 재생목록에서 곡을 받아 채움
+                if (!p.header.isArtist && p.tracks.isEmpty() && id.startsWith("VL")) {
+                    val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(
+                        org.schabi.newpipe.extractor.NewPipe.getService(0), "https://www.youtube.com/playlist?list=" + id.removePrefix("VL"))
+                    val tr = info.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().mapNotNull { s ->
+                        val vid = org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(s.url) ?: return@mapNotNull null
+                        YtMusic.Item(s.name, s.uploaderName ?: "", s.thumbnails.lastOrNull()?.url, vid, null, null, YtMusic.Kind.SONG)
+                    }
+                    p.copy(header = p.header.copy(thumb = p.header.thumb ?: tr.firstOrNull()?.thumb,
+                        subtitle = p.header.subtitle.ifBlank { "${tr.size}곡" }), tracks = tr)
+                } else p
+            }
             main.post {
                 if (!isAdded || view == null) return@post
                 r.onSuccess { pageData = it; show(it) }.onFailure {
@@ -433,8 +453,18 @@ class YtmPageFragment : BaseFragment() {
             val app = c.applicationContext
             bg {
                 val r = runCatching {
-                    if (f == null) YtMusic.search(app, q)
-                    else {
+                    if (f == null) {
+                        // 전체: 노래(음악 영상) 목록을 맨 위에 쭉, 그 아래 유튜브 뮤직 결과(최상위·아티스트·앨범…)
+                        val songsF = java.util.concurrent.Executors.newSingleThreadExecutor().submit<List<YtMusic.Item>> {
+                            runCatching { youtubeSongs(q) }.getOrDefault(emptyList())
+                        }
+                        val ytm = runCatching { YtMusic.search(app, q) }.getOrDefault(emptyList())
+                        val songs = runCatching { songsF.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
+                        val podcast = Regex("(?i)에피소드|episode|팟캐스트|podcast")
+                        val rest = ytm.map { sec -> sec.copy(items = sec.items.filter { !podcast.containsMatchIn(it.subtitle) }) }
+                            .filter { it.items.isNotEmpty() }
+                        (if (songs.isNotEmpty()) listOf(YtMusic.Section("노래·동영상", songs.map { it.copy(kind = YtMusic.Kind.SONG) })) else emptyList()) + rest
+                    } else {
                         var items = YtMusic.search(app, q, f).firstOrNull()?.items.orEmpty()
                         // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 뮤직비디오·음원 영상으로 대신
                         // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 일반 유튜브 검색의 뮤직비디오·음원으로 대신
@@ -509,6 +539,16 @@ class YtmPageFragment : BaseFragment() {
         /** '좋아요 표시한 곡' 화면 */
         const val LIKED_ID = "BT_LIKED"
         const val MIX_PREFIX = "BT_MIX:"
+        const val SEC_PREFIX = "BT_SEC:"
+        private val sections = HashMap<String, YtMusic.Section>()
+
+        /** 칸(예: 노래 믹스) → 곡 목록 화면 */
+        @JvmStatic
+        fun openSection(fm: FragmentManager, sec: YtMusic.Section) {
+            val key = sec.title + "#" + sec.items.size + "#" + (sec.items.firstOrNull()?.videoId ?: "")
+            sections[key] = sec
+            open(fm, SEC_PREFIX + key, sec.title)
+        }
 
         /** 믹스 카드 → 믹스 목록 화면 */
         @JvmStatic

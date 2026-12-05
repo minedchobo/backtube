@@ -389,7 +389,8 @@ class MusicFragment : BaseFragment() {
         val tiles = ArrayList<Triple<String, String, YtApi.Playlist?>>()
         tiles += Triple(YtmPageFragment.LIKED_ID, "좋아요 표시한 곡", null)
         tiles += Triple(LIKED, "좋아요 표시한 동영상", null)
-        lists.forEach { tiles += Triple(it.id, it.title, it) }
+        // '좋아요 표시한 곡 (귤튜브)' 재생목록은 기기 연동용 — 위의 '좋아요 표시한 곡'과 같아서 숨김
+        lists.filter { it.title != "좋아요 표시한 곡 (귤튜브)" }.forEach { tiles += Triple(it.id, it.title, it) }
 
         // 1) 빠른 선곡: 작은 줄 바둑판 (스포티파이 첫 화면처럼) — 위 8개
         val contentDp = minOf(resources.configuration.screenWidthDp - (if (wide()) 420 else 0), 1100)
@@ -458,6 +459,11 @@ class MusicFragment : BaseFragment() {
         val app = c.applicationContext
         // 마지막으로 듣던 곡과 그 앞 곡들 (최대 3곡)
         val recent = MusicResume.load(c)?.let { s -> (s.index downTo maxOf(0, s.index - 2)).mapNotNull { s.songs.getOrNull(it) } }.orEmpty()
+        // 뒤로 왔을 때 잠깐 사라졌다 나오지 않게: 10분 안에 받은 건 바로 그림
+        recCache?.takeIf { System.currentTimeMillis() - recCacheAt < 10 * 60_000 }?.let { cached ->
+            cached.forEach { s -> runCatching { box.addView(shelf(s)) } }
+            return
+        }
         Thread {
             val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
             // 유튜브 뮤직이 열리는 곳: 홈 + 새 릴리스 + 차트를 한 줄로 이어서 (유튜브 뮤직 알고리즘 그대로)
@@ -474,6 +480,7 @@ class MusicFragment : BaseFragment() {
                     }.filter { seen.add(it.title) }
                 }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (secs.isNotEmpty()) { recCache = secs; recCacheAt = System.currentTimeMillis() }
                 if (!isAdded || view == null) return@post
                 secs.forEach { s -> runCatching { box.addView(shelf(s)) } }
             }
@@ -532,9 +539,27 @@ class MusicFragment : BaseFragment() {
         saved?.let { sv -> sv.songs.getOrNull(sv.index)?.let { cands += it } }
         cands += BtLikes.songs(c)
         saved?.songs?.let { cands += it.shuffled() }
-        val seen = HashSet<String>()
-        val seeds = cands.filter { v -> seen.add((BtLyrics.cleanArtist(v.channel) ?: v.id).lowercase()) }.take(6)
-        if (seeds.isEmpty()) return
+        val likedIds = BtLikes.songs(c).map { it.id }.toSet()
+        val app = c.applicationContext
+        mixSeedCache?.let { showMixCards(box, it); return }
+        // 노래인 것만 믹스의 시작 곡으로: 유튜브 '음악' 분류(로그인 시) 또는 노래 같은 제목·공식 채널
+        Thread {
+            val pool = cands.distinctBy { it.id }.take(30)
+            val music = runCatching {
+                YtApi(YtAccount.tokenBlocking(app) ?: error("x")).musicVideoIds(pool.map { it.id })
+            }.getOrNull()
+            val ok = pool.filter { v -> v.id in likedIds || (music?.contains(v.id) ?: BtMix.looksLikeMusic(v.title, v.channel)) }
+            val seen = HashSet<String>()
+            val seeds = ok.filter { v -> seen.add((BtLyrics.cleanArtist(v.channel) ?: v.id).lowercase()) }.take(6)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (seeds.isNotEmpty()) mixSeedCache = seeds
+                if (isAdded && view != null && seeds.isNotEmpty()) showMixCards(box, seeds)
+            }
+        }.start()
+    }
+
+    private fun showMixCards(box: LinearLayout, seeds: List<YtApi.Video>) {
+        val c = requireContext()
         box.addView(BtUi.section(c, "나만의 믹스"))
         val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), 0) }
         val w = if (resources.configuration.smallestScreenWidthDp >= 600) 180 else 150
@@ -683,6 +708,9 @@ class MusicFragment : BaseFragment() {
     companion object {
         private const val LIKED = "__liked__"
         private var cachedMusicLists: Map<String, List<String>>? = null
+        private var recCache: List<YtMusic.Section>? = null
+        private var recCacheAt = 0L
+        private var mixSeedCache: List<YtApi.Video>? = null
         private var cachedMusicListsAt = 0L
     }
 }

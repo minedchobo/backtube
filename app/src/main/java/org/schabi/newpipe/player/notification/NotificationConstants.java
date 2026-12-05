@@ -31,6 +31,9 @@ public final class NotificationConstants {
 
     private static final String BASE_ACTION =
             App.PACKAGE_NAME + ".player.MainPlayer.";
+    /** 귤튜브: 음악일 때 닫기(X) 대신 '좋아요 표시한 곡' (+/✓) */
+    public static final String ACTION_BT_LIKE =
+            BASE_ACTION + "BT_LIKE";
     public static final String ACTION_CLOSE =
             BASE_ACTION + "CLOSE";
     public static final String ACTION_PLAY_PAUSE =

@@ -131,7 +131,7 @@ object BtMix {
         "tutorial|vlog|브이로그|asmr|mukbang|먹방|podcast|interview|인터뷰|trailer|예고편|highlights?|하이라이트|shorts?\\b")
 
     /** 유튜브 '관련 영상' 에서 노래로 보이는 것만 (뉴스·게임·만화 요약 같은 건 뺌) */
-    private fun looksLikeMusic(title: String, uploader: String?): Boolean {
+    fun looksLikeMusic(title: String, uploader: String?): Boolean {
         val u = uploader.orEmpty()
         if (notMusic.containsMatchIn(title) || notMusic.containsMatchIn(u)) return false
         if (u.endsWith("- Topic", true) || u.contains("vevo", true)) return true

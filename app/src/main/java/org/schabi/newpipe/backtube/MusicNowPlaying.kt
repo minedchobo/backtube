@@ -360,11 +360,12 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     val target = q?.let { if (next) it.index + 1 else it.index - 1 }
                     if (commit && q != null && target != null && target >= 0 && target < q.size()) {
                         val w = v.width.toFloat()
-                        art.animate().translationX(if (next) -w else w).alpha(0f).setDuration(170)
+                        // 곡은 바로 넘기고(기다림 없이) 그림만 부드럽게 바뀜
+                        if (next) player()?.playNext() else player()?.playPrevious()
+                        art.animate().translationX(if (next) -w else w).alpha(0f).setDuration(150)
                             .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
                                 // 새 곡 그림을 먼저 넣어 두고(뚝 바뀌지 않게) 반대쪽에서 들어옴
                                 q.getItem(target)?.let { CoilHelper.loadThumbnail(art, it.thumbnails) }
-                                if (next) player()?.playNext() else player()?.playPrevious()
                                 art.translationX = if (next) w * 0.5f else -w * 0.5f
                                 art.scaleX = 0.94f; art.scaleY = 0.94f
                                 art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)

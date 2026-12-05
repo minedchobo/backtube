@@ -134,6 +134,65 @@ class YtmUi(
             r.addView(more, LinearLayout.LayoutParams(dp(40), dp(48)))
             r.setOnLongClickListener { _ -> songMenu(it); true }
         }
+        if (it.videoId == null) return r
+        // 옆으로 끌기: 오른쪽 = 다음에 재생, 왼쪽 = 재생목록 맨 끝에 추가 (스포티파이처럼)
+        val v = YtApi.Video(it.videoId, it.title, it.subtitle.substringBefore(" · "), it.thumb)
+        return swipeRow(r, v)
+    }
+
+    private fun swipeRow(r: LinearLayout, v: YtApi.Video): View {
+        val c = act()
+        val wrap = android.widget.FrameLayout(c)
+        val bg = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.INVISIBLE }
+        val ic = ImageView(c).apply { imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE) }
+        val label = BtUi.text(c, "", 14f, bold = true).apply { setTextColor(android.graphics.Color.WHITE) }
+        bg.addView(ic, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(20); marginEnd = dp(8) })
+        bg.addView(label)
+        wrap.addView(bg, android.widget.FrameLayout.LayoutParams(-1, -1))
+        val origBg = r.background
+        val dragBg = android.graphics.drawable.ColorDrawable(0xFF161616.toInt())
+        wrap.addView(r, android.widget.FrameLayout.LayoutParams(-1, -2))
+        val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
+        var downX = 0f; var downY = 0f; var horiz = false; var decided = false
+        r.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; horiz = false; decided = false; false }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!decided && (kotlin.math.abs(dx) > slop * 2 || kotlin.math.abs(dy) > slop * 2)) {
+                        decided = true; horiz = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+                        if (horiz) { view.parent?.requestDisallowInterceptTouchEvent(true); view.isPressed = false; view.cancelLongPress() }
+                    }
+                    if (horiz) {
+                        view.translationX = dx
+                        if (view.background !== dragBg) view.background = dragBg
+                        val right = dx > 0
+                        bg.visibility = View.VISIBLE
+                        bg.setBackgroundColor(if (right) 0xFF1DB954.toInt() else 0xFF2D6CDF.toInt())
+                        bg.gravity = (if (right) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+                        ic.setImageResource(if (right) R.drawable.ic_bt_queue_next else R.drawable.ic_bt_queue_last)
+                        label.text = if (right) "다음에 재생" else "맨 끝에 추가"
+                        true
+                    } else false
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (!horiz) return@setOnTouchListener false
+                    val dx = e.rawX - downX
+                    if (e.actionMasked == android.view.MotionEvent.ACTION_UP && kotlin.math.abs(dx) > view.width * 0.3f) {
+                        if (dx > 0) BtQueue.playNext(c, v)
+                        else if (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().isPlayQueueReady) BtQueue.addToEnd(c, v)
+                        else BtQueue.playNext(c, v)
+                    }
+                    view.animate().translationX(0f).setDuration(180).withEndAction { bg.visibility = View.INVISIBLE; view.background = origBg }.start()
+                    true
+                }
+                else -> false
+            }
+        }
+        return wrap
+    }
+
+    private fun unusedEnd(r: View): View {
         return r
     }
 
@@ -155,12 +214,12 @@ class YtmUi(
             val liked = BtLikes.isLiked(a, vid)
             body.addView(BtSheet.row(a, if (liked) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
                 if (liked) "좋아요 표시한 곡에서 빼기" else "좋아요 표시한 곡에 추가", null) { d.dismiss(); BtLikes.toggle(a, v) })
+            body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 곡과 비슷한 노래로 끝없이") {
+                d.dismiss(); BtMix.start(a, vid, it.title, v.channel, it.thumb)
+            })
             body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "다음에 재생",
                 "지금 영상 바로 다음 (재생 중인 게 없으면 새로 재생)") {
                 d.dismiss(); BtQueue.playNext(a, v)
-            })
-            body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 곡과 비슷한 노래로 끝없이") {
-                d.dismiss(); BtMix.start(a, vid, it.title, v.channel, it.thumb)
             })
             if (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().isPlayQueueReady) {
                 body.addView(BtSheet.row(a, R.drawable.ic_playlist_add, "재생목록 맨 끝에 추가", null) {
@@ -251,7 +310,14 @@ class YtmUi(
     }
 
     /** 칸 안의 노래들을 이어서 재생 (누른 곡부터) */
+    /** '노래 믹스' 같은 믹스 칸은 바로 틀지 않고 곡 목록 화면부터 (목록 화면 안에서는 false) */
+    var openMixAsList = true
+
     fun playSection(sec: YtMusic.Section, from: YtMusic.Item) {
+        if (openMixAsList && Regex("(?i)믹스|mix|ミックス").containsMatchIn(sec.title)) {
+            YtmPageFragment.openSection(act().supportFragmentManager, sec)
+            return
+        }
         val songs = sec.items.filter { it.videoId != null }
         if (songs.isEmpty()) return
         val start = songs.indexOf(from).coerceAtLeast(0)

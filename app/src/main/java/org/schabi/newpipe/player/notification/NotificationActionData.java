@@ -179,6 +179,15 @@ public final class NotificationActionData {
                 }
 
             case NotificationConstants.CLOSE:
+                // 귤튜브: 음악을 들을 땐 X 대신 + (좋아요 표시한 곡)
+                if (player.getPlayQueue()
+                        instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+                    final boolean liked = org.schabi.newpipe.backtube.BtLikes.INSTANCE
+                            .isCurrentLiked(ctx);
+                    return new NotificationActionData(NotificationConstants.ACTION_BT_LIKE,
+                            liked ? "좋아요 표시한 곡에서 빼기" : "좋아요 표시한 곡에 추가",
+                            liked ? R.drawable.ic_bt_check_circle : R.drawable.ic_bt_add_circle);
+                }
                 return new NotificationActionData(ACTION_CLOSE, ctx.getString(R.string.close),
                         R.drawable.ic_close);
 

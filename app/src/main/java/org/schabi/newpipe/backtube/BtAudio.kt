@@ -63,6 +63,8 @@ object BtAudio {
         val pos = exo.currentPosition
         var g = 1f
         val c = app
+        // 노래는 배속 없이 (영상에서 쓰던 배속·꾹 2배속이 음악에 남지 않게)
+        if (q is MusicPlayQueue && (p.playbackSpeed != 1f)) runCatching { p.setPlaybackSpeed(1f) }
         if (c != null && q is MusicPlayQueue && dur > 8000 && crossfadeOn(c)) {
             val rep = p.repeatMode
             val hasNext = q.index < q.size() - 1 || rep == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL

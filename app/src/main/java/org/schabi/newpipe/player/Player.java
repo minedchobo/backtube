@@ -796,6 +796,8 @@ public final class Player implements PlaybackListener, Listener {
         intentFilter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
 
         intentFilter.addAction(ACTION_CLOSE);
+        intentFilter.addAction(org.schabi.newpipe.player.notification.NotificationConstants
+                .ACTION_BT_LIKE);
         intentFilter.addAction(ACTION_PLAY_PAUSE);
         intentFilter.addAction(ACTION_PLAY_PREVIOUS);
         intentFilter.addAction(ACTION_PLAY_NEXT);
@@ -829,6 +831,11 @@ public final class Player implements PlaybackListener, Listener {
                 break;
             case ACTION_CLOSE:
                 service.destroyPlayerAndStopService();
+                break;
+            case org.schabi.newpipe.player.notification.NotificationConstants.ACTION_BT_LIKE:
+                org.schabi.newpipe.backtube.BtLikes.INSTANCE.toggleCurrent(context);
+                // 알림의 +/✓ 모양 다시 그리기
+                UIs.call(ui -> ui.onRepeatModeChanged(getRepeatMode()));
                 break;
             case ACTION_PLAY_PAUSE:
                 playPause();

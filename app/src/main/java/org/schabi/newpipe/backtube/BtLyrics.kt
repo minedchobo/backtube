@@ -32,6 +32,18 @@ object BtLyrics {
         return r
     }
 
+    private val coverRx = Regex("(?i)cover|歌ってみた|커버|covered by|弾き語り")
+
+    /** 커버 영상이면 (원곡명, 원곡 가수) — 예: 'あぶく(ヨルシカ)／ダズビー COVER', '千鳥 (Chidori ; Yorushika) ／DAZBEE' */
+    fun coverParts(t: String): Pair<String, String?>? {
+        if (!coverRx.containsMatchIn(t)) return null
+        val m = Regex("^\\s*(?:【[^】]*】\\s*)?([^(（\\[/／|]+?)\\s*[(（]([^)）]+)[)）]").find(t) ?: return null
+        val song = m.groupValues[1].trim()
+        val inner = m.groupValues[2].trim()
+        val artist = inner.split(';', '；').last().trim().takeIf { it.isNotEmpty() && !coverRx.containsMatchIn(it) }
+        return if (song.isNotEmpty()) song to artist else null
+    }
+
     /** 영상 제목 → 곡명 */
     fun cleanTitle(t: String): String {
         Regex("「([^」]+)」").find(t)?.let { return it.groupValues[1].trim() }
@@ -41,6 +53,7 @@ object BtLyrics {
         s = s.replace(Regex("(?i)official|music video|lyric video|lyrics?|\\bmv\\b|\\bm/v\\b|\\bcover\\b|歌ってみた|full ver\\.?|audio"), " ")
         // "가수 - 곡" / "곡 / 가수" 꼴이면 곡 쪽만
         if (s.contains(" / ")) s = s.substringBefore(" / ")
+        if (s.contains("／")) s = s.substringBefore("／")
         if (s.contains(" - ")) s = s.substringAfter(" - ")
         return s.replace(Regex("\\s+"), " ").trim().ifEmpty { t }
     }
@@ -50,8 +63,17 @@ object BtLyrics {
         ?.trim()?.ifEmpty { null }
 
     private fun lrclib(rawTitle: String, rawArtist: String?, durationSec: Long): Lyrics? {
-        val title = cleanTitle(rawTitle)
-        val artist = cleanArtist(rawArtist)
+        // 커버면 원곡 이름·원곡 가수로 찾고, 길이 차이는 크게 따지지 않음
+        val cover = coverParts(rawTitle)
+        if (cover != null) {
+            lrclibQuery(cover.first, cover.second, durationSec, strictLength = false)?.let { return it }
+            return lrclibQuery(cover.first, null, durationSec, strictLength = false)
+        }
+        return lrclibQuery(cleanTitle(rawTitle), cleanArtist(rawArtist), durationSec, strictLength = true)
+            ?: lrclibQuery(cleanTitle(rawTitle), null, durationSec, strictLength = true)
+    }
+
+    private fun lrclibQuery(title: String, artist: String?, durationSec: Long, strictLength: Boolean): Lyrics? {
         val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", listOfNotNull(title, artist).joinToString(" ")).build()
         val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/backtube)").build()
@@ -65,7 +87,8 @@ object BtLyrics {
             if (o.optBoolean("instrumental")) continue
             val d = o.optDouble("duration", 0.0)
             var score = 0
-            if (durationSec > 0 && d > 0) score += if (kotlin.math.abs(d - durationSec) <= 6) 50 else -30
+            if (durationSec > 0 && d > 0) score += if (kotlin.math.abs(d - durationSec) <= 6) 50
+                else if (!strictLength && kotlin.math.abs(d - durationSec) <= 40) 10 else if (strictLength) -30 else -5
             if (o.optString("syncedLyrics").isNotBlank()) score += 20
             if (o.optString("plainLyrics").isNotBlank()) score += 5
             if (o.optString("trackName").contains(title, ignoreCase = true)) score += 10
@@ -76,7 +99,7 @@ object BtLyrics {
         val synced = o.optString("syncedLyrics")
         if (synced.isNotBlank()) {
             val lines = synced.lines().mapNotNull { l ->
-                val m = Regex("^\\[(\\d+):(\\d+)(?:[.:](\\d+))?]\\s*(.*)$").find(l) ?: return@mapNotNull null
+                val m = Regex("^\\\\[(\\\\d+):(\\\\d+)(?:[.:](\\\\d+))?]\\\\s*(.*)$").find(l) ?: return@mapNotNull null
                 val (mm, ss, frac, text) = m.destructured
                 val f = if (frac.isEmpty()) 0 else (frac + "00").take(3).toInt()
                 Line(mm.toLong() * 60_000 + ss.toLong() * 1000 + f, text.ifBlank { "♪" })

@@ -160,7 +160,17 @@ class BtFeedFragment : Fragment() {
         lastItems = all
         val c = context ?: return
         // '관심 없음' 영상 · '채널 추천 안함' 채널은 빼고
-        val items = all.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
+        val visible = all.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
+        // 같은 채널이 줄줄이 이어지지 않게 (바로 앞 3개 안에 같은 채널이면 조금 뒤로)
+        val items = ArrayList<InfoItem>(visible.size)
+        val wait = ArrayList<InfoItem>()
+        fun ch(i: InfoItem) = (i as? StreamInfoItem)?.uploaderName
+        fun ok(i: InfoItem) = ch(i) == null || items.takeLast(3).none { ch(it) == ch(i) }
+        for (it in visible) {
+            wait.firstOrNull { ok(it) }?.let { w -> wait.remove(w); items += w }
+            if (ok(it)) items += it else wait += it
+        }
+        items += wait
         ad.clearStreamItemList()
         ad.addInfoItemList(items)
         msg?.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -224,6 +234,7 @@ class BtFeedFragment : Fragment() {
             val names = runCatching { koTitles?.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull().orEmpty()
             return items.map { o ->
                 val n = names[o.url]
+                if (!n.isNullOrBlank() && n != o.name) BtTitles.put(o.url, n)
                 if (n.isNullOrBlank() || n == o.name) o else StreamInfoItem(o.serviceId, o.url, n, o.streamType).apply {
                     duration = o.duration; uploaderName = o.uploaderName; uploaderUrl = o.uploaderUrl
                     viewCount = o.viewCount; textualUploadDate = o.textualUploadDate; uploadDate = o.uploadDate

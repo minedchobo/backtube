@@ -183,6 +183,8 @@ object DetailExtras {
                                 else -> "댓글을 올렸어요"
                             }, Toast.LENGTH_SHORT).show()
                             onResult(id, text)
+                            // 새 댓글은 목록 맨 위에 바로 보이게
+                            if (editId == null && parentId == null) addToVisibleComments(a, id, text)
                         }
                     }.onFailure { e ->
                         val msg = e.message ?: ""
@@ -226,5 +228,22 @@ object DetailExtras {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(a, 12) })
         bar.setOnClickListener { writeComment(a, videoUrl, null, null, onDone) }
         return bar
+    }
+
+    private fun addToVisibleComments(a: android.app.Activity, id: String?, text: String) {
+        val fa = a as? androidx.fragment.app.FragmentActivity ?: return
+        fun find(fm: androidx.fragment.app.FragmentManager): org.schabi.newpipe.fragments.list.comments.CommentsFragment? {
+            for (f in fm.fragments) {
+                if (f is org.schabi.newpipe.fragments.list.comments.CommentsFragment && f.isAdded) return f
+                if (f.isAdded) find(f.childFragmentManager)?.let { return it }
+            }
+            return null
+        }
+        val cf = find(fa.supportFragmentManager) ?: return
+        val app = a.applicationContext
+        runCatching {
+            cf.btAddMyComment(id ?: "", text, org.schabi.newpipe.ytaccount.YtAccount.channelTitle(app) ?: "나",
+                org.schabi.newpipe.ytaccount.YtAccount.channelAvatar(app))
+        }
     }
 }

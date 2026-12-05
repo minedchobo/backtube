@@ -199,7 +199,8 @@ class FeedFragment : BaseStateFragment<FeedState>() {
 
     private fun setupListViewMode() {
         // does everything needed to setup the layouts for grid or list modes
-        groupAdapter.spanCount = if (shouldUseGridLayout(context)) getGridSpanCountStreams(context) else 1
+        // 귤튜브: 넓은 화면은 칸을 꽉 채우는 카드 (홈과 같게)
+        groupAdapter.spanCount = if (shouldUseGridLayout(context)) maxOf(2, resources.configuration.screenWidthDp / 300) else 1
         feedBinding.itemsList.layoutManager = GridLayoutManager(requireContext(), groupAdapter.spanCount).apply {
             spanSizeLookup = groupAdapter.spanSizeLookup
         }
@@ -417,10 +418,32 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         }
     }
 
+    /**
+     * 귤튜브: 자주 올리는 채널이 줄줄이 이어지지 않게 섞음 (대체로 최신순은 유지).
+     * 같은 채널은 바로 앞 3개 안에 다시 안 나오게 미뤘다가, 8칸 넘게 밀리면 그냥 넣음.
+     */
+    private fun diversify(items: List<StreamItem>): List<StreamItem> {
+        fun ch(i: StreamItem) = i.streamWithState.stream.uploaderUrl
+        val out = ArrayList<StreamItem>(items.size)
+        val pending = ArrayList<Pair<StreamItem, Int>>()
+        fun ok(i: StreamItem) = out.takeLast(3).none { ch(it) == ch(i) }
+        for (item in items) {
+            var moved = true
+            while (moved) {
+                moved = false
+                val idx = pending.indexOfFirst { (p, at) -> ok(p) || out.size - at > 8 }
+                if (idx >= 0) { out += pending.removeAt(idx).first; moved = true }
+            }
+            if (ok(item)) out += item else pending += item to out.size
+        }
+        pending.forEach { out += it.first }
+        return out
+    }
+
     @SuppressLint("StringFormatMatches")
     private fun handleLoadedState(loadedState: FeedState.LoadedState) {
         val itemVersion = when (getItemViewMode(requireContext())) {
-            ItemViewMode.GRID -> StreamItem.ItemVersion.GRID
+            ItemViewMode.GRID -> StreamItem.ItemVersion.CARD
             ItemViewMode.CARD -> StreamItem.ItemVersion.CARD
             else -> StreamItem.ItemVersion.NORMAL
         }
@@ -429,7 +452,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         // This need to be saved in a variable as the update occurs async
         val oldOldestSubscriptionUpdate = oldestSubscriptionUpdate
 
-        groupAdapter.updateAsync(loadedState.items, false) {
+        groupAdapter.updateAsync(diversify(loadedState.items), false) {
             oldOldestSubscriptionUpdate?.run {
                 highlightNewItemsAfter(oldOldestSubscriptionUpdate)
             }

@@ -51,6 +51,14 @@ object MusicResume {
     /** 마지막으로 듣던 재생목록을 그 곡부터 이어서. 없으면 false. */
     fun resume(c: Context): Boolean {
         val s = load(c) ?: return false
+        // 이미 그 목록을 듣는 중이면 다시 시작하지 않고(끊김 없이) 음악 화면만
+        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
+        val q = p?.playQueue
+        if (q is MusicPlayQueue && q.key == s.key) {
+            if (!p.isPlaying) p.play()
+            (c as? android.app.Activity)?.let { MusicNowPlaying.open(it) }
+            return true
+        }
         start(c, s.key, s.songs, s.index)
         return true
     }

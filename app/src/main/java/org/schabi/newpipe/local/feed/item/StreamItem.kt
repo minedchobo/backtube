@@ -156,6 +156,6 @@ data class StreamItem(
     }
 
     override fun getSpanSize(spanCount: Int, position: Int): Int {
-        return if (itemVersion == ItemVersion.GRID) 1 else spanCount
+        return if (itemVersion == ItemVersion.GRID || itemVersion == ItemVersion.CARD) 1 else spanCount
     }
 }
