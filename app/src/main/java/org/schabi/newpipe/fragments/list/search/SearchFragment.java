@@ -228,6 +228,7 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
     public void onViewCreated(@NonNull final View rootView, final Bundle savedInstanceState) {
         searchBinding = FragmentSearchBinding.bind(rootView);
         super.onViewCreated(rootView, savedInstanceState);
+        addBtFilterChips(rootView);
 
         updateService();
         // Add the service name to search string hint
@@ -978,6 +979,68 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
     /*//////////////////////////////////////////////////////////////////////////
     // Utils
     //////////////////////////////////////////////////////////////////////////*/
+
+    /** 귤튜브: 유튜브 앱처럼 결과 위에 '전체 · 동영상 · 채널 · 재생목록' 칩 */
+    private final List<android.widget.TextView> btChips = new java.util.ArrayList<>();
+    private static final String[][] BT_FILTERS = {
+            {"전체", "all"}, {"동영상", "videos"}, {"채널", "channels"}, {"재생목록", "playlists"}};
+
+    private void addBtFilterChips(final View rootView) {
+        if (!(rootView instanceof android.widget.RelativeLayout)) {
+            return;
+        }
+        final android.content.Context c = rootView.getContext();
+        final float d = c.getResources().getDisplayMetrics().density;
+        final android.widget.LinearLayout row = new android.widget.LinearLayout(c);
+        row.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (6 * d));
+        btChips.clear();
+        for (final String[] f : BT_FILTERS) {
+            final android.widget.TextView chip = new android.widget.TextView(c);
+            chip.setText(f[0]);
+            chip.setTextSize(14);
+            chip.setPadding((int) (16 * d), (int) (7 * d), (int) (16 * d), (int) (7 * d));
+            chip.setOnClickListener(v -> {
+                contentFilter = new String[]{f[1]};
+                paintBtChips();
+                if (!TextUtils.isEmpty(searchString)) {
+                    search(searchString, contentFilter, sortFilter);
+                }
+            });
+            final android.widget.LinearLayout.LayoutParams lp =
+                    new android.widget.LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd((int) (8 * d));
+            row.addView(chip, lp);
+            btChips.add(chip);
+        }
+        final android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(c);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setId(View.generateViewId());
+        hs.addView(row);
+        final android.widget.RelativeLayout.LayoutParams hp =
+                new android.widget.RelativeLayout.LayoutParams(-1, -2);
+        hp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP);
+        ((android.widget.RelativeLayout) rootView).addView(hs, 0, hp);
+        final View first = searchBinding.correctSuggestion;
+        final android.widget.RelativeLayout.LayoutParams fp =
+                (android.widget.RelativeLayout.LayoutParams) first.getLayoutParams();
+        fp.addRule(android.widget.RelativeLayout.BELOW, hs.getId());
+        first.setLayoutParams(fp);
+        paintBtChips();
+    }
+
+    private void paintBtChips() {
+        final String cur = contentFilter.length == 0 ? "all" : contentFilter[0];
+        for (int i = 0; i < btChips.size(); i++) {
+            final boolean on = BT_FILTERS[i][1].equals(cur);
+            final android.widget.TextView chip = btChips.get(i);
+            chip.setTextColor(on ? android.graphics.Color.BLACK : android.graphics.Color.WHITE);
+            final android.graphics.drawable.GradientDrawable g =
+                    new android.graphics.drawable.GradientDrawable();
+            g.setCornerRadius(18 * chip.getResources().getDisplayMetrics().density);
+            g.setColor(on ? 0xFFFF9500 : 0x33808080);
+            chip.setBackground(g);
+        }
+    }
 
     private void changeContentFilter(final MenuItem item, final List<String> theContentFilter) {
         filterItemCheckedId = item.getItemId();

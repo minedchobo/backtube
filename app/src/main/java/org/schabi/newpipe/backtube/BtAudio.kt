@@ -18,7 +18,7 @@ import org.schabi.newpipe.player.playqueue.MusicPlayQueue
  * 플레이어 소리 크기(exoPlayer.volume)만 바꾸고, 휴대폰 볼륨은 건드리지 않음.
  */
 object BtAudio {
-    private const val FADE_IN_MS = 1500f
+    private const val FADE_IN_MS = 700f
     private const val FADE_OUT_MS = 2500f
     private const val SLEEP_FADE_MS = 30_000f
     private const val TRACK_END_FADE_MS = 20_000f

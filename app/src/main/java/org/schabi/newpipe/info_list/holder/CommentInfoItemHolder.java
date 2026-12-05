@@ -200,20 +200,11 @@ public class CommentInfoItemHolder extends InfoItemHolder {
 
         itemView.setOnLongClickListener(view -> {
             if (!DeviceUtils.isTv(itemBuilder.getContext())) {
-                // 귤튜브: 길게 누르면 [답글 달기 / 복사 / 작성자 채널]
-                new androidx.appcompat.app.AlertDialog.Builder(itemBuilder.getContext())
-                        .setItems(new CharSequence[]{"답글 달기", "복사", "작성자 채널"}, (d, which) -> {
-                            if (which == 0) {
-                                writeReply(item);
-                            } else if (which == 1) {
-                                final CharSequence t = itemContentView.getText();
-                                if (t != null) {
-                                    ShareUtils.copyToClipboard(itemBuilder.getContext(), t.toString());
-                                }
-                            } else {
-                                openCommentAuthor(item);
-                            }
-                        }).show();
+                // 귤튜브: 길게 누르면 [답글 달기 / 복사 / 작성자 채널], 내 댓글이면 [수정 / 삭제]
+                org.schabi.newpipe.backtube.BtMyComment.longPress(this,
+                        (android.app.Activity) itemBuilder.getContext(), item,
+                        itemContentView.getText(), () -> writeReply(item),
+                        () -> openCommentAuthor(item));
                 return true;
             }
             if (DeviceUtils.isTv(itemBuilder.getContext())) {

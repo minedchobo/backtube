@@ -1565,6 +1565,9 @@ public final class Player implements PlaybackListener, Listener {
     // Any error code not explicitly covered here are either unrelated to NewPipe use case
     // (e.g. DRM) or not recoverable (e.g. Decoder error). In both cases, the player should
     // shut down.
+    private String btLastRetryUrl = null;
+    private long btLastRetryAt = 0;
+
     @SuppressWarnings("SwitchIntDef")
     @Override
     public void onPlayerError(@NonNull final PlaybackException error) {
@@ -1572,6 +1575,23 @@ public final class Player implements PlaybackListener, Listener {
 
         saveStreamProgressState();
         boolean isCatchableException = false;
+
+        // 귤튜브: 재생 주소는 접속 IP에 묶여 있어서 VPN을 켜고/끄면 403 이 남 →
+        // 주소를 새로 받아 그 자리부터 자동으로 다시 (같은 곡은 30초에 한 번만)
+        if (error.errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS && playQueue != null
+                && playQueue.getItem() != null) {
+            final String u = playQueue.getItem().getUrl();
+            final long now = System.currentTimeMillis();
+            if (!u.equals(btLastRetryUrl) || now - btLastRetryAt > 30_000) {
+                btLastRetryUrl = u;
+                btLastRetryAt = now;
+                org.schabi.newpipe.util.InfoCache.getInstance().clearCache();
+                setRecovery();
+                reloadPlayQueueManager();
+                onBuffering();
+                return;
+            }
+        }
 
         switch (error.errorCode) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:

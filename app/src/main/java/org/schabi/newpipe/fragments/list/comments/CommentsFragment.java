@@ -60,7 +60,7 @@ public class CommentsFragment extends BaseListInfoFragment<CommentsInfoItem, Com
         final android.widget.LinearLayout wrap = new android.widget.LinearLayout(inflater.getContext());
         wrap.setOrientation(android.widget.LinearLayout.VERTICAL);
         wrap.addView(org.schabi.newpipe.backtube.DetailExtras.composerBar(requireActivity(), url,
-                () -> startLoading(true)));
+                () -> { }));  // 새 댓글은 btAddMyComment 로 맨 위에 넣음 (다시 불러오면 목록이 지워졌음)
         wrap.addView(list, new android.widget.LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return wrap;

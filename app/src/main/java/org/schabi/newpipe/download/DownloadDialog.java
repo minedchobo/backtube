@@ -813,14 +813,19 @@ public class DownloadDialog extends DialogFragment
             // - Download folder uses SAF while SAF is disabled
             // - Download folder doesn't use SAF while SAF is enabled
             // - Download folder uses SAF but the user manually revoked access to it
-            Toast.makeText(context, getString(R.string.no_dir_yet),
-                    Toast.LENGTH_LONG).show();
-
-            if (dialogBinding.videoAudioGroup.getCheckedRadioButtonId() == R.id.audio_button) {
-                launchDirectoryPicker(requestDownloadPickAudioFolderLauncher);
-            } else {
-                launchDirectoryPicker(requestDownloadPickVideoFolderLauncher);
-            }
+            // 귤튜브: 처음 한 번 폴더를 고르는 창이 뜨기 전에 쉽게 안내
+            final boolean audio = dialogBinding.videoAudioGroup.getCheckedRadioButtonId()
+                    == R.id.audio_button;
+            new androidx.appcompat.app.AlertDialog.Builder(context)
+                    .setTitle("저장할 폴더를 한 번만 골라 주세요")
+                    .setMessage("다음 화면에서\n① '" + (audio ? "Music" : "Download")
+                            + "' 폴더를 누르고\n② 아래 '이 폴더 사용'을 누른 뒤\n③ '허용'을 누르면 돼요.\n\n"
+                            + "다음부터는 묻지 않고 바로 저장돼요.")
+                    .setPositiveButton("폴더 고르기", (d, w) -> launchDirectoryPicker(audio
+                            ? requestDownloadPickAudioFolderLauncher
+                            : requestDownloadPickVideoFolderLauncher))
+                    .setNegativeButton("취소", null)
+                    .show();
 
             return;
         }

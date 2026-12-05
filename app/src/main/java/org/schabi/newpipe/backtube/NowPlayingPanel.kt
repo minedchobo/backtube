@@ -205,6 +205,10 @@ class NowPlayingPanel(private val a: Activity) {
                 r.adapter?.notifyItemMoved(f, to)
                 return true
             }
+            // 실수로 빠지지 않게: 폭의 70% 이상 밀어야 하고, 빠르게 튕긴 것만으로는 안 빠짐
+            override fun getSwipeThreshold(vh: RecyclerView.ViewHolder) = 0.7f
+            override fun getSwipeEscapeVelocity(defaultValue: Float) = defaultValue * 12f
+            override fun getSwipeVelocityThreshold(defaultValue: Float) = defaultValue * 0.3f
             override fun onSwiped(vh: RecyclerView.ViewHolder, dir: Int) {
                 val q = shownQueue ?: return
                 val f = vh.bindingAdapterPosition
