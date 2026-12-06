@@ -375,6 +375,21 @@ public abstract class BaseListFragment<I, N> extends BaseStateFragment<I>
 
     private void onStreamSelected(final StreamInfoItem selectedItem) {
         onItemSelected(selectedItem);
+        // 귤튜브: 쇼츠는 쇼츠 화면처럼 세로로 크게 (목록의 다른 쇼츠도 위아래로 넘겨 봄)
+        if (selectedItem.isShortFormContent() && selectedItem.getServiceId()
+                == org.schabi.newpipe.extractor.ServiceList.YouTube.getServiceId()) {
+            final java.util.List<StreamInfoItem> shorts = new java.util.ArrayList<>();
+            for (final InfoItem i : infoListAdapter.getItemsList()) {
+                if (i instanceof StreamInfoItem && ((StreamInfoItem) i).isShortFormContent()) {
+                    shorts.add((StreamInfoItem) i);
+                }
+            }
+            final int at = shorts.indexOf(selectedItem);
+            if (at >= 0) {
+                org.schabi.newpipe.backtube.ShortsFragment.openList(getFM(), shorts, at);
+                return;
+            }
+        }
         NavigationHelper.openVideoDetailFragment(requireContext(), getFM(),
                 selectedItem.getServiceId(), selectedItem.getUrl(), selectedItem.getName(),
                 null, false);

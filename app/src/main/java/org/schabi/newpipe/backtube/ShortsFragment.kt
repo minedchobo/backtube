@@ -49,6 +49,45 @@ import org.schabi.newpipe.ytaccount.YtApi
  */
 class ShortsFragment : BaseFragment() {
 
+    companion object {
+        private const val A_URLS = "bt_list_urls"
+        private const val A_NAMES = "bt_list_names"
+        private const val A_UP = "bt_list_up"
+        private const val A_UPURL = "bt_list_upurl"
+        private const val A_THUMB = "bt_list_thumb"
+        private const val A_AVATAR = "bt_list_avatar"
+        private const val A_START = "bt_list_start"
+
+        /** 채널 '쇼츠' 칸·검색 결과에서 쇼츠를 누르면: 그 목록을 쇼츠 화면처럼 세로로 넘기며 봄 */
+        @JvmStatic
+        fun openList(fm: androidx.fragment.app.FragmentManager, list: List<StreamInfoItem>, start: Int) {
+            if (start !in list.indices) return
+            val from = (start - 10).coerceIn(0, maxOf(0, list.size - 60))
+            val sub = list.subList(from, minOf(list.size, from + 60))
+            fun img(l: List<org.schabi.newpipe.extractor.Image>?) = l?.maxByOrNull { it.height }?.url ?: ""
+            val f = ShortsFragment().apply {
+                arguments = Bundle().apply {
+                    putStringArrayList(A_URLS, ArrayList(sub.map { it.url }))
+                    putStringArrayList(A_NAMES, ArrayList(sub.map { it.name ?: "" }))
+                    putStringArrayList(A_UP, ArrayList(sub.map { it.uploaderName ?: "" }))
+                    putStringArrayList(A_UPURL, ArrayList(sub.map { it.uploaderUrl ?: "" }))
+                    putStringArrayList(A_THUMB, ArrayList(sub.map { img(it.thumbnails) }))
+                    putStringArrayList(A_AVATAR, ArrayList(sub.map { img(it.uploaderAvatars) }))
+                    putInt(A_START, start - from)
+                }
+            }
+            fm.beginTransaction()
+                .setCustomAnimations(R.animator.custom_fade_in, R.animator.custom_fade_out,
+                    R.animator.custom_fade_in, R.animator.custom_fade_out)
+                .replace(R.id.fragment_holder, f)
+                .addToBackStack(null)
+                .commit()
+        }
+    }
+
+    /** 목록에서 연 쇼츠 화면 (탭이 아님): 새로고침·모으기 없이 받은 목록만 */
+    private val listMode get() = arguments?.containsKey(A_URLS) == true
+
     private val items = ArrayList<StreamInfoItem>()
     private lateinit var pager: ViewPager2
     private lateinit var status: TextView
@@ -118,7 +157,7 @@ class ShortsFragment : BaseFragment() {
         // 첫 쇼츠에서 아래로 당기면 전체 새로고침
         val sw = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(c).apply {
             setColorSchemeColors(BtUi.ACCENT)
-            setOnChildScrollUpCallback { _, _ -> pager.currentItem > 0 || items.isEmpty() }
+            setOnChildScrollUpCallback { _, _ -> pager.currentItem > 0 || items.isEmpty() || listMode }
             setOnRefreshListener {
                 refreshAll()
                 isRefreshing = false
@@ -247,6 +286,10 @@ class ShortsFragment : BaseFragment() {
     }
 
     private fun loadFeed() {
+        if (listMode) {
+            loadList()
+            return
+        }
         // 돌리기 전 보던 쇼츠를 맨 앞에 두고 그 자리부터 이어서 재생
         restoreItem?.let { r ->
             restoreItem = null
@@ -265,6 +308,42 @@ class ShortsFragment : BaseFragment() {
                 }
             }
         }.start()
+    }
+
+    private fun loadList() {
+        val a = requireArguments()
+        val urls = a.getStringArrayList(A_URLS).orEmpty()
+        fun col(k: String) = a.getStringArrayList(k).orEmpty()
+        val names = col(A_NAMES); val ups = col(A_UP); val upUrls = col(A_UPURL)
+        val thumbs = col(A_THUMB); val avatars = col(A_AVATAR)
+        fun img(u: String?) = if (u.isNullOrEmpty()) emptyList()
+            else listOf(org.schabi.newpipe.extractor.Image(u, -1, -1, org.schabi.newpipe.extractor.Image.ResolutionLevel.UNKNOWN))
+        val list = urls.mapIndexed { i, u ->
+            StreamInfoItem(YtAccount.youtubeServiceId, u, names.getOrNull(i) ?: "",
+                org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM).apply {
+                uploaderName = ups.getOrNull(i)
+                uploaderUrl = upUrls.getOrNull(i)?.ifEmpty { null }
+                thumbnails = img(thumbs.getOrNull(i))
+                uploaderAvatars = img(avatars.getOrNull(i))
+            }
+        }
+        if (list.isEmpty()) return
+        var start = a.getInt(A_START).coerceIn(0, list.size - 1)
+        // 화면을 돌렸으면 보던 쇼츠·자리 그대로
+        restoreItem?.let { r ->
+            restoreItem = null
+            val i = urls.indexOf(r.url)
+            if (i >= 0) {
+                start = i
+                if (restorePos > 0) pendingSeek = r.url to restorePos
+            }
+        }
+        items.clear()
+        items.addAll(list)
+        pager.adapter?.notifyDataSetChanged()
+        status.visibility = View.GONE
+        pager.setCurrentItem(start, false)
+        pager.post { if (current != start) playAt(start) }
     }
 
     /** 새로 모인 쇼츠를 뒤에 붙인다 (처음 것이면 바로 재생). */

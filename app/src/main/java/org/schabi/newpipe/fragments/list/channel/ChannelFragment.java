@@ -21,7 +21,6 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.ColorUtils;
 import androidx.core.view.MenuProvider;
 import androidx.preference.PreferenceManager;
 
@@ -51,7 +50,6 @@ import org.schabi.newpipe.util.ExtractorHelper;
 import org.schabi.newpipe.util.Localization;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.StateSaver;
-import org.schabi.newpipe.util.ThemeHelper;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.util.image.CoilHelper;
 import org.schabi.newpipe.util.image.ImageStrategy;
@@ -389,9 +387,9 @@ public class ChannelFragment extends BaseStateFragment<ChannelInfo>
         final int subscribedBackground = ContextCompat
                 .getColor(activity, R.color.subscribed_background_color);
         final int subscribedText = ContextCompat.getColor(activity, R.color.subscribed_text_color);
-        final int subscribeBackground = ColorUtils.blendARGB(ThemeHelper
-                .resolveColorFromAttr(activity, R.attr.colorPrimary), subscribedBackground, 0.35f);
-        final int subscribeText = ContextCompat.getColor(activity, R.color.subscribe_text_color);
+        // 귤튜브: 아직 구독 안 했으면 주황색으로 눈에 띄게 (예전엔 회색이라 '구독중'과 헷갈렸음)
+        final int subscribeBackground = org.schabi.newpipe.backtube.BtUi.ACCENT;
+        final int subscribeText = 0xFF1A1A1A;
 
         if (isSubscribed) {
             binding.channelSubscribeButton.setText(R.string.subscribed_button_title);
@@ -414,7 +412,8 @@ public class ChannelFragment extends BaseStateFragment<ChannelInfo>
         if (menuRssButton == null || currentInfo == null) {
             return;
         }
-        menuRssButton.setVisible(!TextUtils.isEmpty(currentInfo.getFeedUrl()));
+        // 귤튜브: RSS 단추는 대부분 뭔지 몰라서 숨김
+        menuRssButton.setVisible(false);
     }
 
     private void updateNotifyButton(@Nullable final SubscriptionEntity subscription) {
