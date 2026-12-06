@@ -16,7 +16,6 @@ import org.schabi.newpipe.local.LocalItemBuilder;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
 import org.schabi.newpipe.util.DependentPreferenceHelper;
 import org.schabi.newpipe.util.Localization;
-import org.schabi.newpipe.util.ServiceHelper;
 import org.schabi.newpipe.util.image.CoilHelper;
 import org.schabi.newpipe.views.AnimatedProgressBar;
 
@@ -71,12 +70,11 @@ public class LocalStatisticStreamItemHolder extends LocalItemHolder {
 
     private String getStreamInfoDetailLine(final StreamStatisticsEntry entry,
                                            final DateTimeFormatter dateTimeFormatter) {
-        return Localization.concatenateStrings(
-                // watchCount
-                Localization.shortViewCount(itemBuilder.getContext(), entry.getWatchCount()),
-                dateTimeFormatter.format(entry.getLatestAccessDate()),
-                // serviceName
-                ServiceHelper.getNameOfServiceById(entry.getStreamEntity().getServiceId()));
+        // 귤튜브: '조회수 1회 · 26/12/6 · YouTube' 는 영상 조회수가 1회인 것처럼 보였음 →
+        // '3시간 전' (여러 번 봤으면 '2번 봄 · 3시간 전')
+        final String when = Localization.relativeTime(entry.getLatestAccessDate());
+        final long n = entry.getWatchCount();
+        return n > 1 ? n + "번 봄 · " + when : when;
     }
 
     @Override

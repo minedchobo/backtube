@@ -42,6 +42,8 @@ class LibraryFragment : BaseFragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val c = requireContext()
+        // 화면을 새로 만들면 재생목록 칸도 새로 비어 있음 → 다시 불러오게 (기록 등을 보고 돌아오면 '재생목록'이 텅 비었음)
+        shownPlaylistsFor = null
         val fm = { requireActivity().supportFragmentManager }
         val list = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL

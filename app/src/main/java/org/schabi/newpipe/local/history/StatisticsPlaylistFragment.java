@@ -121,7 +121,8 @@ public class StatisticsPlaylistFragment
     protected void initViews(final View rootView, final Bundle savedInstanceState) {
         super.initViews(rootView, savedInstanceState);
         if (!useAsFrontPage) {
-            setTitle(getString(R.string.title_last_played));
+            // 귤튜브: 제목은 늘 '기록' (정렬 이름이 제목이 되면 아래 정렬 단추와 헷갈렸음)
+            setTitle("기록");
         }
     }
 
@@ -300,12 +301,10 @@ public class StatisticsPlaylistFragment
     private void toggleSortMode() {
         if (sortMode == StatisticSortMode.LAST_PLAYED) {
             sortMode = StatisticSortMode.MOST_PLAYED;
-            setTitle(getString(R.string.title_most_played));
             headerBinding.sortButtonIcon.setImageResource(R.drawable.ic_history);
             headerBinding.sortButtonText.setText(R.string.title_last_played);
         } else {
             sortMode = StatisticSortMode.LAST_PLAYED;
-            setTitle(getString(R.string.title_last_played));
             headerBinding.sortButtonIcon.setImageResource(
                 R.drawable.ic_filter_list);
             headerBinding.sortButtonText.setText(R.string.title_most_played);
@@ -385,8 +384,8 @@ public class StatisticsPlaylistFragment
     }
 
     private void displaySortMode(final StatisticSortMode mode) {
-        final int resourceIdOfSortMode = mode.getResourceId();
-        setTitle(getString(resourceIdOfSortMode));
+        // 귤튜브: 제목은 늘 '기록', 지금 정렬은 아래 단추 쪽에서
+        setTitle("기록");
     }
 
     private enum StatisticSortMode {
