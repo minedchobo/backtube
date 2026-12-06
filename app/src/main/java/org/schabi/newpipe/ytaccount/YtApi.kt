@@ -13,7 +13,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
 /** YouTube Data API v3 (로그인 토큰 사용). 모든 함수는 백그라운드 스레드에서 호출. */
-class YtApi(private val token: String) {
+class YtApi(private var token: String) {
 
     data class Sub(val channelId: String, val title: String, val description: String?, val thumbnail: String?)
     data class Playlist(val id: String, val title: String, val count: Int, val thumbnail: String?, val privacy: String = "", val description: String = "")
@@ -33,6 +33,22 @@ class YtApi(private val token: String) {
     }
 
     private fun call(method: String, path: String, body: String? = null): JSONObject {
+        return try {
+            callOnce(method, path, body)
+        } catch (e: Unauthorized) {
+            // 토큰이 무효(다른 기기에서 로그아웃·채널 바꾸기, 만료 직전 등) → 한 번 새로 받아 다시 시도
+            val fresh = runCatching { YtAccount.refreshTokenBlocking() }.getOrNull()
+            if (fresh == null || fresh == token) {
+                throw IOException("로그인이 풀렸어요. 보관함 → 계정에서 다시 로그인해 주세요.")
+            }
+            token = fresh
+            callOnce(method, path, body)
+        }
+    }
+
+    private class Unauthorized(msg: String) : IOException(msg)
+
+    private fun callOnce(method: String, path: String, body: String? = null): JSONObject {
         val b = Request.Builder()
             .url("$BASE/$path")
             .header("Authorization", "Bearer $token")
@@ -48,6 +64,7 @@ class YtApi(private val token: String) {
                 val msg = runCatching {
                     JSONObject(text).getJSONObject("error").getString("message")
                 }.getOrDefault(text.take(200))
+                if (res.code == 401) throw Unauthorized("HTTP 401: $msg")
                 throw IOException("HTTP ${res.code}: $msg")
             }
             return if (text.isBlank()) JSONObject() else JSONObject(text)

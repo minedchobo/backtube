@@ -200,7 +200,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
     private fun setupListViewMode() {
         // does everything needed to setup the layouts for grid or list modes
         // 귤튜브: 넓은 화면은 칸을 꽉 채우는 카드 (홈과 같게)
-        groupAdapter.spanCount = if (shouldUseGridLayout(context)) maxOf(2, resources.configuration.screenWidthDp / 300) else 1
+        groupAdapter.spanCount = if (shouldUseGridLayout(context)) org.schabi.newpipe.backtube.BtFeedFragment.gridSpan(resources.configuration.screenWidthDp) else 1
         feedBinding.itemsList.layoutManager = GridLayoutManager(requireContext(), groupAdapter.spanCount).apply {
             spanSizeLookup = groupAdapter.spanSizeLookup
         }

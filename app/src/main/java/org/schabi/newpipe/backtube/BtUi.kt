@@ -98,6 +98,120 @@ object BtUi {
         }
     }
 
+    /**
+     * 불러오는 동안 보여 줄 회색 카드 틀 (글자 대신 모양으로 '곧 나온다'를 알림, 은은하게 깜빡임).
+     * columns = 한 줄 카드 수.
+     */
+    fun skeleton(c: Context, columns: Int, rows: Int = 4): View {
+        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(c, 8), dp(c, 8), dp(c, 8), 0) }
+        val shade = 0x22808080
+        repeat(rows) {
+            val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+            repeat(columns) {
+                val card = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(c, 6), dp(c, 6), dp(c, 6), dp(c, 14)) }
+                card.addView(object : View(c) {
+                    override fun onMeasure(w: Int, h: Int) {
+                        val width = MeasureSpec.getSize(w)
+                        setMeasuredDimension(width, width * 9 / 16)
+                    }
+                }.apply { background = rounded(shade, dp(c, 12).toFloat()) })
+                card.addView(View(c).apply { background = rounded(shade, dp(c, 6).toFloat()) },
+                    LinearLayout.LayoutParams(MATCH_PARENT, dp(c, 14)).apply { topMargin = dp(c, 10); marginEnd = dp(c, 30) })
+                card.addView(View(c).apply { background = rounded(shade, dp(c, 6).toFloat()) },
+                    LinearLayout.LayoutParams(MATCH_PARENT, dp(c, 12)).apply { topMargin = dp(c, 8); marginEnd = dp(c, 90) })
+                row.addView(card, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            col.addView(row)
+        }
+        android.animation.ObjectAnimator.ofFloat(col, View.ALPHA, 1f, 0.45f).apply {
+            duration = 800; repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            col.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { start() }
+                override fun onViewDetachedFromWindow(v: View) { cancel() }
+            })
+        }
+        return col
+    }
+
+    private var undoView: View? = null
+
+    /**
+     * 화면 아래에 잠깐 뜨는 '되돌리기' 막대 (아이폰·유튜브처럼 실수로 누른 걸 바로 되돌림). 4초 뒤 저절로 사라짐.
+     */
+    fun undoBar(a: android.app.Activity, text: String, onUndo: () -> Unit) {
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        undoView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        val c: Context = a
+        val bar = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(0xF0323232.toInt(), dp(c, 14).toFloat())
+            setPadding(dp(c, 18), dp(c, 6), dp(c, 6), dp(c, 6))
+            elevation = dp(c, 12).toFloat()
+        }
+        bar.addView(text(c, text, 15f).apply { setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val hide = Runnable {
+            bar.animate().alpha(0f).translationY(dp(c, 20).toFloat()).setDuration(180)
+                .withEndAction { (bar.parent as? android.view.ViewGroup)?.removeView(bar) }.start()
+        }
+        bar.addView(text(c, "되돌리기", 15f, bold = true).apply {
+            setTextColor(ACCENT); setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
+            setOnClickListener { bar.removeCallbacks(hide); onUndo(); haptic(this); hide.run() }
+        })
+        val w = minOf(a.resources.displayMetrics.widthPixels - dp(c, 24), dp(c, 520))
+        content.addView(bar, FrameLayout.LayoutParams(w, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(c, 140)
+        })
+        bar.alpha = 0f; bar.translationY = dp(c, 20).toFloat()
+        bar.animate().alpha(1f).translationY(0f).setDuration(200).start()
+        bar.postDelayed(hide, 6000)
+        undoView = bar
+    }
+
+    /** 짧은 진동 (아이폰처럼 꼭 필요한 순간에만: 넘김·좋아요·위치 이동). strong = 확정 느낌 */
+    fun haptic(v: View, strong: Boolean = false) {
+        val k = if (strong) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM
+            else android.view.HapticFeedbackConstants.VIRTUAL_KEY
+        } else android.view.HapticFeedbackConstants.CLOCK_TICK
+        v.performHapticFeedback(k)
+    }
+
+    /**
+     * 화면 안에서 보이는 첫 세로 목록을 맨 위로 부드럽게 올림. 멀리 내려가 있으면 가까이 순간 이동한 뒤 부드럽게.
+     * 올릴 게 있었으면 true.
+     */
+    fun scrollToTop(root: View): Boolean {
+        fun find(v: View): View? {
+            if (!v.isShown) return null
+            if ((v is androidx.recyclerview.widget.RecyclerView || v is android.widget.ScrollView ||
+                    v is androidx.core.widget.NestedScrollView) && v.canScrollVertically(-1)) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        val target = find(root) ?: return false
+        when (target) {
+            is androidx.recyclerview.widget.RecyclerView -> {
+                val lm = target.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+                if (lm != null && lm.findFirstVisibleItemPosition() > 12) lm.scrollToPosition(8)
+                target.smoothScrollToPosition(0)
+            }
+            is android.widget.ScrollView -> target.smoothScrollTo(0, 0)
+            is androidx.core.widget.NestedScrollView -> target.smoothScrollTo(0, 0)
+        }
+        // 접혀 있던 위쪽 막대(칩 줄 등)도 다시 보이게
+        (root as? android.view.ViewGroup)?.let { g ->
+            fun expand(v: View) {
+                if (v is com.google.android.material.appbar.AppBarLayout) v.setExpanded(true, true)
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) expand(v.getChildAt(i))
+            }
+            expand(g)
+        }
+        return true
+    }
+
     /** 굵은 섹션 제목. */
     fun section(c: Context, title: String) = text(c, title, 19f, bold = true).apply {
         setPadding(dp(c, 18), dp(c, 22), dp(c, 18), dp(c, 8))

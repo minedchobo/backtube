@@ -99,7 +99,7 @@ object BtLyrics {
         val synced = o.optString("syncedLyrics")
         if (synced.isNotBlank()) {
             val lines = synced.lines().mapNotNull { l ->
-                val m = Regex("^\\\\[(\\\\d+):(\\\\d+)(?:[.:](\\\\d+))?]\\\\s*(.*)$").find(l) ?: return@mapNotNull null
+                val m = Regex("^\\[(\\d+):(\\d+)(?:[.:](\\d+))?]\\s*(.*)$").find(l) ?: return@mapNotNull null
                 val (mm, ss, frac, text) = m.destructured
                 val f = if (frac.isEmpty()) 0 else (frac + "00").take(3).toInt()
                 Line(mm.toLong() * 60_000 + ss.toLong() * 1000 + f, text.ifBlank { "♪" })

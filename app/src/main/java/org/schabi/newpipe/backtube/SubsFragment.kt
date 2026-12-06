@@ -98,11 +98,21 @@ class SubsFragment : BaseFragment() {
     override fun onViewCreated(rootView: View, savedInstanceState: Bundle?) {
         super.onViewCreated(rootView, savedInstanceState)
         if (childFragmentManager.findFragmentById(feedId) == null) {
-            childFragmentManager.beginTransaction().replace(feedId, FeedFragment()).commitAllowingStateLoss()
+            val feed = FeedFragment().also { it.setMenuVisibility(isMenuVisible) }
+            childFragmentManager.beginTransaction().replace(feedId, feed).commitAllowingStateLoss()
         }
         sub = SubscriptionManager(requireContext()).subscriptionTable().getAll()
             .observeOn(AndroidSchedulers.mainThread())
             .subscribe({ fill(it) }, { })
+    }
+
+    /**
+     * 구독 탭이 안 보일 땐 안쪽 피드 화면의 메뉴(눈·물음표 단추)도 숨김.
+     * (안쪽 화면 메뉴는 바깥 탭이 숨겨져도 그대로 남아 음악·홈 탭 위에 겹쳐 보였음)
+     */
+    override fun setMenuVisibility(menuVisible: Boolean) {
+        super.setMenuVisibility(menuVisible)
+        if (isAdded) childFragmentManager.fragments.forEach { it.setMenuVisibility(menuVisible) }
     }
 
     override fun onDestroyView() {

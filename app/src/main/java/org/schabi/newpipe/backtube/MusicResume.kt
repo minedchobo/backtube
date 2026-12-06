@@ -48,7 +48,8 @@ object MusicResume {
             order = order.subList(from, from + MAX_QUEUE)
             first -= from
         }
-        save(c, key, title, thumb, order, first)
+        // '음악으로 듣기'로 노래가 아닌 영상 하나만 튼 건 이어 듣기에 남기지 않음 (음악 탭에 강의·뉴스가 뜨던 것)
+        if (!key.startsWith(SINGLE_PREFIX)) save(c, key, title, thumb, order, first)
         start(c, key, order, first, background, startMs)
     }
 
@@ -113,9 +114,11 @@ object MusicResume {
         }
     }
 
+    const val SINGLE_PREFIX = "single:"
+
     fun load(c: Context): Saved? {
         val p = prefs(c)
-        val key = p.getString("key", null) ?: return null
+        val key = p.getString("key", null)?.takeUnless { it.startsWith(SINGLE_PREFIX) } ?: return null
         val arr = runCatching { JSONArray(p.getString("songs", "[]")) }.getOrNull() ?: return null
         val songs = (0 until arr.length()).map {
             val o = arr.getJSONObject(it)

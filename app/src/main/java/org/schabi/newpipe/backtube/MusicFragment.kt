@@ -320,6 +320,7 @@ class MusicFragment : BaseFragment() {
     override fun onPause() {
         super.onPause()
         nowPlaying?.stop()
+        MusicNowPlaying.onClosed = null
         BtLikes.removeListener(likesChanged)
     }
 
@@ -327,6 +328,7 @@ class MusicFragment : BaseFragment() {
         super.onResume()
         nowPlaying?.start()
         showResume()
+        MusicNowPlaying.onClosed = { view?.postDelayed({ if (isAdded && view != null) showResume() }, 250) }
         val c = requireContext()
         BtLikes.addListener(likesChanged)
         if (!YtAccount.isLoggedIn(c)) {
@@ -372,13 +374,17 @@ class MusicFragment : BaseFragment() {
         CoilHelper.loadThumbnail(img, s.songs[s.index].thumbnail ?: s.thumb)
         card.addView(box)
         val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(BtUi.text(c, "이어 듣기", 20f, bold = true))
+        // 지금 이 목록을 듣는 중이면 '이어 듣기'(▶) 대신 '듣는 중' — 누르면 음악 화면만 열림
+        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
+        val playingThis = p != null && !p.isStopped && p.isPlaying &&
+            (p.playQueue as? org.schabi.newpipe.player.playqueue.MusicPlayQueue)?.key == s.key
+        texts.addView(BtUi.text(c, if (playingThis) "듣는 중" else "이어 듣기", 20f, bold = true))
         texts.addView(BtUi.text(c, s.title, 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
         texts.addView(BtUi.text(c, "${s.index + 1}번째 곡 · ${s.songs[s.index].title}", 13f, alpha = 0.7f, lines = 1))
         card.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
         card.addView(
             ImageView(c).apply {
-                setImageResource(R.drawable.ic_play_arrow)
+                setImageResource(if (playingThis) R.drawable.ic_bt_expand_less else R.drawable.ic_play_arrow)
                 imageTintList = android.content.res.ColorStateList.valueOf(Color.BLACK)
                 background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())
                 setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -467,8 +473,26 @@ class MusicFragment : BaseFragment() {
         body.removeAllViews()
         val lists = r.getOrElse {
             shownFor = null
+            val msg = AccountActivity.errorText(it)
+            // 로그인이 풀린 거면 '다시 불러오기'로는 안 됨 → 큰 단추 하나로 바로 다시 로그인
+            if (msg.startsWith("로그인이")) {
+                body.addView(BtUi.text(c, msg, 15f, alpha = 0.75f).apply { setPadding(dp(18), dp(8), dp(18), dp(10)) })
+                body.addView(
+                    BtUi.text(c, "다시 로그인하기", 17f, bold = true).apply {
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.BLACK)
+                        background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())
+                        minHeight = dp(52)
+                        BtUi.clickable(this) { AccountActivity.open(requireActivity()) }
+                    },
+                    LinearLayout.LayoutParams(dp(minOf(resources.configuration.screenWidthDp - 36, 420)), WRAP_CONTENT).apply {
+                        setMargins(dp(18), 0, dp(18), 0)
+                    }
+                )
+                return
+            }
             body.addView(
-                BtUi.text(c, AccountActivity.errorText(it) + "\n눌러서 다시 불러오기 ⟳", 15f, alpha = 0.7f).apply {
+                BtUi.text(c, msg + "\n눌러서 다시 불러오기 ⟳", 15f, alpha = 0.7f).apply {
                     setPadding(dp(18), dp(8), dp(18), dp(8))
                     setOnClickListener {
                         shownFor = accountKey(c)
@@ -567,8 +591,9 @@ class MusicFragment : BaseFragment() {
         val cacheKey = "$account:${YtMusic.country(c)}"
         val persisted = DriveMusicSync.recommendationCache(app, cacheKey)
         if (persisted != null) {
-            mixSeedCache = account to persisted.seeds
-            if (persisted.seeds.isNotEmpty()) showMixCards(mixBox, persisted.seeds)
+            val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) })
+            mixSeedCache = account to clean
+            if (clean.isNotEmpty()) showMixCards(mixBox, clean)
             if (persisted.sections.isNotEmpty() && System.currentTimeMillis() - persisted.updatedAt < 10 * 60_000) {
                 recCache = persisted.sections
                 recCacheKey = cacheKey
@@ -578,7 +603,8 @@ class MusicFragment : BaseFragment() {
             }
         }
         val cachedSeeds = mixSeedCache?.takeIf { it.first == account }?.second
-        if (!cachedSeeds.isNullOrEmpty()) showMixCards(mixBox, cachedSeeds)
+        // 저장해 둔 걸 이미 그렸으면 또 그리지 않음 ('나만의 믹스'가 잠깐 두 번 보였음)
+        if (persisted?.seeds.isNullOrEmpty() && !cachedSeeds.isNullOrEmpty()) showMixCards(mixBox, cachedSeeds)
         // Cache is account + region scoped so changing account never shows the previous user's cards.
         recCache?.takeIf { recCacheKey == cacheKey && System.currentTimeMillis() - recCacheAt < 10 * 60_000 }?.let { cached ->
             cached.forEach { s -> runCatching { box.addView(shelf(s)) } }
@@ -587,18 +613,55 @@ class MusicFragment : BaseFragment() {
         Thread {
             val api = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("로그인이 풀렸어요.")) }.getOrNull()
             val candidates = api?.let { ytApi ->
-                val liked = runCatching { ytApi.likedVideos(50) }.getOrDefault(emptyList())
-                val fromLists = playlists.sortedBy { it.id }.take(12).flatMap { playlist ->
-                    runCatching { ytApi.playlistFirst(playlist.id, 5) }.getOrDefault(emptyList())
+                val liked = runCatching { ytApi.likedVideos(100) }.getOrDefault(emptyList())
+                val fromLists = playlists.sortedBy { it.id }.take(20).flatMap { playlist ->
+                    runCatching { ytApi.playlistFirst(playlist.id, 8) }.getOrDefault(emptyList())
                 }
-                (liked + fromLists).distinctBy { it.id }.take(100)
+                // 최근에 들은 곡(이어 듣기·좋아요 표시한 곡)도 믹스 시작 곡 후보로
+                val recent = MusicResume.load(app)?.let { r -> r.songs.take(r.index + 1).reversed() }.orEmpty() + BtLikes.songs(app)
+                // 이 기기·다른 기기(Drive로 합친)에서 최근 본 영상 중 노래인 것도
+                val watched = runCatching {
+                    org.schabi.newpipe.NewPipeDatabase.getInstance(app).streamHistoryDAO().history.blockingFirst()
+                        .map { it.streamEntity }.filter { it.serviceId == 0 }.distinctBy { it.url }.take(80)
+                        .mapNotNull { e -> YtApi.videoIdFromUrl(e.url)?.let { YtApi.Video(it, e.title, e.uploader, e.thumbnailUrl) } }
+                }.getOrDefault(emptyList())
+                (recent + liked + fromLists + watched).distinctBy { it.id }.take(200)
             }.orEmpty()
             val musicIds = api?.let { ytApi ->
                 runCatching { ytApi.musicVideoIds(candidates.map { it.id }) }.getOrDefault(emptySet())
             }.orEmpty()
             val seeds = candidates.filter { it.id in musicIds || BtMix.looksLikeMusic(it.title, it.channel) }
                 .distinctBy { (BtLyrics.cleanArtist(it.channel) ?: it.id).lowercase() }
-                .take(6)
+                // 같은 노래를 다른 채널이 올린 것(커버·가사 영상)도 한 번만 ('APT. 믹스'가 여러 개 뜨던 것)
+                .filterNot { isJunk(it) }
+                .let { dedupeSongs(it) }
+                // 태블릿 가로에서도 옆으로 넘겨 볼 만큼 (예전 6개는 넓은 화면에서 반도 안 찼음)
+                .take(MIX_MAX)
+                .toMutableList()
+                .also { list ->
+                    // 들은 곡이 적어 가수가 몇 명 안 되면: 그 곡들의 유튜브 뮤직 '비슷한 곡'에서 다른 가수 곡으로 채움
+                    if (list.isNotEmpty() && list.size < MIX_MAX) {
+                        val artists = list.map { (BtLyrics.cleanArtist(it.channel) ?: it.id).lowercase() }.toHashSet()
+                        val songs = list.map { songKey(it.title) }.toHashSet()
+                        for (seed in list.take(4).toList()) {
+                            if (list.size >= MIX_MAX) break
+                            val rel = runCatching { YtMusic.related(app, seed.id) }.getOrDefault(emptyList())
+                            for (it in rel.flatMap { s -> s.items }) {
+                                if (list.size >= MIX_MAX) break
+                                val vid = it.videoId ?: continue
+                                // 공식 노래만 (노래방·가사·커버 영상이 'APT. 믹스'처럼 같은 곡으로 여러 개 생겼음)
+                                if (it.kind != YtMusic.Kind.SONG) continue
+                                if (JUNK.containsMatchIn(it.title)) continue
+                                val artist = it.subtitle.substringBefore(" • ").trim().ifBlank { null }
+                                val key = songKey(it.title)
+                                if (songs.any { k -> sameSongKey(k, key) }) continue
+                                if (!artists.add((BtLyrics.cleanArtist(artist) ?: vid).lowercase())) continue
+                                songs.add(songKey(it.title))
+                                list += YtApi.Video(vid, it.title, artist, it.thumb)
+                            }
+                        }
+                    }
+                }
             val cachedAccountSeeds = mixSeedCache?.takeIf { it.first == account }?.second
             val visibleSeeds = seeds.ifEmpty { cachedAccountSeeds.orEmpty() }
             val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
@@ -696,6 +759,26 @@ class MusicFragment : BaseFragment() {
      * 나만의 믹스: 믹스 하나 = 카드 하나 (유튜브 뮤직처럼). 시작 곡은 마지막에 들은 곡 · 좋아요 표시한 곡 ·
      * 최근 재생목록의 다른 가수 곡 (가수가 겹치지 않게 최대 6개). 누르면 그 곡에서 시작하는 믹스를 만들어 재생.
      */
+    /** 노래 이름만 남긴 비교용 글자 (가수·괄호·[MV] 등 뺌) */
+    private fun songKey(title: String) =
+        BtLyrics.cleanTitle(title.substringBefore(" | ")).lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "").take(24)
+
+    /** 'apt' 와 'rosébrunomarsapt' 처럼 한쪽이 다른 쪽을 품으면 같은 노래 */
+    private fun sameSongKey(a: String, b: String) =
+        a == b || (a.length >= 3 && b.length >= 3 && (a.contains(b) || b.contains(a)))
+
+    private fun isJunk(v: YtApi.Video) =
+        JUNK_HARD.containsMatchIn(v.title) || JUNK_HARD.containsMatchIn(v.channel.orEmpty())
+
+    /** 같은 노래(가사·방송·커버 영상)는 처음 것 하나만 */
+    private fun dedupeSongs(list: List<YtApi.Video>): List<YtApi.Video> {
+        val keys = ArrayList<String>()
+        return list.filter { v ->
+            val k = songKey(v.title)
+            if (keys.any { sameSongKey(it, k) }) false else keys.add(k)
+        }
+    }
+
     private fun showMixCards(box: LinearLayout, seeds: List<YtApi.Video>) {
         val c = requireContext()
         box.addView(BtUi.section(c, "나만의 믹스"))
@@ -902,6 +985,10 @@ class MusicFragment : BaseFragment() {
 
     companion object {
         private const val LIKED = "__liked__"
+        private const val MIX_MAX = 16
+        // 내가 들은 곡 중에선 노래방·속도 바꾼 영상만 뺌 (커버·가사 영상은 실제로 즐겨 듣는 경우가 많음)
+        private val JUNK_HARD = Regex("(?i)karaoke|노래방|sped ?up|slowed|nightcore|1 ?hour|1시간")
+        private val JUNK = Regex("(?i)karaoke|노래방|instrumental|inst\\.|lyrics?|가사|cover|커버|sped ?up|slowed|reverb|nightcore|1 ?hour|1시간|loop|반복")
         private var cachedMusicLists: Map<String, List<String>>? = null
         private var recCache: List<YtMusic.Section>? = null
         private var recCacheKey: String? = null

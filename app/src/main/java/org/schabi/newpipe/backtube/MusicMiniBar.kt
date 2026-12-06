@@ -79,27 +79,84 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
             val vid = YtApi.videoIdFromUrl(it.url) ?: return@clickable
             BtLikes.toggle(a, YtApi.Video(vid, it.title, it.uploader, it.thumbnails.lastOrNull()?.url))
             paintPlus(vid)
+            BtUi.haptic(plus, strong = BtLikes.isLiked(a, vid))
         }
-        // 누르기·위로 쓸기 = 음악 재생 화면, 아래로 쓸기 = 끄기
+        // 누르기·위로 쓸기 = 음악 재생 화면, 아래로 쓸기 = 끄기,
+        // 옆으로 밀기 = 이전·다음 곡 (스포티파이처럼 카드가 손가락을 따라오다 넘어감)
         var downY = 0f
         var downX = 0f
+        var axis = 0 // 0 = 아직 모름, 1 = 가로, 2 = 세로
+        var pastSkip = false
+        val slop = dp(8)
         card.setOnTouchListener { _, e ->
+            val dx = e.rawX - downX
+            val dy = e.rawY - downY
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = e.rawY; downX = e.rawX; true }
-                MotionEvent.ACTION_MOVE -> { card.translationY = (e.rawY - downY).coerceIn(-dp(30).toFloat(), dp(60).toFloat()); true }
-                MotionEvent.ACTION_UP -> {
-                    val dy = e.rawY - downY
-                    card.animate().translationY(0f).setDuration(120).start()
-                    when {
-                        dy > dp(40) -> closePlayer()
-                        dy < -dp(20) || (Math.abs(dy) < dp(10) && Math.abs(e.rawX - downX) < dp(10)) -> MusicNowPlaying.open(a)
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY; downX = e.rawX; axis = 0; pastSkip = false
+                    card.animate().cancel()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (axis == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                        axis = if (Math.abs(dx) > Math.abs(dy)) 1 else 2
+                        card.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (axis == 1) {
+                        // 손을 떼면 넘어가는 지점을 지날 때 '톡' (아이폰처럼 어디서 넘어가는지 손으로 알게)
+                        val over = Math.abs(dx) > card.width * 0.28f
+                        if (over != pastSkip) { pastSkip = over; if (over) BtUi.haptic(card) }
+                        card.translationX = dx
+                        card.alpha = 1f - (Math.abs(dx) / card.width.coerceAtLeast(1)).coerceIn(0f, 0.6f)
+                    } else if (axis == 2) {
+                        card.translationY = dy.coerceIn(-dp(30).toFloat(), dp(60).toFloat())
                     }
                     true
                 }
-                MotionEvent.ACTION_CANCEL -> { card.animate().translationY(0f).setDuration(120).start(); true }
+                MotionEvent.ACTION_UP -> {
+                    when {
+                        axis == 1 && Math.abs(dx) > card.width * 0.28f -> skip(if (dx < 0) +1 else -1)
+                        axis == 1 -> card.animate().translationX(0f).alpha(1f).setDuration(180)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                        else -> {
+                            card.animate().translationY(0f).setDuration(120).start()
+                            when {
+                                dy > dp(40) -> closePlayer()
+                                dy < -dp(20) || (Math.abs(dy) < dp(10) && Math.abs(dx) < dp(10)) -> MusicNowPlaying.open(a)
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    card.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(150).start(); true
+                }
                 else -> true
             }
         }
+    }
+
+    /** dir = +1 다음 곡, -1 이전 곡. 카드가 밀린 쪽으로 빠지고 새 곡이 반대쪽에서 들어옴. */
+    private fun skip(dir: Int) {
+        val p = PlayerHolder.getInstance().playerOrNull
+        val q = p?.playQueue
+        val w = card.width.toFloat().coerceAtLeast(1f)
+        val canMove = q != null && (if (dir > 0) q.index < q.size() - 1 else q.index > 0)
+        if (!canMove) {
+            // 더 갈 곳이 없으면 제자리로 (살짝 튕김)
+            card.animate().translationX(0f).alpha(1f).setDuration(220)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+            return
+        }
+        card.animate().translationX(-dir * w).alpha(0f).setDuration(140)
+            .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
+                // 음악은 곡을 넘기면 늘 처음부터
+                q!!.offsetIndex(dir)
+                main.postDelayed({ tick() }, 30)
+                card.translationX = dir * w * 0.35f
+                card.animate().translationX(0f).alpha(1f).setDuration(220)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }.start()
     }
 
     private fun closePlayer() {

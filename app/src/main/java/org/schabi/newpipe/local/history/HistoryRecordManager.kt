@@ -40,6 +40,7 @@ import org.schabi.newpipe.player.playqueue.PlayQueueItem
 import org.schabi.newpipe.util.ExtractorHelper
 
 class HistoryRecordManager(context: Context) {
+    private val appContext = context.applicationContext
 
     private val database = NewPipeDatabase.getInstance(context)
     private val streamTable = database.streamDAO()
@@ -123,7 +124,7 @@ class HistoryRecordManager(context: Context) {
 
         val currentTime = OffsetDateTime.now(ZoneOffset.UTC)
         return rxMaybe(Dispatchers.IO) {
-            database.withWriteTransaction {
+            val result = database.withWriteTransaction {
                 val streamId = streamTable.upsert(StreamEntity(info))
                 val latestEntry = streamHistoryTable.getLatestEntry(streamId)
 
@@ -137,6 +138,9 @@ class HistoryRecordManager(context: Context) {
                     streamHistoryTable.insert(StreamHistoryEntity(streamId, currentTime, 1))
                 }
             }
+            // 귤튜브: 같은 계정의 다른 기기와 시청 기록 맞추기 (Drive)
+            org.schabi.newpipe.backtube.DriveMusicSync.markDirtyFromAnyThread(appContext)
+            result
         }
     }
 

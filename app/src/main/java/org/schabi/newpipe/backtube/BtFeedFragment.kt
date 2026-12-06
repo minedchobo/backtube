@@ -66,13 +66,32 @@ class BtFeedFragment : Fragment() {
         ad.setItemViewMode(mode)
         val rv = RecyclerView(c).apply {
             layoutManager = if (wideGrid) {
-                val span = maxOf(2, resources.configuration.screenWidthDp / 300)
+                // 유튜브 태블릿처럼 큰 카드 최대 3칸 (예전엔 작은 줄 4칸이라 영상만 빽빽했음)
+                val span = gridSpan(resources.configuration.screenWidthDp)
                 GridLayoutManager(c, span).also { it.spanSizeLookup = ad.getSpanSizeLookup(span) }
             } else LinearLayoutManager(c)
             this.adapter = ad
             clipToPadding = false
+            // 큰 카드 사이 여백 (유튜브 태블릿처럼 칸마다 띄움)
+            if (wideGrid) {
+                val g = BtUi.dp(c, 8)
+                setPadding(g, 0, g, 0)
+                addItemDecoration(object : RecyclerView.ItemDecoration() {
+                    override fun getItemOffsets(o: android.graphics.Rect, v: View, p: RecyclerView, st: RecyclerView.State) {
+                        o.set(g, g, g, g)
+                    }
+                })
+            }
         }
         list = rv
+        // 끝까지 내리면 더 불러오기 (태블릿 가로에서 금방 끝에 닿았음)
+        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0) return
+                val lm = r.layoutManager as? LinearLayoutManager ?: return
+                if (lm.findLastVisibleItemPosition() >= (r.adapter?.itemCount ?: 0) - 8) loadMore()
+            }
+        })
         ad.setOnStreamSelectedListener(object : OnClickGesture<StreamInfoItem> {
             override fun held(selectedItem: StreamInfoItem) {
                 BtVideoMenu.show(this@BtFeedFragment, selectedItem) { lastItems?.let { show(it) } }
@@ -90,7 +109,12 @@ class BtFeedFragment : Fragment() {
             gravity = Gravity.CENTER
             setPadding(BtUi.dp(c, 24), BtUi.dp(c, 40), BtUi.dp(c, 24), 0)
         }
+        msg?.visibility = View.GONE
         frame.addView(msg, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        // 처음 불러오는 동안: '불러오는 중…' 글자 대신 카드 모양 틀
+        val sk = BtUi.skeleton(c, if (wideGrid) gridSpan(resources.configuration.screenWidthDp) else 1, rows = if (wideGrid) 3 else 3)
+        skel = sk
+        frame.addView(sk, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         val sw = SwipeRefreshLayout(c).apply {
             setColorSchemeColors(BtUi.ACCENT)
             addView(frame)
@@ -115,7 +139,7 @@ class BtFeedFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        adapter = null; swipe = null; msg = null
+        adapter = null; swipe = null; msg = null; skel = null
     }
 
     /** quiet = 저장해 둔 목록을 보여 주는 중 (새 목록은 맨 위를 보고 있을 때만 바꿔 끼움) */
@@ -124,7 +148,7 @@ class BtFeedFragment : Fragment() {
         loading = true
         val k = kind
         val app = requireContext().applicationContext
-        if (!force && !quiet) msg?.visibility = View.VISIBLE
+        if (!force && !quiet && (adapter?.itemsList?.isEmpty() != false)) skel?.visibility = View.VISIBLE
         // 일부라도 먼저 오면 바로 보여 줌 (기본 탭: 영상 여러 개를 동시에 받음)
         val partial: (List<InfoItem>) -> Unit = { items ->
             main.post { if (adapter != null && !quiet && items.isNotEmpty()) show(items) }
@@ -149,6 +173,7 @@ class BtFeedFragment : Fragment() {
                     if (!quiet || (atTop() && System.currentTimeMillis() - savedShownAt < 2_000)) show(items)
                 }.onFailure {
                     if (quiet) return@onFailure
+                    skel?.visibility = View.GONE
                     msg?.visibility = View.VISIBLE
                     msg?.text = "불러오지 못했어요. 아래로 당겨 다시 시도해 주세요.\n(${BtErrors.friendly(it.message)})"
                 }
@@ -157,14 +182,48 @@ class BtFeedFragment : Fragment() {
     }
 
     private var savedShownAt = 0L
+    private var skel: View? = null
     private var list: RecyclerView? = null
     private fun atTop() = list?.canScrollVertically(-1) != true
 
     private var lastItems: List<InfoItem>? = null
+    private var loadingMore = false
+    private val usedSeeds = HashSet<String>()
+
+    /** 지금 보이는 영상들(과 최근 본 영상)의 '이어지는 영상'을 더 받아 아래에 붙임. */
+    private fun loadMore() {
+        if (loadingMore || loading) return
+        val shown = lastItems ?: return
+        if (shown.isEmpty()) return
+        loadingMore = true
+        val app = requireContext().applicationContext
+        val shownUrls = shown.map { it.url }.toHashSet()
+        val seeds = ArrayList<String>()
+        if (kind == KIND_BASIC) seeds += recentUrls(app, 30)
+        seeds += shown.filterIsInstance<StreamInfoItem>().map { it.url }
+        val pick = seeds.filter { usedSeeds.add(it) }.take(4)
+        if (pick.isEmpty()) { loadingMore = false; return }
+        Thread {
+            val lists = pick.map { u -> pool.submit<List<StreamInfoItem>?> { runCatching { related(u) }.getOrNull() } }
+                .mapNotNull { runCatching { it.get(20, TimeUnit.SECONDS) }.getOrNull() }
+                .map { l -> l.filter { it.url !in shownUrls }.shuffled() }.filter { it.isNotEmpty() }
+            val more = interleave(lists, limit = 60)
+            main.post {
+                loadingMore = false
+                val ad = adapter ?: return@post
+                val c = context ?: return@post
+                if (more.isEmpty()) return@post
+                val visible = more.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
+                lastItems = shown + more
+                ad.addInfoItemList(visible)
+            }
+        }.start()
+    }
 
     private fun show(all: List<InfoItem>) {
         val ad = adapter ?: return
         lastItems = all
+        usedSeeds.clear()
         val c = context ?: return
         // '관심 없음' 영상 · '채널 추천 안함' 채널은 빼고
         val visible = all.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
@@ -180,6 +239,7 @@ class BtFeedFragment : Fragment() {
         items += wait
         ad.clearStreamItemList()
         ad.addInfoItemList(items)
+        skel?.visibility = View.GONE
         msg?.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         if (items.isEmpty()) msg?.text = "보여 줄 영상이 없어요. 아래로 당겨 새로고침해 보세요."
     }
@@ -217,6 +277,14 @@ class BtFeedFragment : Fragment() {
         }
 
         private val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+
+        /** 칸 수: 넓은 태블릿 가로 3, 그보다 좁으면 2 (유튜브 앱과 같게) */
+        fun gridSpan(widthDp: Int) = if (widthDp >= 1000) 3 else 2
+
+        private fun recentUrls(app: android.content.Context, n: Int): List<String> = runCatching {
+            NewPipeDatabase.getInstance(app).streamHistoryDAO().history.blockingFirst()
+                .map { it.streamEntity }.filter { it.serviceId == 0 }.map { it.url }.distinct().take(n)
+        }.getOrDefault(emptyList())
 
         /** 영상의 '이어지는 영상'만 가볍게 (재생 주소 풀기 같은 무거운 일은 안 함) */
         private val titlePool = java.util.concurrent.Executors.newFixedThreadPool(6)

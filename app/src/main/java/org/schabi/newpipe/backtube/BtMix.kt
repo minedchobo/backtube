@@ -38,7 +38,7 @@ object BtMix {
                 if (list.size < 2) {
                     // 노래가 아닌 영상(강의·토크 등)은 믹스가 안 만들어짐 → 그 영상만 소리로 이어서 (예전엔 실패만 알림)
                     Toast.makeText(a, "비슷한 곡을 찾지 못해 이 영상만 음악으로 들려줄게요", Toast.LENGTH_SHORT).show()
-                    MusicResume.play(a, "single:$seedId", BtLyrics.cleanTitle(title).take(24), thumb,
+                    MusicResume.play(a, MusicResume.SINGLE_PREFIX + seedId, BtLyrics.cleanTitle(title).take(24), thumb,
                         listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, startMs = startMs)
                     return@post
                 }
@@ -55,12 +55,13 @@ object BtMix {
         val official = runCatching { YtMusic.automix(c, seedId) }.getOrDefault(emptyList())
             .mapNotNull { it.videoId?.let { id -> YtApi.Video(id, it.title, it.subtitle.substringBefore(" • ").ifBlank { null }, it.thumb) } }
         if (official.size >= 10) {
-            return listOf(seed) + official.filter { it.id != seedId }.take(49)
+            return listOf(seed) + sameSongOnce(seed, official.filter { it.id != seedId }).take(49)
         }
         // 1-2) 유튜브 뮤직이 안 되는 곳(프리미엄 아님): 유튜브가 무료로 주는 '믹스' 재생목록(RD…) 그대로
         val ytMix = runCatching { youtubeMix(seedId) }.getOrDefault(emptyList()).filter { it.id != seedId && !isMeme(it) }
+            .distinctBy { it.id }.let { sameSongOnce(seed, it) }
         if (ytMix.size >= 10) {
-            return listOf(seed) + ytMix.distinctBy { it.id }.take(49)
+            return listOf(seed) + ytMix.take(49)
         }
         // 2) 흉내 내기 — 네 갈래를 동시에
         val fRelated = pool.submit<List<YtApi.Video>> { ytmRelated(c, seedId) }
@@ -162,6 +163,20 @@ object BtMix {
         return items.filterIsInstance<StreamInfoItem>().mapNotNull { s ->
             val vid = YtApi.videoIdFromUrl(s.url) ?: return@mapNotNull null
             YtApi.Video(vid, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
+        }
+    }
+
+    /** 같은 노래 다른 버전(라이브·가사·방송)은 빼기 — 'APT.' 다음에 'APT. (Live)'가 바로 나오던 것 */
+    private fun sameSongOnce(seed: YtApi.Video, list: List<YtApi.Video>): List<YtApi.Video> {
+        fun k(v: YtApi.Video) = BtLyrics.cleanTitle(v.title.substringBefore(" | ")).lowercase()
+            .replace(Regex("(?i)\\blive\\b|라이브|ver\\.?|version|remix|edit"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]"), "").take(24)
+        val keys = arrayListOf(k(seed))
+        return list.filter { v ->
+            val key = k(v)
+            val dup = keys.any { it == key || (it.length >= 3 && key.length >= 3 && (it.contains(key) || key.contains(it))) }
+            if (!dup) keys += key
+            !dup
         }
     }
 

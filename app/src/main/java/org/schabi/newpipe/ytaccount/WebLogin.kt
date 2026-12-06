@@ -29,7 +29,7 @@ object WebLogin {
     const val REDIRECT = "$SCHEME:/oauth2redirect"
     private const val SCOPE = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl"
 
-    /** Drive 동기화를 켤 때만 더 묻는 권한 (일반 로그인 동의 화면은 예전과 같게) */
+    /** 로그인 때 유튜브 권한과 함께 묻는 Drive(앱 전용 저장 공간) 권한 — 기기 간 음악·시청 기록 맞추기용 */
     private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     private const val PREFS = "yt_web_login"
 
@@ -44,7 +44,7 @@ object WebLogin {
     fun hasScope(c: Context, scope: String) = prefs(c).getString("scope", null)?.split(' ')?.contains(scope) == true
 
     /** 브라우저 탭으로 구글 로그인 시작 (계정 고르기 → 채널 고르기 → 허용). */
-    fun start(a: Activity, withDrive: Boolean = false) {
+    fun start(a: Activity, withDrive: Boolean = true) {
         val verifier = randomString(64)
         val state = randomString(24)
         prefs(a).edit().putString("verifier", verifier).putString("state", state).apply()
@@ -108,11 +108,33 @@ object WebLogin {
         return json.getString("access_token")
     }
 
-    /** 로그아웃·채널 바꾸기: 구글에 준 허락을 지우고 저장한 토큰도 지움. (백그라운드 스레드) */
+    /**
+     * 로그아웃·채널 바꾸기: 이 기기에 저장한 토큰만 지움.
+     * (예전엔 구글에 준 허락 자체를 취소(revoke)해서, 같은 계정으로 로그인한 다른 기기까지
+     *  토큰이 무효가 되어 'HTTP 401 Request had invalid authentication credentials' 가 났음)
+     */
     fun revokeAndClear(c: Context) {
-        val refresh = prefs(c).getString("refresh", null)
-        if (refresh != null) runCatching { YtApi.revoke(refresh) }
         prefs(c).edit().clear().apply()
+    }
+
+    /** 허락한 권한을 아직 모르면(옛 로그인) 토큰을 한 번 새로 받아 확인. (백그라운드 스레드) */
+    fun hasScopeBlocking(c: Context, scope: String): Boolean {
+        if (prefs(c).getString("scope", null) == null && hasLogin(c)) {
+            invalidateAccess(c)
+            runCatching { accessTokenBlocking(c) }
+        }
+        return hasScope(c, scope)
+    }
+
+    /** refresh token 이 무효 (다른 기기에서 허락을 취소·구글 계정 보안 변경 등) */
+    class Expired : IllegalStateException("로그인이 만료됐어요. 보관함 → 계정에서 다시 로그인해 주세요.")
+
+    /** 웹 로그인 정보만 지움 (휴대폰 계정 로그인으로 바꿀 때). */
+    fun clear(c: Context) = prefs(c).edit().clear().apply()
+
+    /** 저장한 access token 을 버림 (다음 요청 때 refresh token 으로 새로 받음). */
+    fun invalidateAccess(c: Context) {
+        prefs(c).edit().remove("access").putLong("expiry", 0).apply()
     }
 
     private fun save(c: Context, json: JSONObject, refresh: String) {
@@ -134,9 +156,7 @@ object WebLogin {
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (!it.isSuccessful) {
                 val err = json.optString("error")
-                if (err == "invalid_grant") {
-                    throw IllegalStateException("로그인이 만료됐어요. 보관함 → 계정에서 다시 로그인해 주세요.")
-                }
+                if (err == "invalid_grant") throw Expired()
                 throw IllegalStateException("로그인 서버 오류 (${it.code} $err)")
             }
             return json

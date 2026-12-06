@@ -171,6 +171,18 @@ class AccountActivity : AppCompatActivity() {
         setContentView(BtUi.withTopBar(c, "유튜브 계정", ScrollView(c).apply { addView(root) }))
         refresh()
         handleWebResult(intent)
+        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_GRANT_DRIVE, false) == true) grantDrive()
+    }
+
+    /** 업데이트 뒤 Drive 권한 추가: 지금 로그인한 방식 그대로 권한만 더 받음. */
+    private fun grantDrive() {
+        if (!YtAccount.isLoggedIn(this)) return
+        if (WebLogin.hasLogin(this)) {
+            setBusy(true, "구글 로그인 화면에서 Drive 권한을 허용해 주세요…")
+            WebLogin.start(this, withDrive = true)
+        } else {
+            loginNative()
+        }
     }
 
     private fun refresh(message: String? = null) {
@@ -210,7 +222,8 @@ class AccountActivity : AppCompatActivity() {
                     "계정을 고르세요. 채널이 여러 개면 '채널 선택'에서 쓸 채널을 누르세요."
                 },
                 "'Google에서 확인하지 않은 앱'이 나오면 [고급] → 맨 아래 [귤튜브(으)로 이동]을 누르세요. 개인이 만든 앱이라 나오는 안내예요.",
-                "권한 화면에서 [모두 선택]에 체크하고 [계속]을 누르면 앱으로 돌아와요. (체크 안 하면 구독·댓글이 안 돼요)"
+                "권한 화면에서 [모두 선택]에 체크하고 아래로 내려 [계속]을 누르세요. (체크 안 하면 구독·댓글·기기 간 이어 보기가 안 돼요)",
+                "'연결 앱'을 고르라고 나오면 [귤튜브] → [한 번만]을 누르면 앱으로 돌아와요."
             ),
             "로그인하기"
         ) {
@@ -233,7 +246,7 @@ class AccountActivity : AppCompatActivity() {
             "연결됨 · 누르면 지금 맞추기"
         } else {
             org.schabi.newpipe.backtube.DriveMusicSync.lastError(c)?.let { "연결 안 됨 · $it" }
-                ?: "꺼짐 · 다른 기기와 믹스·이어 듣기 맞추기"
+                ?: "꺼짐 · 다른 기기와 믹스·이어 듣기·시청 기록 맞추기"
         }
         return BtUi.navRow(
             c,
@@ -242,24 +255,29 @@ class AccountActivity : AppCompatActivity() {
             driveSub
         ) {
             if (busy) return@navRow
-            if (org.schabi.newpipe.backtube.DriveMusicSync.isConnected(c)) {
-                setBusy(true, "동기화하는 중…")
-                org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) { restored ->
-                    val ok = org.schabi.newpipe.backtube.DriveMusicSync.isConnected(applicationContext) &&
-                        org.schabi.newpipe.backtube.DriveMusicSync.lastError(applicationContext) == null
-                    setBusy(
+            // 먼저 바로 맞춰 봄 (권한이 이미 있으면 그걸로 끝). 권한이 없을 때만 구글 로그인 화면으로
+            setBusy(true, "동기화하는 중…")
+            org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) { restored ->
+                val app = applicationContext
+                val connected = org.schabi.newpipe.backtube.DriveMusicSync.isConnected(app)
+                val err = org.schabi.newpipe.backtube.DriveMusicSync.lastError(app)
+                if (!isDestroyed) refreshDriveRow()
+                when {
+                    connected && err == null -> setBusy(
                         false,
-                        if (!ok) {
-                            "동기화 실패: ${org.schabi.newpipe.backtube.DriveMusicSync.lastError(applicationContext)}"
-                        } else if (restored) {
-                            "다른 기기의 음악 상태를 가져왔어요."
-                        } else {
-                            "동기화했어요."
-                        }
+                        if (restored) "다른 기기의 음악·시청 기록을 가져왔어요." else "동기화했어요."
                     )
-                    if (!isDestroyed) refreshDriveRow()
+                    err != null -> setBusy(false, "동기화 실패: $err")
+                    else -> { setBusy(false); askDriveGrant() }
                 }
-            } else {
+            }
+        }
+    }
+
+    private fun askDriveGrant() {
+        val c = this
+        run {
+            run {
                 BtUi.guideDialog(
                     this,
                     "Drive 동기화 권한",
@@ -327,7 +345,7 @@ class AccountActivity : AppCompatActivity() {
     /** 빠른 로그인: 기기에 등록된 구글 계정 선택 (비밀번호 입력 없음, 브랜드 채널 선택 불가). */
     private fun loginNative() {
         setBusy(true, "로그인 중…")
-        Identity.getAuthorizationClient(this).authorize(YtAccount.request())
+        Identity.getAuthorizationClient(this).authorize(YtAccount.loginRequest())
             .addOnSuccessListener { r ->
                 val pi = r.pendingIntent
                 if (r.hasResolution() && pi != null) {
@@ -404,9 +422,9 @@ class AccountActivity : AppCompatActivity() {
                 if (WebLogin.hasLogin(applicationContext)) {
                     WebLogin.revokeAndClear(applicationContext)
                 } else {
+                    // 구글 허락은 취소(revoke)하지 않음 — 다른 기기의 로그인까지 풀리기 때문. 이 기기 토큰만 지움
                     val token = YtAccount.tokenBlocking(applicationContext)
                     if (token != null) {
-                        runCatching { YtApi.revoke(token) }
                         runCatching { GoogleAuthUtil.clearToken(applicationContext, token) }
                     }
                 }
@@ -428,13 +446,20 @@ class AccountActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_WEB_RESULT = "web_login_result"
+        const val EXTRA_GRANT_DRIVE = "grant_drive"
 
         fun errorText(e: Throwable): String {
             val cause = if (e is java.util.concurrent.ExecutionException) e.cause ?: e else e
             if (cause is ApiException && cause.statusCode == 10) {
                 return "구글 로그인 설정이 아직 안 됐어요. (코드 10)"
             }
-            return "문제가 생겼어요: " + (cause.message ?: cause.javaClass.simpleName)
+            val m = cause.message.orEmpty()
+            if (m.contains("HTTP 401") || m.contains("invalid authentication", true)) {
+                return "로그인이 풀렸어요. 보관함 → 계정에서 다시 로그인해 주세요."
+            }
+            if (m.startsWith("로그인이")) return m
+            if (cause is java.io.IOException && !m.startsWith("HTTP")) return "인터넷 연결을 확인해 주세요."
+            return "문제가 생겼어요: " + (m.ifEmpty { cause.javaClass.simpleName })
         }
 
         fun open(activity: android.app.Activity) {

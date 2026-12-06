@@ -46,9 +46,11 @@ class HomeFragment : BaseFragment() {
         val all = kioskList.availableKiosks.toList()
         val game = all.firstOrNull { it.lowercase().contains("gaming") }
         val pod = all.firstOrNull { it.lowercase().contains("podcast") }
-        val kiosks = listOfNotNull(BtFeedFragment.KIND_BASIC, BtFeedFragment.KIND_MUSIC, game, BtFeedFragment.KIND_NEWS, pod)
+        // 예전 ≡ 메뉴의 '라이브'도 칩으로
+        val live = all.firstOrNull { it.lowercase().contains("live") }
+        val kiosks = listOfNotNull(BtFeedFragment.KIND_BASIC, BtFeedFragment.KIND_MUSIC, game, BtFeedFragment.KIND_NEWS, pod, live)
         val names = mapOf(BtFeedFragment.KIND_BASIC to "기본", BtFeedFragment.KIND_MUSIC to "음악",
-            BtFeedFragment.KIND_NEWS to "뉴스", game to "게임", pod to "팟캐스트")
+            BtFeedFragment.KIND_NEWS to "뉴스", game to "게임", pod to "팟캐스트", live to "라이브")
         if (selectedKiosk == null || selectedKiosk !in kiosks) selectedKiosk = kiosks.first()
 
         val pad = (8 * resources.displayMetrics.density).toInt()

@@ -1716,6 +1716,11 @@ public final class Player implements PlaybackListener, Listener {
         final boolean removeThumbnailBeforeSync = currentItem == null
                 || currentItem.getServiceId() != item.getServiceId()
                 || !currentItem.getUrl().equals(item.getUrl());
+        // 귤튜브: 음악은 다른 곡으로 넘어가면(되돌아온 곡 포함) 늘 처음부터 — 노래/동영상 전환 때 남은
+        // 위치 기억(recovery)이 있으면 예전 곡으로 돌아왔을 때 중간부터 나왔음
+        final boolean musicSongChanged =
+                playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue
+                && currentItem != null && !currentItem.getUrl().equals(item.getUrl());
 
         currentItem = item;
 
@@ -1751,10 +1756,14 @@ public final class Player implements PlaybackListener, Listener {
             }
 
             // sync the player index with the queue index, and seek to the correct position
-            if (item.getRecoveryPosition() != PlayQueueItem.RECOVERY_UNSET) {
+            if (item.getRecoveryPosition() != PlayQueueItem.RECOVERY_UNSET
+                    && !musicSongChanged) {
                 simpleExoPlayer.seekTo(playQueueIndex, item.getRecoveryPosition());
                 playQueue.unsetRecovery(playQueueIndex);
             } else {
+                if (musicSongChanged) {
+                    playQueue.unsetRecovery(playQueueIndex);
+                }
                 simpleExoPlayer.seekToDefaultPosition(playQueueIndex);
             }
         }

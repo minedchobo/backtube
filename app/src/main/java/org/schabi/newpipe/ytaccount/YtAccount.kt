@@ -63,6 +63,9 @@ object YtAccount {
         .setRequestedScopes(listOf(Scope(SCOPE), Scope("https://www.googleapis.com/auth/youtube.force-ssl")))
         .build()
 
+    /** 로그인할 때 묻는 권한 = 유튜브 + Drive(앱 전용) 한 번에. */
+    fun loginRequest(): AuthorizationRequest = driveRequest()
+
     private fun driveRequest(): AuthorizationRequest = AuthorizationRequest.builder()
         .setRequestedScopes(
             listOf(
@@ -79,7 +82,7 @@ object YtAccount {
     fun driveTokenBlocking(c: Context): String? {
         if (!isLoggedIn(c)) return null
         if (WebLogin.hasLogin(c)) {
-            return if (WebLogin.hasScope(c, DriveMusicSync.SCOPE)) WebLogin.accessTokenBlocking(c) else null
+            return if (WebLogin.hasScopeBlocking(c, DriveMusicSync.SCOPE)) WebLogin.accessTokenBlocking(c) else null
         }
         val r = runCatching {
             Tasks.await(
@@ -91,11 +94,35 @@ object YtAccount {
         return if (r.hasResolution()) null else r.accessToken
     }
 
+    @Volatile private var appCtx: Context? = null
+    @Volatile private var lastToken: String? = null
+
+    /** 401 을 받았을 때: 저장해 둔 access token 을 버리고 새로 받음. (백그라운드 스레드) */
+    fun refreshTokenBlocking(): String? {
+        val c = appCtx ?: return null
+        if (WebLogin.hasLogin(c)) WebLogin.invalidateAccess(c)
+        else lastToken?.let { t -> runCatching { com.google.android.gms.auth.GoogleAuthUtil.clearToken(c, t) } }
+        return tokenBlocking(c)
+    }
+
     /** 백그라운드 스레드에서만 호출. 이미 허락받은 경우 화면 없이 새 토큰을 받는다. */
-    fun tokenBlocking(c: Context): String? {
+    fun tokenBlocking(c: Context): String? = tokenBlockingInner(c).also { lastToken = it }
+
+    private fun tokenBlockingInner(c: Context): String? {
+        appCtx = c.applicationContext
         if (!isLoggedIn(c)) return null
         // 웹 로그인(채널 선택 가능)으로 들어왔으면 그 토큰
-        if (WebLogin.hasLogin(c)) return WebLogin.accessTokenBlocking(c)
+        if (WebLogin.hasLogin(c)) {
+            try {
+                return WebLogin.accessTokenBlocking(c)
+            } catch (e: WebLogin.Expired) {
+                // 유튜브 앱처럼 휴대폰에 등록된 구글 계정으로 조용히 다시 이어 붙임 (같은 채널일 때만)
+                val t = silentDeviceToken(c) ?: throw e
+                Log.i(TAG, "web login expired → switched to device account (same channel)")
+                WebLogin.clear(c)
+                return t
+            }
+        }
         val r = Tasks.await(
             Identity.getAuthorizationClient(c.applicationContext).authorize(request()),
             20,
@@ -103,6 +130,23 @@ object YtAccount {
         )
         return if (r.hasResolution()) null else r.accessToken
     }
+
+    /** 휴대폰 계정으로 화면 없이 받은 토큰. 지금 연결된 채널과 같을 때만 (브랜드 채널이면 다르니 안 씀). */
+    @Volatile private var inSilent = false
+
+    private fun silentDeviceToken(c: Context): String? = if (inSilent) null else runCatching {
+        inSilent = true
+        val r = Tasks.await(
+            Identity.getAuthorizationClient(c.applicationContext).authorize(request()),
+            20, TimeUnit.SECONDS
+        )
+        val t = if (r.hasResolution()) null else r.accessToken
+        if (t == null) return@runCatching null
+        val api = YtApi(t)
+        api.myChannel()
+        val want = channelId(c)
+        if (want != null && api.lastChannelId != want) null else t
+    }.getOrNull().also { inSilent = false }
 
     /** 계정 구독 → 앱 구독 목록에 없는 것만 추가. 추가한 개수 반환. (백그라운드 스레드) */
     fun importSubscriptions(c: Context, api: YtApi): Int {

@@ -255,6 +255,8 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
 
         tabLayout.setLayoutParams(tabParams);
         viewPager.setLayoutParams(pagerParams);
+        // 귤튜브: 아래 탭이면 밀어서 탭 넘기기 끔 (눌러서만)
+        binding.pager.setSwipeEnabled(!bottom);
 
         // change the background and icon color of the tab layout:
         // service-colored at the top, app-background-colored at the bottom
@@ -286,6 +288,13 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
             Log.d(TAG, "onTabSelected() called with: selectedTab = [" + selectedTab + "]");
         }
         updateTitleForTab(selectedTab.getPosition());
+        // 귤튜브: 탭을 누르면 중간 탭들을 미끄러져 지나가지 않고 바로, 살짝 페이드로 (아이폰처럼)
+        if (binding != null && mainTabsPositionBottom
+                && binding.pager.getCurrentItem() != selectedTab.getPosition()) {
+            binding.pager.setCurrentItem(selectedTab.getPosition(), false);
+            binding.pager.setAlpha(0.55f);
+            binding.pager.animate().alpha(1f).setDuration(160).start();
+        }
     }
 
     @Override
@@ -297,6 +306,20 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
             Log.d(TAG, "onTabReselected() called with: tab = [" + tab + "]");
         }
         updateTitleForTab(tab.getPosition());
+        // 귤튜브: 보고 있는 탭을 한 번 더 누르면 맨 위로 부드럽게 (아이폰·유튜브처럼)
+        if (binding != null) {
+            final ViewPager vp = binding.pager;
+            for (int i = 0; i < vp.getChildCount(); i++) {
+                final View child = vp.getChildAt(i);
+                if (child.getLeft() == vp.getScrollX()) {
+                    if (org.schabi.newpipe.backtube.BtUi.INSTANCE.scrollToTop(child)) {
+                        tab.view.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     public static final class SelectedTabsPagerAdapter

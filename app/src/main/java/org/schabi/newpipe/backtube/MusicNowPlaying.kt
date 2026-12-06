@@ -107,6 +107,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     private var lyricScroll: ScrollView? = null
     private var lyricFor: String? = null
     private var lastLyricIdx = -1
+    private val LYRIC_NEXT = 0x66FFFFFF
+    private val LYRIC_PAST = 0xB3FFFFFF.toInt()
     private var queueList: RecyclerView? = null
     private var lyricsBox: FrameLayout? = null
     private var relatedBox: FrameLayout? = null
@@ -460,8 +462,17 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 main.post { if (videoId() == vid) { liked = r == "like"; paintLike() } }
             }.start()
         }
-        // 열려 있는 아래 창도 새 곡으로
-        if (sheet != null) showTab(sheetTab)
+        // 열려 있는 아래 창도 새 곡으로. 재생목록 탭은 다시 만들지 않고 표시만 바꿈
+        // (예전엔 목록을 새로 그리며 고른 곡을 맨 위로 '뚝' 끌어올렸음 → 제자리에서 부드럽게)
+        val ql = queueList
+        if (sheet != null && sheetTab == 0 && ql != null && !editMode) {
+            ql.adapter?.notifyDataSetChanged()
+            val lm = ql.layoutManager as? LinearLayoutManager
+            val cur = q.index
+            if (lm != null && (cur < lm.findFirstCompletelyVisibleItemPosition() || cur > lm.findLastCompletelyVisibleItemPosition())) {
+                ql.smoothScrollToPosition(cur)
+            }
+        } else if (sheet != null) showTab(sheetTab)
         fillLyricsCard(); fillRelatedCard()
     }
 
@@ -848,8 +859,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             }
             override fun getSwipeDirs(r: RecyclerView, vh: RecyclerView.ViewHolder): Int =
                 if (editMode || vh.bindingAdapterPosition == q?.index) 0 else super.getSwipeDirs(r, vh)
-            // 실수로 빠지지 않게: 폭의 70% 이상 밀어야 하고, 빠르게 튕긴 것만으로는 안 빠짐
-            override fun getSwipeThreshold(vh: RecyclerView.ViewHolder) = 0.7f
+            // 실수로 빠지지 않게: 폭의 절반 이상 밀어야 하고, 빠르게 튕긴 것만으로는 안 빠짐
+            override fun getSwipeThreshold(vh: RecyclerView.ViewHolder) = 0.5f
             override fun getSwipeEscapeVelocity(defaultValue: Float) = defaultValue * 12f
             override fun getSwipeVelocityThreshold(defaultValue: Float) = defaultValue * 0.3f
             override fun onSwiped(vh: RecyclerView.ViewHolder, dir: Int) {
@@ -864,9 +875,18 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     rv.post { rv.adapter?.notifyDataSetChanged() }
                     return
                 }
+                val removed = qq.getItem(pos)
                 qq.remove(pos)
                 // 여러 개 빼도 빈 칸이 남지 않게 목록 전체를 다시 그림
                 rv.post { rv.adapter?.notifyDataSetChanged() }
+                // 실수로 밀었을 때 바로 되돌리기 (원래 자리로)
+                if (removed != null) BtUi.undoBar(a, "목록에서 뺐어요") {
+                    val cur = q ?: return@undoBar
+                    cur.append(listOf(removed))
+                    val last = cur.size() - 1
+                    if (pos < last) cur.move(last, pos)
+                    rv.post { rv.adapter?.notifyDataSetChanged() }
+                }
             }
             override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
                 super.clearView(r, vh); r.post { r.adapter?.notifyDataSetChanged() }
@@ -947,9 +967,20 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             }
             lyric = l
             lyricViews = l.lines.map { line ->
-                BtUi.text(a, line.text.ifBlank { " " }, if (l.synced) 22f else 18f, bold = l.synced).apply {
-                    setTextColor(if (l.synced) 0x66FFFFFF else 0xDDFFFFFF.toInt()); setPadding(0, dp(if (l.synced) 10 else 4), 0, dp(if (l.synced) 10 else 4))
-                    if (l.synced && line.ms >= 0) BtUi.clickable(this) { player()?.seekTo(line.ms) }
+                BtUi.text(a, line.text.ifBlank { " " }, if (l.synced) 22f else 18f).apply {
+                    setTextColor(if (l.synced) LYRIC_NEXT else 0xDDFFFFFF.toInt()); // 오른쪽 여백: 지금 줄이 살짝 커질 때(1.04배) 끝 글자가 잘리지 않게
+                    setPadding(0, dp(if (l.synced) 10 else 4), if (l.synced) dp(18) else 0, dp(if (l.synced) 10 else 4))
+                    pivotX = 0f
+                    // 줄을 누르면 그 부분으로 (스포티파이처럼), 멈춰 있었으면 바로 재생
+                    if (l.synced && line.ms >= 0) BtUi.clickable(this) {
+                        player()?.let { p ->
+                            p.seekTo(line.ms)
+                            if (!p.isPlaying) p.play()
+                        }
+                        lastLyricIdx = -2
+                        highlightLyric(line.ms)
+                        BtUi.haptic(this)
+                    }
                 }
             }
             lyricViews.forEach { v -> col.addView(v) }
@@ -977,10 +1008,16 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         var idx = -1
         for ((i, line) in l.lines.withIndex()) { if (line.ms <= posMs + 300) idx = i else break }
         if (idx == lastLyricIdx) return
-        lyricViews.getOrNull(lastLyricIdx)?.setTextColor(0x66FFFFFF)
         lastLyricIdx = idx
+        // 스포티파이처럼: 지금 줄 = 굵게·하양·살짝 크게, 지난 줄 = 하양(옅게), 다음 줄 = 흐리게
+        lyricViews.forEachIndexed { i, tv ->
+            val cur = i == idx
+            tv.setTextColor(if (cur) white else if (i < idx) LYRIC_PAST else LYRIC_NEXT)
+            tv.setTypeface(android.graphics.Typeface.create(tv.typeface, if (cur) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL))
+            val sc = if (cur) 1.04f else 1f
+            if (tv.scaleX != sc) tv.animate().scaleX(sc).scaleY(sc).setDuration(180).start()
+        }
         val v = lyricViews.getOrNull(idx) ?: return
-        v.setTextColor(white)
         lyricScroll?.let { sv -> sv.smoothScrollTo(0, (v.top - sv.height / 3).coerceAtLeast(0)) }
     }
 
@@ -1028,6 +1065,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         running = false
         main.removeCallbacksAndMessages(null)
         if (cur?.get() === this) cur = null
+        onClosed?.invoke()
         root.animate().translationY(root.height.toFloat()).setDuration(200).withEndAction {
             (root.parent as? ViewGroup)?.removeView(root)
         }.start()
@@ -1035,6 +1073,10 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
 
     companion object {
         private var cur: WeakReference<MusicNowPlaying>? = null
+
+        /** 음악 화면을 닫을 때 (음악 탭의 '이어 듣기/듣는 중' 카드 새로 그리기) */
+        @JvmStatic
+        var onClosed: (() -> Unit)? = null
 
         /** 지금 곡으로 믹스 시작 */
         @JvmStatic

@@ -79,6 +79,10 @@ object DriveMusicSync {
         )
     }.getOrNull()
 
+    fun markDirtyFromAnyThread(context: Context) {
+        main.post { markDirty(context) }
+    }
+
     /** Mark local app data changed and upload a debounced snapshot. */
     fun markDirty(context: Context) {
         val app = context.applicationContext
@@ -133,6 +137,9 @@ object DriveMusicSync {
                 }
                 noGrantAt = 0L
                 val remote = readRemote(token, fileName(app))
+                // 시청 기록은 '누가 더 최근이냐'가 아니라 합침: 두 기기에서 본 영상을 본 시각 순서대로 한 목록으로
+                val localHasMoreHistory = runCatching { mergeHistory(app, remote?.optJSONArray("watchHistory")) }
+                    .onFailure { Log.w(TAG, "history merge failed", it) }.getOrDefault(false)
                 val prefs = syncPrefs(app)
                 val modifiedKey = stateKey(app, "modified")
                 val dirtyKey = stateKey(app, "dirty")
@@ -146,7 +153,14 @@ object DriveMusicSync {
                         applySnapshot(app, remote)
                         prefs.edit().putLong(modifiedKey, remote.optLong("updatedAt"))
                             .putBoolean(dirtyKey, false).apply()
-                        restored = true
+                        // 내가 올린 걸 다시 받은 건 '다른 기기에서 가져옴'이 아님
+                        restored = remote.optString("device") != deviceId(app)
+                        // 이 기기에만 있는 시청 기록은 올려서 다른 기기도 받게 (나머지는 방금 받은 그대로)
+                        if (localHasMoreHistory) {
+                            val stamp = maxOf(System.currentTimeMillis(), remote.optLong("updatedAt") + 1L)
+                            writeRemote(token, fileName(app), remote.optString("_fileId"), createSnapshot(app, stamp))
+                            prefs.edit().putLong(modifiedKey, stamp).apply()
+                        }
                     }
                 } else if (remote == null || dirty || localModified > remote.optLong("updatedAt")) {
                     val stamp = maxOf(System.currentTimeMillis(), (remote?.optLong("updatedAt") ?: 0L) + 1L)
@@ -186,14 +200,95 @@ object DriveMusicSync {
         }
     }
 
+    private fun deviceId(c: Context): String {
+        val p = syncPrefs(c)
+        return p.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also {
+            p.edit().putString("device_id", it).apply()
+        }
+    }
+
     private fun createSnapshot(c: Context, updatedAt: Long) = JSONObject()
         .put("schema", 1)
+        .put("device", deviceId(c))
         .put("account", accountKey(c))
         .put("updatedAt", updatedAt)
         .put("musicResume", MusicResume.exportCloudState(c))
         .put("region", c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null) ?: JSONObject.NULL)
         .put("musicLists", c.getSharedPreferences("bt_music_lists", Context.MODE_PRIVATE).getString("m", null) ?: JSONObject.NULL)
         .put("recommendations", c.getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE).getString("data", "{}") ?: "{}")
+        .put("watchHistory", runCatching { exportHistory(c) }.getOrDefault(JSONArray()))
+
+    private const val HISTORY_MAX = 500
+
+    private fun historyEnabled(c: Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(c)
+        .getBoolean(c.getString(org.schabi.newpipe.R.string.enable_watch_history_key), true)
+
+    /** 최근 본 영상 500개 (영상마다 마지막으로 본 시각·본 횟수). */
+    private fun exportHistory(c: Context): JSONArray {
+        val out = JSONArray()
+        if (!historyEnabled(c)) return out
+        val db = org.schabi.newpipe.NewPipeDatabase.getInstance(c)
+        val seen = HashSet<String>()
+        db.streamHistoryDAO().history.blockingFirst().forEach { e ->
+            val s = e.streamEntity
+            if (out.length() >= HISTORY_MAX || !seen.add(s.url)) return@forEach
+            out.put(
+                JSONObject().put("url", s.url).put("service", s.serviceId).put("title", s.title)
+                    .put("type", s.streamType.name).put("duration", s.duration).put("uploader", s.uploader)
+                    .put("uploaderUrl", s.uploaderUrl ?: JSONObject.NULL).put("thumb", s.thumbnailUrl ?: JSONObject.NULL)
+                    .put("at", e.accessDate.toInstant().toEpochMilli()).put("n", e.repeatCount)
+            )
+        }
+        return out
+    }
+
+    /**
+     * 다른 기기의 시청 기록을 이 기기 기록에 합침 (영상마다 더 최근에 본 시각으로, 본 횟수는 큰 쪽).
+     * 이 기기에만 있거나 더 최근인 기록이 있으면 true (= 올려야 함).
+     */
+    private fun mergeHistory(c: Context, arr: JSONArray?): Boolean {
+        if (!historyEnabled(c)) return false
+        val db = org.schabi.newpipe.NewPipeDatabase.getInstance(c)
+        val localLatest = HashMap<String, Long>()
+        db.streamHistoryDAO().history.blockingFirst().forEach { e ->
+            val t = e.accessDate.toInstant().toEpochMilli()
+            if ((localLatest[e.streamEntity.url] ?: Long.MIN_VALUE) < t) localLatest[e.streamEntity.url] = t
+        }
+        val remoteAt = HashMap<String, Long>()
+        var changed = false
+        for (i in 0 until (arr?.length() ?: 0)) {
+            val o = arr?.optJSONObject(i) ?: continue
+            val url = o.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val at = o.optLong("at")
+            remoteAt[url] = at
+            if ((localLatest[url] ?: Long.MIN_VALUE) >= at - 1000) continue
+            val type = runCatching { org.schabi.newpipe.extractor.stream.StreamType.valueOf(o.optString("type")) }
+                .getOrDefault(org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM)
+            run {
+                val id = db.streamDAO().upsert(
+                    org.schabi.newpipe.database.stream.model.StreamEntity(
+                        serviceId = o.optInt("service", 0), url = url, title = o.optString("title"),
+                        streamType = type, duration = o.optLong("duration"), uploader = o.optString("uploader"),
+                        uploaderUrl = o.optNullable("uploaderUrl"), thumbnailUrl = o.optNullable("thumb")
+                    )
+                )
+                val latest = db.streamHistoryDAO().getLatestEntry(id)
+                if (latest != null) db.streamHistoryDAO().delete(latest)
+                db.streamHistoryDAO().insert(
+                    org.schabi.newpipe.database.history.model.StreamHistoryEntity(
+                        id,
+                        java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneOffset.UTC),
+                        maxOf(o.optLong("n", 1), latest?.repeatCount ?: 0)
+                    )
+                )
+            }
+            localLatest[url] = at
+            changed = true
+        }
+        if (changed) Log.i(TAG, "merged watch history from another device")
+        return localLatest.entries.sortedByDescending { it.value }.take(HISTORY_MAX)
+            .any { (u, t) -> (remoteAt[u] ?: Long.MIN_VALUE) < t - 1000 }
+    }
 
     private fun applySnapshot(c: Context, snapshot: JSONObject) {
         if (snapshot.optString("account") != accountKey(c)) return

@@ -154,8 +154,11 @@ object BtVideoMenu {
                     a, R.drawable.ic_bt_block, "관심 없음", "이 영상을 추천에서 뺌",
                     onClick = act {
                         BtHide.hideVideo(a, item.url)
-                        Toast.makeText(a, "이 영상은 다시 추천하지 않을게요", Toast.LENGTH_SHORT).show()
                         onHidden?.invoke()
+                        BtUi.undoBar(a, "이 영상은 안 보여 드릴게요") {
+                            BtHide.unhideVideo(a, item.url)
+                            onHidden?.invoke()
+                        }
                     }
                 )
             )
@@ -165,8 +168,11 @@ object BtVideoMenu {
                         a, R.drawable.ic_bt_block, "채널 추천 안함", item.uploaderName,
                         onClick = act {
                             BtHide.hideChannel(a, item.uploaderUrl, item.uploaderName)
-                            Toast.makeText(a, "'${item.uploaderName}' 채널은 추천하지 않을게요", Toast.LENGTH_SHORT).show()
                             onHidden?.invoke()
+                            BtUi.undoBar(a, "'${item.uploaderName}' 채널은 안 보여 드릴게요") {
+                                BtHide.unhideChannel(a, item.uploaderUrl, item.uploaderName)
+                                onHidden?.invoke()
+                            }
                         }
                     )
                 )
@@ -223,6 +229,16 @@ object BtHide {
 
     fun hideChannel(c: Context, url: String?, name: String?) {
         listOfNotNull(url?.takeIf { it.isNotEmpty() }, name?.takeIf { it.isNotEmpty() }?.let { "n:$it" }).forEach { ch(c).add(it) }
+        p(c).edit().putStringSet("c", HashSet(ch(c))).apply()
+    }
+
+    fun unhideVideo(c: Context, url: String) {
+        v(c).remove(YtApi.videoIdFromUrl(url) ?: url)
+        p(c).edit().putStringSet("v", HashSet(v(c))).apply()
+    }
+
+    fun unhideChannel(c: Context, url: String?, name: String?) {
+        listOfNotNull(url?.takeIf { it.isNotEmpty() }, name?.takeIf { it.isNotEmpty() }?.let { "n:$it" }).forEach { ch(c).remove(it) }
         p(c).edit().putStringSet("c", HashSet(ch(c))).apply()
     }
 

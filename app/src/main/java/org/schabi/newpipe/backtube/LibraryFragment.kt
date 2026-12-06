@@ -107,8 +107,10 @@ class LibraryFragment : BaseFragment() {
         playlistBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         list.addView(playlistBox)
 
+        // 예전 왼쪽 ≡ 메뉴에 있던 설정·정보는 여기로 (유튜브 '내 페이지'처럼 맨 아래)
         list.addView(BtUi.divider(c, vertical = false))
-        list.addView(BtUi.navRow(c, R.drawable.ic_settings, "설정", null) { NavigationHelper.openSettings(c) })
+        list.addView(BtUi.navRow(c, R.drawable.ic_settings, "설정", "재생·다운로드·화면·알림") { NavigationHelper.openSettings(c) })
+        list.addView(BtUi.navRow(c, R.drawable.ic_info_outline, "정보 및 도움말", "앱 버전·자주 묻는 질문·라이선스") { NavigationHelper.openAbout(c) })
 
         return ScrollView(c).apply { addView(BtUi.centered(c, list, maxDp = 900, wrapHeight = true)) }
     }

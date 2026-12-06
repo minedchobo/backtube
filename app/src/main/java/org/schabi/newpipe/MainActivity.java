@@ -238,6 +238,9 @@ public class MainActivity extends AppCompatActivity {
         toggle = new ActionBarDrawerToggle(this, mainBinding.getRoot(),
                 toolbarLayoutBinding.toolbar, R.string.drawer_open, R.string.drawer_close);
         toggle.syncState();
+        // 귤튜브: 왼쪽 ≡ 서랍 메뉴 없앰 — 항목은 아래 탭(구독·보관함)과 홈 칩, 보관함의 설정·정보로 옮김
+        toggle.setDrawerIndicatorEnabled(false);
+        mainBinding.getRoot().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
         mainBinding.getRoot().addDrawerListener(toggle);
         mainBinding.getRoot().addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
             private int lastService;
@@ -531,6 +534,8 @@ public class MainActivity extends AppCompatActivity {
         // 귤튜브: 음악일 땐 아래 작은 플레이어를 스포티파이 모양으로
         org.schabi.newpipe.backtube.MusicMiniBar.attach(this);
         org.schabi.newpipe.backtube.BtDownloadToast.setHost(this);
+        // 귤튜브: 업데이트 전에 로그인한 사용자 → Drive 권한 추가 안내
+        org.schabi.newpipe.backtube.BtDrivePrompt.INSTANCE.check(this);
         // Change the date format to match the selected language on resume
         Localization.initPrettyTime(Localization.resolvePrettyTime());
         super.onResume();
@@ -822,13 +827,14 @@ public class MainActivity extends AppCompatActivity {
         final Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(R.id.fragment_holder);
         if (fragment instanceof MainFragment) {
+            // 귤튜브: 첫 화면엔 ≡ 없이 제목만 (서랍 메뉴 없앰)
             getSupportActionBar().setDisplayHomeAsUpEnabled(false);
+            mainBinding.getRoot().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
             if (toggle != null) {
-                toggle.syncState();
-                toolbarLayoutBinding.toolbar.setNavigationOnClickListener(v -> mainBinding.getRoot()
-                        .open());
-                mainBinding.getRoot().setDrawerLockMode(DrawerLayout.LOCK_MODE_UNDEFINED);
+                toggle.setDrawerIndicatorEnabled(false);
             }
+            toolbarLayoutBinding.toolbar.setNavigationIcon(null);
+            toolbarLayoutBinding.toolbar.setNavigationOnClickListener(null);
         } else {
             mainBinding.getRoot().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
             getSupportActionBar().setDisplayHomeAsUpEnabled(true);
