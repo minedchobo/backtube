@@ -39,7 +39,7 @@
     <string name="dark_theme_title">어둡게</string>
     <string name="light_theme_title">밝게</string>
     <string name="settings_category_appearance_title">외관</string>
-    <string name="background_player_playing_toast">백그라운드에서 재생 중</string>
+    <string name="background_player_playing_toast">소리만 재생 중</string>
     <string name="network_error">네트워크 오류</string>
     <string name="main_bg_subtitle">돋보기를 탭하여 시작합니다.</string>
     <string name="content">콘텐츠</string>
@@ -67,7 +67,7 @@
     <string name="pause">일시정지</string>
     <string name="delete">삭제</string>
     <string name="checksum">체크섬</string>
-    <string name="open_in_popup_mode">팝업 모드로 열기</string>
+    <string name="open_in_popup_mode">작은 창으로 열기</string>
     <string name="use_external_video_player_summary">일부 해상도에서 오디오가 제거됩니다</string>
     <string name="subscribe_button_title">구독</string>
     <string name="subscribed_button_title">구독중</string>
@@ -76,8 +76,8 @@
     <string name="subscription_update_failed">구독을 업데이트할 수 없음</string>
     <string name="tab_subscriptions">구독목록</string>
     <string name="fragment_feed_title">새로운 영상</string>
-    <string name="controls_background_title">백그라운드</string>
-    <string name="controls_popup_title">팝업</string>
+    <string name="controls_background_title">소리만</string>
+    <string name="controls_popup_title">작은 창</string>
     <string name="default_popup_resolution_title">기본 팝업 해상도</string>
     <string name="show_higher_resolutions_title">더 높은 해상도 표시</string>
     <string name="show_higher_resolutions_summary">일부 기기에서만 2K/4K 동영상을 재생할 수 있습니다</string>
@@ -98,7 +98,7 @@
     <string name="settings_category_player_title">플레이어</string>
     <string name="settings_category_player_behavior_title">동작</string>
     <string name="settings_category_history_title">기록 및 캐시</string>
-    <string name="popup_playing_toast">팝업 모드에서 재생 중</string>
+    <string name="popup_playing_toast">작은 창으로 재생 중</string>
     <string name="error_report_title">오류 보고</string>
     <string name="all">전부</string>
     <string name="disabled">해제됨</string>
@@ -134,7 +134,7 @@
     <string name="msg_wait">잠시만 기다리세요…</string>
     <string name="msg_copied">클립보드에 복사됨</string>
     <string name="no_available_dir">다운로드 할 폴더를 설정에서 지정하세요</string>
-    <string name="msg_popup_permission">이 권한은 팝업 모드에서 \n열기 위해 필요합니다</string>
+    <string name="msg_popup_permission">작은 창으로 보려면 허용이 한 번 필요해요</string>
     <string name="recaptcha_request_toast">reCAPTCHA 확인 요청됨</string>
     <string name="settings_category_downloads_title">다운로드</string>
     <string name="settings_file_charset_title">파일명에 허용되는 문자</string>
@@ -175,13 +175,13 @@
     <string name="play_queue_stream_detail">상세 정보</string>
     <string name="play_queue_audio_settings">오디오 설정</string>
     <string name="hold_to_append">길게 눌러 대기열에 추가</string>
-    <string name="start_here_on_background">백그라운드에서 재생</string>
-    <string name="start_here_on_popup">팝업으로 재생</string>
+    <string name="start_here_on_background">소리만 재생</string>
+    <string name="start_here_on_popup">작은 창으로 재생</string>
     <string name="no_player_found_toast">스트림 플레이어를 찾을 수 없습니다 (VLC를 설치하여 동영상을 재생할 수 있습니다).</string>
     <string name="controls_download_desc">스트림 파일 다운로드하기</string>
     <string name="show_info">정보 보기</string>
     <string name="tab_bookmarks">재생목록 북마크</string>
-    <string name="controls_add_to_playlist_title">이곳에 추가</string>
+    <string name="controls_add_to_playlist_title">저장</string>
     <string name="use_inexact_seek_title">정확하지 않은 빠른 탐색 사용</string>
     <string name="use_inexact_seek_summary">정확하지 않은 탐색을 사용하면 정확도가 떨어지는 대신 더 빠르게 위치를 탐색할 수 있습니다. 5초, 15초 또는 25초 탐색 기능은 이 기능과 같이 동작하지 않습니다</string>
     <string name="auto_queue_title">다음 스트림을 자동으로 대기열에 추가</string>
@@ -190,8 +190,8 @@
     <string name="settings_category_debug_title">디버그</string>
     <string name="always">항상</string>
     <string name="just_once">한번만</string>
-    <string name="switch_to_background">백그라운드로 전환</string>
-    <string name="switch_to_popup">팝업으로 전환</string>
+    <string name="switch_to_background">소리만 듣기</string>
+    <string name="switch_to_popup">작은 창으로 보기</string>
     <string name="switch_to_main">기본으로 전환</string>
     <string name="import_data_title">데이터베이스 가져오기</string>
     <string name="export_data_title">데이터베이스 내보내기</string>
@@ -470,7 +470,7 @@
     <string name="notification_action_3_title">네번째 버튼</string>
     <string name="notification_action_2_title">세번째 버튼</string>
     <string name="notification_action_1_title">두번째 버튼</string>
-    <string name="permission_display_over_apps">다른 앱 위에 표시할 수 있는 권한 부여</string>
+    <string name="permission_display_over_apps">작은 창 허용하기</string>
     <string name="show_meta_info_title">메타 정보 표시</string>
     <string name="notification_colorize_title">색상화된 알림</string>
     <string name="clear_queue_confirmation_description">활성 플레이어 대기열 교체</string>
@@ -505,7 +505,7 @@
     <string name="error_report_notification_title">귤튜브에 오류가 발생했습니다. 보고하려면 탭하세요</string>
     <string name="error_report_notification_toast">오류가 발생했습니다. 알림을 참조하세요</string>
     <string name="copy_for_github">서식이 지정된 보고서 복사</string>
-    <string name="related_items_tab_description">관련 항목</string>
+    <string name="related_items_tab_description">다음 영상</string>
     <string name="comments_are_disabled">댓글이 비활성화되었습니다</string>
     <plurals name="new_streams">
         <item quantity="other">%s개의 새로운 스트림</item>
@@ -560,7 +560,7 @@
     <string name="recaptcha_solve">해결</string>
     <string name="show_thumbnail_summary">잠금 화면 배경과 알림 모두에 썸네일 사용</string>
     <string name="feed_group_dialog_empty_selection">선택한 구독이 없습니다</string>
-    <string name="auto_queue_toggle">자동 대기열에 추가</string>
+    <string name="auto_queue_toggle">자동재생</string>
     <plurals name="download_finished_notification">
         <item quantity="other">%s 다운로드 완료</item>
     </plurals>
@@ -779,7 +779,7 @@
     <string name="trending_podcasts">인기 급상승 팟캐스트</string>
     <string name="trending_movies">인기 급상승 영화 및 쇼</string>
     <string name="trending_music">인기 급상승 음악</string>
-    <string name="permission_display_over_apps_message">팝업 플레이어를 사용하려면, 이후 Android 설정에서 %1$s 선택 후 %2$s 설정을 켜 주십시오.</string>
+    <string name="permission_display_over_apps_message">작은 창으로 보려면 다음 화면에서 %1$s 를 누르고 %2$s 를 켜 주세요.</string>
     <string name="delete_entry">항목 삭제</string>
     <string name="audio_track_type_secondary">보조</string>
     <string name="channel_tab_likes">좋아요</string>

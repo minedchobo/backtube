@@ -1063,10 +1063,16 @@ public final class VideoDetailFragment
      * {@link #tabContentDescriptions}, which are all set in {@link #initTabs()}.
      */
     private void updateTabIconsAndContentDescriptions() {
+        // 귤튜브: 그림만 있으면 뭔지 몰라서 옆에 짧은 이름도 (댓글 · 다음 영상 · 설명)
+        binding.tabLayout.setInlineLabel(true);
+        final int accent = org.schabi.newpipe.backtube.BtUi.ACCENT;
+        binding.tabLayout.setTabTextColors(ThemeHelper.resolveColorFromAttr(requireContext(),
+                android.R.attr.textColorSecondary), accent);
         for (int i = 0; i < tabIcons.size(); ++i) {
             final TabLayout.Tab tab = binding.tabLayout.getTabAt(i);
             if (tab != null) {
                 tab.setIcon(tabIcons.get(i));
+                tab.setText(tabContentDescriptions.get(i));
                 tab.setContentDescription(tabContentDescriptions.get(i));
             }
         }

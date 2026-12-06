@@ -114,9 +114,30 @@ public final class PermissionHelper {
      **/
     public static boolean checkSystemAlertWindowPermission(final Context context) {
         if (!Settings.canDrawOverlays(context)) {
-            // 귤튜브: 바로 '귤튜브' 한 줄짜리 권한 화면으로 (안 되면 전체 목록)
+            // 귤튜브: 무엇을 켜야 하는지 먼저 짧게 보여 주고 (안드로이드 11부터는 앱 하나만 있는 화면이
+            // 안 열리고 전체 목록이 열려서, '권한 허용'을 찾다 헤맸음)
+            if (context instanceof android.app.Activity
+                    && !((android.app.Activity) context).isFinishing()) {
+                new androidx.appcompat.app.AlertDialog.Builder(context)
+                        .setTitle("작은 창 허용하기")
+                        .setMessage("1. 다음 화면에서 [귤튜브] 찾기\n2. 스위치 켜기\n3. 뒤로 가기")
+                        .setPositiveButton("허용하러 가기",
+                                (d, w) -> openOverlaySettings(context))
+                        .setNegativeButton("취소", null)
+                        .show();
+                return false;
+            }
+            openOverlaySettings(context);
+            return false;
+        } else {
+            return true;
+        }
+    }
+
+    private static void openOverlaySettings(final Context context) {
+        {
             Toast.makeText(context,
-                    "'권한 허용'을 켠 뒤 뒤로 가기를 눌러 주세요",
+                    "[귤튜브] 스위치를 켠 뒤 뒤로 가기를 눌러 주세요",
                     Toast.LENGTH_LONG).show();
             final Uri pkg = Uri.parse("package:" + context.getPackageName());
             final Intent[] tries = {
@@ -133,10 +154,6 @@ public final class PermissionHelper {
                     // 다음 방법
                 }
             }
-            return false;
-
-        } else {
-            return true;
         }
     }
 

@@ -127,7 +127,7 @@ object BtVideoMenu {
             row(R.drawable.ic_headset, "소리만 듣기", "화면 끄고 들을 때") {
                 StreamDialogDefaultEntry.START_HERE_ON_BACKGROUND.action.onClick(f, item)
             }
-            row(R.drawable.ic_picture_in_picture, "팝업으로 보기") {
+            row(R.drawable.ic_picture_in_picture, "작은 창으로 보기") {
                 StreamDialogDefaultEntry.START_HERE_ON_POPUP.action.onClick(f, item)
             }
             row(R.drawable.ic_file_download, "오프라인 저장") { StreamDialogDefaultEntry.DOWNLOAD.action.onClick(f, item) }
