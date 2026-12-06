@@ -9,10 +9,11 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.TimeUnit
+import org.schabi.newpipe.backtube.DriveMusicSync
 import org.schabi.newpipe.database.subscription.SubscriptionEntity
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.local.subscription.SubscriptionManager
-import java.util.concurrent.TimeUnit
 
 /** 귤튜브: 구글(유튜브) 계정 연동 상태와 토큰. */
 object YtAccount {
@@ -29,12 +30,13 @@ object YtAccount {
 
     fun channelAvatar(c: Context): String? = prefs(c).getString("channel_avatar", null)
 
-    fun saveLogin(c: Context, title: String, avatar: String?) =
-        prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title)
-            .putString("channel_avatar", avatar).apply()
+    fun saveLogin(c: Context, title: String, avatar: String?) = prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title)
+        .putString("channel_avatar", avatar).apply()
 
     fun channelId(c: Context): String? = prefs(c).getString("channel_id", null)
     fun saveChannelId(c: Context, id: String?) = prefs(c).edit().putString("channel_id", id).apply()
+    fun channelCountry(c: Context): String? = prefs(c).getString("channel_country", null)
+    fun saveChannelCountry(c: Context, country: String?) = prefs(c).edit().putString("channel_country", country?.uppercase()).apply()
 
     /** 내 유튜브 채널 화면 열기 (유튜브 '내 페이지'처럼). */
     fun openMyChannel(a: android.app.Activity) {
@@ -44,15 +46,50 @@ object YtAccount {
             return
         }
         org.schabi.newpipe.util.NavigationHelper.openChannelFragmentUsingIntent(
-            a, youtubeServiceId, YtApi.channelUrl(id), channelTitle(a) ?: ""
+            a,
+            youtubeServiceId,
+            YtApi.channelUrl(id),
+            channelTitle(a) ?: ""
         )
     }
 
     fun logout(c: Context) = prefs(c).edit().clear().apply()
 
+    /**
+     * 기본 로그인 권한은 유튜브만. Drive 권한을 여기 섞으면 예전에 유튜브만 허락한 사용자는
+     * 업데이트 뒤 화면 없이 토큰을 못 받아(hasResolution) 계정 기능이 모두 끊긴다.
+     */
     fun request(): AuthorizationRequest = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(SCOPE), Scope("https://www.googleapis.com/auth/youtube.force-ssl")))
         .build()
+
+    private fun driveRequest(): AuthorizationRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(
+            listOf(
+                Scope(SCOPE),
+                Scope("https://www.googleapis.com/auth/youtube.force-ssl"),
+                Scope(DriveMusicSync.SCOPE)
+            )
+        )
+        .build()
+
+    /**
+     * Drive(앱 전용 저장 공간) 권한이 있는 토큰. 허락받지 않았으면 null (화면을 띄우지 않음). 백그라운드 스레드에서만.
+     */
+    fun driveTokenBlocking(c: Context): String? {
+        if (!isLoggedIn(c)) return null
+        if (WebLogin.hasLogin(c)) {
+            return if (WebLogin.hasScope(c, DriveMusicSync.SCOPE)) WebLogin.accessTokenBlocking(c) else null
+        }
+        val r = runCatching {
+            Tasks.await(
+                Identity.getAuthorizationClient(c.applicationContext).authorize(driveRequest()),
+                20,
+                TimeUnit.SECONDS
+            )
+        }.getOrNull() ?: return null
+        return if (r.hasResolution()) null else r.accessToken
+    }
 
     /** 백그라운드 스레드에서만 호출. 이미 허락받은 경우 화면 없이 새 토큰을 받는다. */
     fun tokenBlocking(c: Context): String? {
@@ -61,7 +98,8 @@ object YtAccount {
         if (WebLogin.hasLogin(c)) return WebLogin.accessTokenBlocking(c)
         val r = Tasks.await(
             Identity.getAuthorizationClient(c.applicationContext).authorize(request()),
-            20, TimeUnit.SECONDS
+            20,
+            TimeUnit.SECONDS
         )
         return if (r.hasResolution()) null else r.accessToken
     }

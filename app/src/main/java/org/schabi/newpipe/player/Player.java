@@ -2039,6 +2039,11 @@ public final class Player implements PlaybackListener, Listener {
         }
     }
 
+    /** Re-evaluate auto-queue immediately when the user enables it during playback. */
+    public void autoQueueNextStreamIfNeeded() {
+        getCurrentStreamInfo().ifPresent(this::maybeAutoQueueNextStream);
+    }
+
     public void selectQueueItem(final PlayQueueItem item) {
         if (playQueue == null || exoPlayerIsNull()) {
             return;

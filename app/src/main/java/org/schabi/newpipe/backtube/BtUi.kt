@@ -28,24 +28,22 @@ object BtUi {
 
     fun textColor(c: Context) = ThemeHelper.resolveColorFromAttr(c, android.R.attr.textColorPrimary)
 
-    fun text(c: Context, s: CharSequence, sp: Float, bold: Boolean = false, alpha: Float = 1f, lines: Int = 0) =
-        TextView(c).apply {
-            text = s
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-            this.alpha = alpha
-            if (lines > 0) {
-                maxLines = lines
-                ellipsize = TextUtils.TruncateAt.END
-            }
+    fun text(c: Context, s: CharSequence, sp: Float, bold: Boolean = false, alpha: Float = 1f, lines: Int = 0) = TextView(c).apply {
+        text = s
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        this.alpha = alpha
+        if (lines > 0) {
+            maxLines = lines
+            ellipsize = TextUtils.TruncateAt.END
         }
+    }
 
-    fun icon(c: Context, @DrawableRes res: Int, sizeDp: Int, tint: Int = textColor(c)) =
-        ImageView(c).apply {
-            setImageResource(res)
-            imageTintList = ColorStateList.valueOf(tint)
-            layoutParams = LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp))
-        }
+    fun icon(c: Context, @DrawableRes res: Int, sizeDp: Int, tint: Int = textColor(c)) = ImageView(c).apply {
+        setImageResource(res)
+        imageTintList = ColorStateList.valueOf(tint)
+        layoutParams = LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp))
+    }
 
     fun rounded(color: Int, radiusPx: Float) = GradientDrawable().apply {
         setColor(color)
@@ -56,6 +54,7 @@ object BtUi {
         v.isClickable = true
         v.isFocusable = true
         v.foreground = ThemeHelper.resolveDrawable(v.context, android.R.attr.selectableItemBackground)
+        pressEffect(v)
         v.setOnClickListener {
             // 화면 열기 실패(데이터가 너무 큼 등)로 앱이 꺼지지 않게
             try {
@@ -63,6 +62,38 @@ object BtUi {
             } catch (e: RuntimeException) {
                 android.util.Log.w("BtUi", "click failed", e)
                 android.widget.Toast.makeText(v.context, "열지 못했어요. 다시 눌러 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * 아이폰처럼 누르는 동안 살짝 작아졌다가 부드럽게 돌아오는 반응 (카드·타일·단추).
+     * 화면 폭을 거의 다 쓰는 줄은 물결 표시만 (줄 전체가 움찔하면 어색함).
+     * 눌림 상태만 보고 움직이므로 다른 터치 처리(끌기·밀기)와 부딪히지 않는다.
+     */
+    fun pressEffect(v: View) {
+        v.post {
+            val parentW = (v.parent as? View)?.width ?: 0
+            if (v.width <= 0 || (parentW > 0 && v.width > parentW * 0.8f)) return@post
+            val down = android.animation.AnimatorSet().apply {
+                playTogether(
+                    android.animation.ObjectAnimator.ofFloat(v, View.SCALE_X, 0.96f),
+                    android.animation.ObjectAnimator.ofFloat(v, View.SCALE_Y, 0.96f)
+                )
+                duration = 90
+                interpolator = android.view.animation.DecelerateInterpolator()
+            }
+            val up = android.animation.AnimatorSet().apply {
+                playTogether(
+                    android.animation.ObjectAnimator.ofFloat(v, View.SCALE_X, 1f),
+                    android.animation.ObjectAnimator.ofFloat(v, View.SCALE_Y, 1f)
+                )
+                duration = 220
+                interpolator = android.view.animation.OvershootInterpolator(1.6f)
+            }
+            v.stateListAnimator = android.animation.StateListAnimator().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), down)
+                addState(intArrayOf(), up)
             }
         }
     }
@@ -113,11 +144,17 @@ object BtUi {
                 setPadding(dp(c, 6), dp(c, 2), dp(c, 8), dp(c, 2))
             }
             band.addView(icon(c, R.drawable.ic_playlist_play, 16, Color.WHITE))
-            count = text(c, "", 12f, bold = true).apply { setTextColor(Color.WHITE); setPadding(dp(c, 3), 0, 0, 0) }
+            count = text(c, "", 12f, bold = true).apply {
+                setTextColor(Color.WHITE)
+                setPadding(dp(c, 3), 0, 0, 0)
+            }
             band.addView(count)
-            box.addView(band, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply {
-                setMargins(0, 0, dp(c, 6), dp(c, 6))
-            })
+            box.addView(
+                band,
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply {
+                    setMargins(0, 0, dp(c, 6), dp(c, 6))
+                }
+            )
         }
         return Triple(box, img, count)
     }
@@ -129,9 +166,13 @@ object BtUi {
             gravity = Gravity.CENTER
             minimumHeight = dp(c, 56)
         }
-        if (ic != null) b.addView(icon(c, ic, 26).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(c, 8)
-        })
+        if (ic != null) {
+            b.addView(
+                icon(c, ic, 26).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(c, 8)
+                }
+            )
+        }
         b.addView(text(c, label, 17f, lines = 1))
         clickable(b, onClick)
         return b
@@ -153,19 +194,20 @@ object BtUi {
         }
         clickable(back) { a.finish() }
         bar.addView(back)
-        bar.addView(text(c, title, 21f, bold = true, lines = 1),
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(c, 8) })
+        bar.addView(
+            text(c, title, 21f, bold = true, lines = 1),
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(c, 8) }
+        )
         return bar
     }
 
     /** 위쪽 줄 + 내용을 세로로 붙인 화면. */
-    fun withTopBar(a: android.app.Activity, title: String, content: View): LinearLayout =
-        LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(topBar(a, title))
-            addView(View(a).apply { setBackgroundColor(0x30808080) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(a, 1)))
-            addView(centered(a, content), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        }
+    fun withTopBar(a: android.app.Activity, title: String, content: View): LinearLayout = LinearLayout(a).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(topBar(a, title))
+        addView(View(a).apply { setBackgroundColor(0x30808080) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(a, 1)))
+        addView(centered(a, content), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+    }
 
     /**
      * 태블릿·가로 화면에서 내용이 양 끝까지 늘어나지 않게 가운데 최대 720dp 로.
@@ -173,8 +215,24 @@ object BtUi {
      */
     fun centered(c: Context, content: View, maxDp: Int = 720, wrapHeight: Boolean = false): View {
         if (c.resources.configuration.screenWidthDp <= maxDp + 40) return content
-        return FrameLayout(c).apply {
-            addView(content, FrameLayout.LayoutParams(dp(c, maxDp), if (wrapHeight) WRAP_CONTENT else MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
+        return MaxWidthFrame(c, dp(c, maxDp)).apply {
+            addView(content, FrameLayout.LayoutParams(MATCH_PARENT, if (wrapHeight) WRAP_CONTENT else MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
+        }
+    }
+
+    /**
+     * 내용 폭 = min(최대 폭, 실제로 받은 폭). 예전엔 화면 폭 기준으로 고정해서, 태블릿에서
+     * 오른쪽 '재생 중' 칸이 열려 자리가 좁아지면 왼쪽 목록 앞부분이 잘렸다.
+     */
+    private class MaxWidthFrame(c: Context, private val maxPx: Int) : FrameLayout(c) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val avail = MeasureSpec.getSize(widthMeasureSpec)
+            val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) maxPx else minOf(avail, maxPx)
+            for (i in 0 until childCount) {
+                // 넓어졌다 좁아졌다 해도 늘 맞게 (패널이 닫히면 다시 넓게)
+                getChildAt(i).layoutParams.width = w
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }
 
@@ -183,37 +241,62 @@ object BtUi {
      */
     fun guideDialog(a: android.app.Activity, title: String, steps: List<String>, ok: String, onOk: () -> Unit) {
         val c: Context = a
+        val primary = textColor(c)
+        val secondary = ThemeHelper.resolveColorFromAttr(c, android.R.attr.textColorSecondary)
+        val surface = ThemeHelper.resolveColorFromAttr(c, android.R.attr.colorBackground)
         val card = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(c, 24), dp(c, 28), dp(c, 24), dp(c, 16))
-            background = rounded(Color.WHITE, dp(c, 28).toFloat())
+            background = rounded(surface, dp(c, 28).toFloat())
         }
-        card.addView(text(c, title, 21f, bold = true).apply {
-            setTextColor(0xFF111111.toInt()); gravity = Gravity.CENTER
-        })
+        card.addView(
+            text(c, title, 21f, bold = true).apply {
+                setTextColor(primary)
+                gravity = Gravity.CENTER
+            }
+        )
         steps.forEachIndexed { i, s ->
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(c, 14), 0, 0)
             }
-            row.addView(text(c, "${i + 1}", 15f, bold = true).apply {
-                setTextColor(Color.BLACK); gravity = Gravity.CENTER
-                background = rounded(ACCENT, dp(c, 13).toFloat())
-            }, LinearLayout.LayoutParams(dp(c, 26), dp(c, 26)))
-            row.addView(text(c, s, 15f).apply { setTextColor(0xFF333333.toInt()) },
-                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(c, 12) })
+            row.addView(
+                text(c, "${i + 1}", 15f, bold = true).apply {
+                    setTextColor(Color.BLACK)
+                    gravity = Gravity.CENTER
+                    background = rounded(ACCENT, dp(c, 13).toFloat())
+                },
+                LinearLayout.LayoutParams(dp(c, 26), dp(c, 26))
+            )
+            row.addView(
+                text(c, s, 15f).apply { setTextColor(primary) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(c, 12) }
+            )
             card.addView(row)
         }
         val dialog = android.app.Dialog(a)
-        card.addView(text(c, ok, 18f, bold = true).apply {
-            setTextColor(Color.BLACK); gravity = Gravity.CENTER; minHeight = dp(c, 56)
-            background = rounded(ACCENT, dp(c, 16).toFloat())
-            setOnClickListener { dialog.dismiss(); onOk() }
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 24) })
-        card.addView(text(c, "취소", 16f).apply {
-            setTextColor(0xFF777777.toInt()); gravity = Gravity.CENTER; minHeight = dp(c, 44)
-            setOnClickListener { dialog.dismiss() }
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 4) })
+        card.addView(
+            text(c, ok, 18f, bold = true).apply {
+                setTextColor(Color.BLACK)
+                gravity = Gravity.CENTER
+                minHeight = dp(c, 56)
+                background = rounded(ACCENT, dp(c, 16).toFloat())
+                setOnClickListener {
+                    dialog.dismiss()
+                    onOk()
+                }
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 24) }
+        )
+        card.addView(
+            text(c, "취소", 16f).apply {
+                setTextColor(secondary)
+                gravity = Gravity.CENTER
+                minHeight = dp(c, 44)
+                setOnClickListener { dialog.dismiss() }
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(c, 4) }
+        )
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.setContentView(card)
         dialog.window?.apply {

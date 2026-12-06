@@ -80,11 +80,19 @@ public class RelatedItemsFragment extends BaseListInfoFragment<InfoItem, Related
 
         final SharedPreferences pref = PreferenceManager
                 .getDefaultSharedPreferences(requireContext());
-        final boolean autoplay = pref.getBoolean(getString(R.string.auto_queue_key), false);
+        final boolean autoplay = pref.getBoolean(getString(R.string.auto_queue_key), true);
         headerBinding.autoplaySwitch.setChecked(autoplay);
-        headerBinding.autoplaySwitch.setOnCheckedChangeListener((compoundButton, b) ->
-                PreferenceManager.getDefaultSharedPreferences(requireContext()).edit()
-                        .putBoolean(getString(R.string.auto_queue_key), b).apply());
+        headerBinding.autoplaySwitch.setOnCheckedChangeListener((compoundButton, b) -> {
+            PreferenceManager.getDefaultSharedPreferences(requireContext()).edit()
+                    .putBoolean(getString(R.string.auto_queue_key), b).apply();
+            if (b) {
+                final org.schabi.newpipe.player.Player player =
+                        org.schabi.newpipe.player.helper.PlayerHolder.getInstance().getPlayerOrNull();
+                if (player != null) {
+                    player.autoQueueNextStreamIfNeeded();
+                }
+            }
+        });
 
         return headerBinding::getRoot;
     }
@@ -163,7 +171,7 @@ public class RelatedItemsFragment extends BaseListInfoFragment<InfoItem, Related
     public void onSharedPreferenceChanged(final SharedPreferences sharedPreferences,
                                           final String key) {
         if (headerBinding != null && getString(R.string.auto_queue_key).equals(key)) {
-            headerBinding.autoplaySwitch.setChecked(sharedPreferences.getBoolean(key, false));
+            headerBinding.autoplaySwitch.setChecked(sharedPreferences.getBoolean(key, true));
         }
     }
 
@@ -185,12 +193,8 @@ public class RelatedItemsFragment extends BaseListInfoFragment<InfoItem, Related
         final Fragment parentFragment = getParentFragment();
         if (parentFragment != null) {
             try {
-                new InfoItemDialog.Builder(
-                        parentFragment.getActivity(),
-                        parentFragment.getContext(),
-                        parentFragment,
-                        item
-                ).create().show();
+                // 귤튜브: 홈과 같은 ⋮ 메뉴 (부모 화면에 붙여 새 영상을 불러와도 유지)
+                org.schabi.newpipe.backtube.BtVideoMenu.show(parentFragment, item);
             } catch (final IllegalArgumentException e) {
                 InfoItemDialog.Builder.reportErrorDuringInitialization(e, item);
             }

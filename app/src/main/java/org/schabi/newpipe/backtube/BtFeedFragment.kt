@@ -105,7 +105,11 @@ class BtFeedFragment : Fragment() {
         cache[kind]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000 }?.let { show(it.second); return }
         // 지난번 목록을 폰에 저장해 둔 게 있으면 먼저 바로 보여 주고, 뒤에서 새로 받음
         val saved = loadDisk(requireContext(), kind)
-        if (saved != null && saved.isNotEmpty()) { show(saved); load(force = false, quiet = true) }
+        if (saved != null && saved.isNotEmpty()) {
+            show(saved)
+            savedShownAt = System.currentTimeMillis()
+            load(force = false, quiet = true)
+        }
         else load(force = false)
     }
 
@@ -140,7 +144,9 @@ class BtFeedFragment : Fragment() {
                 r.onSuccess { items ->
                     cache[k] = System.currentTimeMillis() to items
                     saveDisk(app, k, items)
-                    if (!quiet || atTop()) show(items)
+                    // 저장해 둔 목록을 보는 중이면, 금방(2초 안) 온 새 목록만 바꿔 끼움 — 늦게 바꾸면
+                    // 누르려던 카드가 손가락 밑에서 다른 영상으로 바뀌었음 (다음에 열 때·당겨 새로고침 때 보임)
+                    if (!quiet || (atTop() && System.currentTimeMillis() - savedShownAt < 2_000)) show(items)
                 }.onFailure {
                     if (quiet) return@onFailure
                     msg?.visibility = View.VISIBLE
@@ -150,6 +156,7 @@ class BtFeedFragment : Fragment() {
         }.start()
     }
 
+    private var savedShownAt = 0L
     private var list: RecyclerView? = null
     private fun atTop() = list?.canScrollVertically(-1) != true
 

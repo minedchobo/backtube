@@ -27,16 +27,23 @@ object BtMix {
 
     /** 믹스를 만들어 바로 재생 (음악 재생 화면이 뜸) */
     @JvmStatic
-    fun start(a: Activity, seedId: String, title: String, artist: String?, thumb: String?) {
+    @JvmOverloads
+    fun start(a: Activity, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0) {
         Toast.makeText(a, "'${BtLyrics.cleanTitle(title).take(20)}' 믹스 만드는 중…", Toast.LENGTH_SHORT).show()
         val app = a.applicationContext
         Thread {
             val list = runCatching { build(app, seedId, title, artist, thumb) }.getOrDefault(emptyList())
             Handler(Looper.getMainLooper()).post {
                 if (a.isFinishing) return@post
-                if (list.size < 2) { Toast.makeText(a, "믹스를 만들지 못했어요", Toast.LENGTH_SHORT).show(); return@post }
+                if (list.size < 2) {
+                    // 노래가 아닌 영상(강의·토크 등)은 믹스가 안 만들어짐 → 그 영상만 소리로 이어서 (예전엔 실패만 알림)
+                    Toast.makeText(a, "비슷한 곡을 찾지 못해 이 영상만 음악으로 들려줄게요", Toast.LENGTH_SHORT).show()
+                    MusicResume.play(a, "single:$seedId", BtLyrics.cleanTitle(title).take(24), thumb,
+                        listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, startMs = startMs)
+                    return@post
+                }
                 MusicResume.play(a, "mix:$seedId", "${BtLyrics.cleanTitle(title).take(24)} 믹스", thumb ?: list.first().thumbnail,
-                    list, start = 0, shuffle = false)
+                    list, start = 0, shuffle = false, startMs = startMs)
             }
         }.start()
     }

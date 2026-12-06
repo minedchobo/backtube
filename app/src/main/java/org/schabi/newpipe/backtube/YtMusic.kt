@@ -1,18 +1,19 @@
 package org.schabi.newpipe.backtube
 
 import android.content.Context
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
-import java.util.concurrent.TimeUnit
+import org.schabi.newpipe.ytaccount.YtAccount
 
 /**
  * 귤튜브: 유튜브 뮤직 '둘러보기(홈)'·'새 릴리스'·'차트' 읽기 (music.youtube.com 웹과 같은 공개 요청, 로그인 없음).
- * 지역은 기기(통신망) 설정 그대로 보낸다 — 우회하지 않음. 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
+ * 지역은 사용자가 고른 값 → 연결된 YouTube 채널 국가 → 기기(통신망) 나라 순으로 보낸다 — 우회하지 않음. 유튜브 뮤직이 무료가 아닌 지역(예: 대한민국)은
  * 서버가 'Premium 전용'을 돌려주므로 그대로 안내한다. 새로고침 버튼으로 (예: VPN 접속 시) 다시 시도할 수 있다.
  */
 object YtMusic {
@@ -24,11 +25,15 @@ object YtMusic {
     enum class Kind { SONG, VIDEO, ALBUM, PLAYLIST, ARTIST, OTHER }
 
     data class Item(
-        val title: String, val subtitle: String, val thumb: String?,
-        val videoId: String?, val playlistId: String?, val browseId: String?,
+        val title: String,
+        val subtitle: String,
+        val thumb: String?,
+        val videoId: String?,
+        val playlistId: String?,
+        val browseId: String?,
         val kind: Kind = Kind.OTHER,
         /** 차트 순위 (없으면 null) */
-        val rank: String? = null,
+        val rank: String? = null
     )
     data class Section(val title: String, val items: List<Item>, val strapline: String = "")
     sealed class Result {
@@ -40,29 +45,40 @@ object YtMusic {
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
 
     /**
-     * 위치(국가). 유튜브 앱 설정의 '위치'와 같은 것.
-     * 사용자가 고른 게 있으면 그것, 없으면 실제로 접속한 통신망/유심/언어의 나라.
-     * (VPN 등으로 다른 나라에서 접속하면 '위치'를 직접 고르고 새로고침.)
+     * 위치(국가). 사용자가 고른 것 → 연결된 유튜브 채널의 국가(같은 계정 기기끼리 같은 추천) →
+     * 실제로 접속한 통신망/유심/언어의 나라. (채널 국가가 없는 계정을 무조건 한국으로 두지 않음)
      */
-    fun country(c: Context): String = chosenRegion(c) ?: autoRegion(c)
+    fun country(c: Context): String = chosenRegion(c) ?: YtAccount.channelCountry(c) ?: autoRegion(c)
 
     /** 요청에 쓸 언어 = 고른 나라의 말 (일본 → 일본어처럼, 그 나라 앱에서 보는 것과 같게) */
     fun lang(c: Context): String {
         val cc = country(c)
         return when (cc) {
-            "KR" -> "ko"; "JP" -> "ja"; "TW" -> "zh-TW"; "HK" -> "zh-HK"; "CN" -> "zh-CN"
+            "KR" -> "ko"
+
+            "JP" -> "ja"
+
+            "TW" -> "zh-TW"
+
+            "HK" -> "zh-HK"
+
+            "CN" -> "zh-CN"
+
             "US", "CA", "AU", "NZ", "SG", "PH", "IN", "NG", "KE", "ZA" -> "en"
+
             "GB", "IE" -> "en-GB"
+
             else -> Locale.getAvailableLocales().firstOrNull { it.country == cc && it.language.isNotEmpty() }
                 ?.language ?: "en"
         }
     }
 
-    fun chosenRegion(c: Context): String? =
-        c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null)
+    fun chosenRegion(c: Context): String? = c.getSharedPreferences("ytm", Context.MODE_PRIVATE).getString("region", null)
 
-    fun setRegion(c: Context, code: String?) =
+    fun setRegion(c: Context, code: String?) {
         c.getSharedPreferences("ytm", Context.MODE_PRIVATE).edit().putString("region", code).apply()
+        DriveMusicSync.markDirty(c)
+    }
 
     fun autoRegion(c: Context): String {
         val tm = c.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
@@ -70,7 +86,7 @@ object YtMusic {
             runCatching { tm?.networkCountryIso }.getOrNull(),
             runCatching { tm?.simCountryIso }.getOrNull(),
             c.resources.configuration.locales[0].country,
-            Locale.getDefault().country,
+            Locale.getDefault().country
         ).firstOrNull { !it.isNullOrBlank() }?.uppercase() ?: "KR"
     }
 
@@ -80,11 +96,12 @@ object YtMusic {
     val REGIONS = listOf(
         "KR", "JP", "US", "CA", "GB", "AU", "NZ", "TW", "HK", "SG", "MY", "TH", "VN", "PH", "ID", "IN",
         "DE", "FR", "IT", "ES", "PT", "NL", "BE", "AT", "CH", "IE", "SE", "NO", "DK", "FI", "PL", "CZ",
-        "HU", "RO", "GR", "TR", "IL", "AE", "SA", "EG", "ZA", "NG", "KE", "BR", "MX", "AR", "CL", "CO", "PE", "UA",
+        "HU", "RO", "GR", "TR", "IL", "AE", "SA", "EG", "ZA", "NG", "KE", "BR", "MX", "AR", "CL", "CO", "PE", "UA"
     )
 
     private fun ctx(c: Context) = JSONObject().put(
-        "client", JSONObject()
+        "client",
+        JSONObject()
             .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
             .put("hl", lang(c)).put("gl", country(c))
     )
@@ -130,17 +147,23 @@ object YtMusic {
                     val h = hd?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
                         ?: hd?.optJSONObject("musicImmersiveHeaderRenderer")
                     val items = items(obj.optJSONArray("contents"))
-                    if (items.isNotEmpty()) sections += Section(
-                        runs(h?.optJSONObject("title")), items, runs(h?.optJSONObject("strapline"))
-                    )
+                    if (items.isNotEmpty()) {
+                        sections += Section(
+                            runs(h?.optJSONObject("title")),
+                            items,
+                            runs(h?.optJSONObject("strapline"))
+                        )
+                    }
                     true
                 }
+
                 "gridRenderer" -> {
                     val h = obj.optJSONObject("header")?.optJSONObject("gridHeaderRenderer")
                     val items = items(obj.optJSONArray("items"))
                     if (items.isNotEmpty()) sections += Section(runs(h?.optJSONObject("title")).ifEmpty { "새 릴리스" }, items)
                     true
                 }
+
                 "musicShelfRenderer" -> {
                     if (!skipTracks) {
                         val items = items(obj.optJSONArray("contents"))
@@ -148,7 +171,9 @@ object YtMusic {
                     }
                     true
                 }
+
                 "musicPlaylistShelfRenderer" -> true
+
                 else -> false
             }
         }
@@ -174,10 +199,13 @@ object YtMusic {
             val nav = card.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
             val vid = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.ifEmpty { null }
             top += Item(
-                runs(card.optJSONObject("title")), runs(card.optJSONObject("subtitle")),
-                thumb(card.optJSONObject("thumbnail")), vid, null,
+                runs(card.optJSONObject("title")),
+                runs(card.optJSONObject("subtitle")),
+                thumb(card.optJSONObject("thumbnail")),
+                vid,
+                null,
                 nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
-                if (vid != null) Kind.SONG else kindOf(pageType(nav)),
+                if (vid != null) Kind.SONG else kindOf(pageType(nav))
             )
             // 카드 아래 곁들인 곡들
             top += items(card.optJSONArray("contents"))
@@ -187,7 +215,12 @@ object YtMusic {
         walk(json) { key, obj ->
             when (key) {
                 "musicCardShelfRenderer" -> true
-                "musicResponsiveListItemRenderer" -> { all += items(JSONArray().put(JSONObject().put(key, obj))); true }
+
+                "musicResponsiveListItemRenderer" -> {
+                    all += items(JSONArray().put(JSONObject().put(key, obj)))
+                    true
+                }
+
                 else -> false
             }
         }
@@ -198,8 +231,10 @@ object YtMusic {
         val out = ArrayList<Section>()
         if (top.isNotEmpty()) out += Section("최상위 결과", top)
         val groups = listOf(
-            "아티스트" to listOf(Kind.ARTIST), "노래·동영상" to listOf(Kind.SONG, Kind.VIDEO),
-            "앨범" to listOf(Kind.ALBUM), "재생목록" to listOf(Kind.PLAYLIST),
+            "아티스트" to listOf(Kind.ARTIST),
+            "노래·동영상" to listOf(Kind.SONG, Kind.VIDEO),
+            "앨범" to listOf(Kind.ALBUM),
+            "재생목록" to listOf(Kind.PLAYLIST)
         )
         for ((t, kinds) in groups) {
             val g = all.filter { it.kind in kinds }
@@ -209,11 +244,16 @@ object YtMusic {
     }
 
     data class Header(
-        val title: String, val subtitle: String, val second: String, val thumb: String?,
-        val subscribers: String?, val channelId: String?,
+        val title: String,
+        val subtitle: String,
+        val second: String,
+        val thumb: String?,
+        val subscribers: String?,
+        val channelId: String?,
         /** 재생 버튼 · 라디오(믹스) 버튼이 트는 재생목록 */
-        val playPlaylistId: String?, val radioPlaylistId: String?,
-        val isArtist: Boolean,
+        val playPlaylistId: String?,
+        val radioPlaylistId: String?,
+        val isArtist: Boolean
     )
 
     data class Page(val header: Header, val tracks: List<Item>, val sections: List<Section>)
@@ -238,7 +278,7 @@ object YtMusic {
             playPlaylistId = pl(h.optJSONObject("playButton")) ?: pl(h.optJSONArray("buttons")?.let { JSONObject().put("b", it) })
                 ?: browseId.removePrefix("VL").takeIf { browseId.startsWith("VL") },
             radioPlaylistId = pl(h.optJSONObject("startRadioButton")),
-            isArtist = imm != null,
+            isArtist = imm != null
         )
         // 곡 목록: 재생목록은 musicPlaylistShelfRenderer, 앨범은 musicShelfRenderer
         var tracks = (findFirst(json, "musicPlaylistShelfRenderer") ?: if (imm == null) findFirst(json, "musicShelfRenderer") else null)
@@ -263,14 +303,21 @@ object YtMusic {
         walk(json) { key, o ->
             if (key == "playlistPanelVideoRenderer") {
                 val id = o.optString("videoId").ifEmpty { null }
-                if (id != null) out += Item(
-                    runs(o.optJSONObject("title")),
-                    runs(o.optJSONObject("shortBylineText")).ifEmpty { runs(o.optJSONObject("longBylineText")) },
-                    o.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.let { t -> t.optJSONObject(t.length() - 1)?.optString("url") },
-                    id, null, null, Kind.SONG,
-                )
+                if (id != null) {
+                    out += Item(
+                        runs(o.optJSONObject("title")),
+                        runs(o.optJSONObject("shortBylineText")).ifEmpty { runs(o.optJSONObject("longBylineText")) },
+                        o.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.let { t -> t.optJSONObject(t.length() - 1)?.optString("url") },
+                        id,
+                        null,
+                        null,
+                        Kind.SONG
+                    )
+                }
                 true
-            } else false
+            } else {
+                false
+            }
         }
         return out.distinctBy { it.videoId }
     }
@@ -310,7 +357,7 @@ object YtMusic {
                     overlayPlaylist(r.optJSONObject("thumbnailOverlay"))
                         ?: nav?.optJSONObject("watchEndpoint")?.optString("playlistId")?.ifEmpty { null },
                     nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
-                    kind,
+                    kind
                 )
             }
             o.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
@@ -321,25 +368,27 @@ object YtMusic {
                 val nav = r.optJSONObject("navigationEndpoint")
                 val vid = r.optJSONObject("playlistItemData")?.optString("videoId")?.ifEmpty { null }
                     ?: findFirst(cols ?: JSONArray(), "watchEndpoint")?.optString("videoId")?.ifEmpty { null }
-                val rank = runs(r.optJSONObject("customIndexColumn")?.optJSONObject("musicCustomIndexColumnRenderer")
-                    ?.optJSONObject("text")).ifEmpty { null }
+                val rank = runs(
+                    r.optJSONObject("customIndexColumn")?.optJSONObject("musicCustomIndexColumnRenderer")
+                        ?.optJSONObject("text")
+                ).ifEmpty { null }
                 out += Item(
-                    col(0), (1 until (cols?.length() ?: 1)).map { col(it) }.filter { it.isNotBlank() }.joinToString(" · "),
+                    col(0),
+                    (1 until (cols?.length() ?: 1)).map { col(it) }.filter { it.isNotBlank() }.joinToString(" · "),
                     thumb(r.optJSONObject("thumbnail")),
                     vid,
                     overlayPlaylist(r.optJSONObject("overlay")),
                     nav?.optJSONObject("browseEndpoint")?.optString("browseId")?.ifEmpty { null },
                     if (vid != null) Kind.SONG else kindOf(pageType(nav)),
-                    rank,
+                    rank
                 )
             }
         }
         return out.filter { it.title.isNotBlank() }
     }
 
-    private fun pageType(nav: JSONObject?): String =
-        nav?.optJSONObject("browseEndpoint")?.optJSONObject("browseEndpointContextSupportedConfigs")
-            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+    private fun pageType(nav: JSONObject?): String = nav?.optJSONObject("browseEndpoint")?.optJSONObject("browseEndpointContextSupportedConfigs")
+        ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
 
     private fun kindOf(pageType: String) = when {
         pageType.endsWith("ARTIST") -> Kind.ARTIST
@@ -374,6 +423,7 @@ object YtMusic {
                 node.optJSONObject(key)?.let { return it }
                 for (k in node.keys()) findFirst(node.opt(k), key)?.let { return it }
             }
+
             is JSONArray -> for (i in 0 until node.length()) findFirst(node.opt(i), key)?.let { return it }
         }
         return null
@@ -387,6 +437,7 @@ object YtMusic {
                 if (v is JSONObject && visit(k, v)) continue
                 walk(v, visit)
             }
+
             is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i), visit)
         }
     }

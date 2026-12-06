@@ -7,13 +7,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
 import androidx.browser.customtabs.CustomTabsIntent
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.concurrent.TimeUnit
 
 /**
  * 귤튜브: 구글 웹 로그인 (브라우저 탭).
@@ -28,6 +28,9 @@ object WebLogin {
     const val SCHEME = "com.googleusercontent.apps.936756786326-8i9v70aknqhc4o4ail65q9am31tpiuk0"
     const val REDIRECT = "$SCHEME:/oauth2redirect"
     private const val SCOPE = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl"
+
+    /** Drive 동기화를 켤 때만 더 묻는 권한 (일반 로그인 동의 화면은 예전과 같게) */
+    private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     private const val PREFS = "yt_web_login"
 
     private val http = OkHttpClient.Builder()
@@ -37,8 +40,11 @@ object WebLogin {
 
     fun hasLogin(c: Context) = prefs(c).getString("refresh", null) != null
 
+    /** 로그인 때 사용자가 실제로 허락한 권한(구글 동의 화면에서 항목별로 끌 수 있음). */
+    fun hasScope(c: Context, scope: String) = prefs(c).getString("scope", null)?.split(' ')?.contains(scope) == true
+
     /** 브라우저 탭으로 구글 로그인 시작 (계정 고르기 → 채널 고르기 → 허용). */
-    fun start(a: Activity) {
+    fun start(a: Activity, withDrive: Boolean = false) {
         val verifier = randomString(64)
         val state = randomString(24)
         prefs(a).edit().putString("verifier", verifier).putString("state", state).apply()
@@ -50,7 +56,7 @@ object WebLogin {
             .appendQueryParameter("client_id", CLIENT_ID)
             .appendQueryParameter("redirect_uri", REDIRECT)
             .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("scope", SCOPE)
+            .appendQueryParameter("scope", if (withDrive) "$SCOPE $DRIVE_SCOPE" else SCOPE)
             .appendQueryParameter("code_challenge", challenge)
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("state", state)
@@ -111,7 +117,10 @@ object WebLogin {
 
     private fun save(c: Context, json: JSONObject, refresh: String) {
         val expiresIn = json.optLong("expires_in", 3600)
-        prefs(c).edit()
+        val e = prefs(c).edit()
+        // 토큰 응답의 scope = 실제로 허락된 권한. 갱신 응답에 없으면 예전 값 유지
+        json.optString("scope").ifEmpty { null }?.let { e.putString("scope", it) }
+        e
             .putString("refresh", refresh)
             .putString("access", json.getString("access_token"))
             .putLong("expiry", System.currentTimeMillis() + (expiresIn - 120) * 1000)

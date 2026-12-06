@@ -264,6 +264,10 @@ public final class VideoDetailFragment
     private void updateQueuePanel(@Nullable final PlayQueue q) {
         final org.schabi.newpipe.backtube.QueuePanel qp = queuePanel();
         if (qp != null) {
+            // 귤튜브: 회전으로 화면이 새로 만들어지면 '전체 화면' 상태를 몰라서 가로 전체 화면에서도
+            // '다음: …' 줄이 영상 조작 단추를 가렸음 → 늘 플레이어의 실제 상태로 맞춤
+            qp.setFullscreen(isPlayerAvailable() && player.UIs().get(MainPlayerUi.class)
+                    .map(MainPlayerUi::isFullscreen).orElse(false));
             qp.update(q);
         }
     }    private final PlayerHolder playerHolder = PlayerHolder.getInstance();
@@ -769,26 +773,10 @@ public final class VideoDetailFragment
             return true;
         }
 
-        // If we have something in history of played items we replay it here
-        if (isPlayerAvailable()
-                && player.getPlayQueue() != null
-                && player.videoPlayerSelected()
-                && player.getPlayQueue().previous()) {
-            return true; // no code here, as previous() was used in the if
-        }
-
-        // That means that we are on the start of the stack,
-        if (stack.size() <= 1) {
-            restoreDefaultOrientation();
-            return false; // let MainActivity handle the onBack (e.g. to minimize the mini player)
-        }
-
-        // Remove top
-        stack.pop();
-        // Get stack item from the new top
-        setupFromHistoryItem(Objects.requireNonNull(stack.peek()));
-
-        return true;
+        // 귤튜브: 유튜브 앱처럼 뒤로 = 플레이어를 작게 접기. (NewPipe 는 예전에 본 영상들을 하나씩
+        // 거슬러 올라가며 멈춘 채로 다시 열어서, 닫은 지 오래된 영상·음악 탭 곡까지 나왔음)
+        restoreDefaultOrientation();
+        return false; // MainActivity 가 미니 플레이어로 접음
     }
 
     private void setupFromHistoryItem(final StackItem item) {
@@ -2057,8 +2045,9 @@ public final class VideoDetailFragment
     @Override
     public void onFullscreenStateChanged(final boolean fullscreen) {
         setupBrightness();
-        if (queuePanel != null) {
-            queuePanel.setFullscreen(fullscreen);
+        final org.schabi.newpipe.backtube.QueuePanel qp = queuePanel();
+        if (qp != null) {
+            qp.setFullscreen(fullscreen);
         }
         if (!isPlayerAndPlayerServiceAvailable()
                 || player.UIs().get(MainPlayerUi.class).isEmpty()
@@ -2438,7 +2427,13 @@ public final class VideoDetailFragment
                 : dl.getBackground().getConstantState() == null ? null
                 : dl.getBackground().getConstantState().newDrawable());
         music.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_music_note, 0, 0);
-        music.setCompoundDrawableTintList(dl.getCompoundDrawableTintList());
+        music.setCompoundDrawablePadding(dl.getCompoundDrawablePadding());
+        final android.graphics.drawable.Drawable musicIcon = music.getCompoundDrawables()[1];
+        if (musicIcon != null) {
+            // 옆 버튼들(백그라운드·팝업) 아이콘과 같은 색 (글자색을 쓰면 살짝 회색으로 보임)
+            musicIcon.mutate().setTint(androidx.core.content.ContextCompat.getColor(
+                    dl.getContext(), R.color.defaultIconTint));
+        }
         music.setOnClickListener(v -> {
             final StreamInfo info = currentInfo;
             if (info == null || activity == null) {
@@ -2451,9 +2446,15 @@ public final class VideoDetailFragment
             }
             final String thumb = info.getThumbnails().isEmpty() ? null
                     : info.getThumbnails().get(info.getThumbnails().size() - 1).getUrl();
-            // 이 곡에서 시작하는 믹스로 음악 화면에서 이어 듣기
+            // 이 곡에서 시작하는 믹스로 음악 화면에서 이어 듣기 (영상에서 보던 곳부터)
+            long startMs = 0;
+            if (isPlayerAvailable() && !player.exoPlayerIsNull()
+                    && player.getPlayQueue() != null && player.getPlayQueue().getItem() != null
+                    && info.getUrl().equals(player.getPlayQueue().getItem().getUrl())) {
+                startMs = player.getExoPlayer().getCurrentPosition();
+            }
             org.schabi.newpipe.backtube.BtMix.start(activity, id, info.getName(),
-                    info.getUploaderName(), thumb);
+                    info.getUploaderName(), thumb, startMs);
         });
         primary.addView(music, at, new android.widget.LinearLayout.LayoutParams(
                 lp.width, lp.height, 1f));

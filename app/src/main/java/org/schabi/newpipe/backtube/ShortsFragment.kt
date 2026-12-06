@@ -25,6 +25,8 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.exoplayer2.ExoPlayer
 import com.google.android.exoplayer2.PlaybackParameters
 import com.google.android.exoplayer2.Player
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import org.schabi.newpipe.BaseFragment
 import org.schabi.newpipe.R
 import org.schabi.newpipe.database.subscription.SubscriptionEntity
@@ -40,8 +42,6 @@ import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.util.image.CoilHelper
 import org.schabi.newpipe.ytaccount.YtAccount
 import org.schabi.newpipe.ytaccount.YtApi
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * 귤튜브 Shorts 탭: 구독 채널들의 최신 쇼츠를 세로로 넘기며 본다.
@@ -55,29 +55,39 @@ class ShortsFragment : BaseFragment() {
     private var player: ExoPlayer? = null
     private var textureOrNull: TextureView? = null
     private val texture: TextureView get() = textureOrNull ?: TextureView(requireContext()).also { textureOrNull = it }
+
     /** 다음 쇼츠를 미리 준비해 둔 플레이어 (넘기자마자 바로 재생) */
     private class Pre(val pos: Int, val url: String, val player: ExoPlayer, val tex: TextureView, var rendered: Boolean = false)
     private var pre: Pre? = null
+
     /** 다른 탭에 갔다 옴 → 돌아오면 다음 쇼츠 */
     private var leftTab = false
     private val urlCache = ConcurrentHashMap<String, StreamInfo>()
+
     /** 재생 준비(영상 정보) 전용 — 채널 모으기에 밀리지 않게 따로 */
     private val pool = Executors.newFixedThreadPool(4)
+
     /** 채널별 쇼츠 모으기 전용 */
     private val feedPool = Executors.newFixedThreadPool(6)
     private var current = -1
+
     /** 지금 2배속을 걸고 있는 칸 (넘기기·쇼츠 바뀜 때 바로 끄려고). */
     private var boostOwner: TouchFrame? = null
     private var loaded = false
+
     /** 구독한 채널 주소들 (구독 버튼 숨김 판단용) */
     private val subscribed = java.util.Collections.synchronizedSet(HashSet<String>())
+
     /** 이 화면에서 방금 구독/취소한 채널 (유튜브처럼 그 자리에선 '구독중' 버튼을 남김) */
     private val toggledHere = HashSet<String>()
+
     /** 영상별 좋아요 상태·개수 */
     private val liked = HashMap<String, Boolean>()
     private val likeCount = HashMap<String, Long>()
+
     /** 마지막으로 튼 칸 (다른 탭 갔다 오면 그다음 새 쇼츠부터) */
     private var lastPlayed = -1
+
     /** 2배속 고정 (꾹 누른 채 아래로 쓸기 → 고정, 다시 꾹 → 풀기) */
     private var speedLocked = false
     private var lastSheetH = 0
@@ -109,7 +119,10 @@ class ShortsFragment : BaseFragment() {
         val sw = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(c).apply {
             setColorSchemeColors(BtUi.ACCENT)
             setOnChildScrollUpCallback { _, _ -> pager.currentItem > 0 || items.isEmpty() }
-            setOnRefreshListener { refreshAll(); isRefreshing = false }
+            setOnRefreshListener {
+                refreshAll()
+                isRefreshing = false
+            }
         }
         sw.addView(pager, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(sw, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -191,7 +204,9 @@ class ShortsFragment : BaseFragment() {
         super.onCreate(savedInstanceState)
         val url = savedInstanceState?.getString("bt_cur_url") ?: return
         restoreItem = StreamInfoItem(
-            YtAccount.youtubeServiceId, url, savedInstanceState.getString("bt_cur_name") ?: "",
+            YtAccount.youtubeServiceId,
+            url,
+            savedInstanceState.getString("bt_cur_name") ?: "",
             org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM
         ).apply {
             uploaderName = savedInstanceState.getString("bt_cur_up")
@@ -220,11 +235,14 @@ class ShortsFragment : BaseFragment() {
         val upto = maxOf(current, lastPlayed, 0)
         items.take(upto + 1).forEach { SeenShorts.mark(requireContext(), it.url) }
         releasePre()
-        player?.release(); player = null
-        current = -1; lastPlayed = 0
+        player?.release()
+        player = null
+        current = -1
+        lastPlayed = 0
         items.clear()
         pager.adapter?.notifyDataSetChanged()
-        status.text = "새 쇼츠를 모으는 중…"; status.visibility = View.VISIBLE
+        status.text = "새 쇼츠를 모으는 중…"
+        status.visibility = View.VISIBLE
         loadFeed()
     }
 
@@ -339,7 +357,15 @@ class ShortsFragment : BaseFragment() {
         val load = com.google.android.exoplayer2.DefaultLoadControl.Builder()
             .setBufferDurationsMs(1_500, 20_000, 300, 800)
             .build()
-        val p = ExoPlayer.Builder(requireContext()).setLoadControl(load).build()
+        // 오디오 포커스를 받아야 음악·영상(메인 플레이어)이 쇼츠를 틀 때 멈추고, 음악을 다시 틀면 쇼츠가 멈춤
+        // (예전엔 둘이 같이 소리 났음)
+        val attrs = com.google.android.exoplayer2.audio.AudioAttributes.Builder()
+            .setUsage(com.google.android.exoplayer2.C.USAGE_MEDIA)
+            .setContentType(com.google.android.exoplayer2.C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        val p = ExoPlayer.Builder(requireContext()).setLoadControl(load)
+            .setAudioAttributes(attrs, true)
+            .build()
         p.repeatMode = Player.REPEAT_MODE_ONE
         p.setVideoTextureView(tex)
         p.addListener(object : Player.Listener {
@@ -355,8 +381,14 @@ class ShortsFragment : BaseFragment() {
             }
             override fun onRenderedFirstFrame() {
                 // 첫 화면이 나오면 썸네일 숨김 (미리 준비한 다음 쇼츠도)
-                if (p === player) holderAt(current)?.thumb?.visibility = View.INVISIBLE
-                else pre?.takeIf { it.player === p }?.let { it.rendered = true; holderAt(it.pos)?.thumb?.visibility = View.INVISIBLE }
+                if (p === player) {
+                    holderAt(current)?.thumb?.visibility = View.INVISIBLE
+                } else {
+                    pre?.takeIf { it.player === p }?.let {
+                        it.rendered = true
+                        holderAt(it.pos)?.thumb?.visibility = View.INVISIBLE
+                    }
+                }
             }
         })
         return p
@@ -391,7 +423,10 @@ class ShortsFragment : BaseFragment() {
     }
 
     private fun releasePre() {
-        pre?.let { it.player.release(); (it.tex.parent as? ViewGroup)?.removeView(it.tex) }
+        pre?.let {
+            it.player.release()
+            (it.tex.parent as? ViewGroup)?.removeView(it.tex)
+        }
         pre = null
     }
 
@@ -399,7 +434,10 @@ class ShortsFragment : BaseFragment() {
         if (pos !in items.indices || !isAdded) return
         lastPlayed = pos
         // 다른 탭을 보는 중(쇼츠 목록이 뒤에서 다 모임 등)이면 소리 내지 않음 — 쇼츠 탭에 오면 그때 재생
-        if (!isResumed || view?.isShown != true) { current = -1; return }
+        if (!isResumed || view?.isShown != true) {
+            current = -1
+            return
+        }
         current = pos
         val item = items[pos]
         SeenShorts.mark(requireContext(), item.url)
@@ -416,11 +454,21 @@ class ShortsFragment : BaseFragment() {
             pr.player.playWhenReady = isResumed
             (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
                 for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
-                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE } }
+                if (speedLocked) {
+                    pager.post {
+                        holderAt(pos)?.speedBadge?.apply {
+                            text = "2배 ▶▶ 고정"
+                            visibility = View.VISIBLE
+                        }
+                    }
+                }
             }
             attachTexture(pos)
             if (pr.rendered) holderAt(pos)?.thumb?.visibility = View.INVISIBLE
-            urlCache[item.url]?.let { info -> holderAt(pos)?.title?.text = info.name; onInfo(info) }
+            urlCache[item.url]?.let { info ->
+                holderAt(pos)?.title?.text = info.name
+                onInfo(info)
+            }
             view?.removeCallbacks(tick)
             view?.post(tick)
             prefetchAround(pos)
@@ -434,7 +482,14 @@ class ShortsFragment : BaseFragment() {
         // 다른 칸에 남아 있던 2배속 표시도 지움
         (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
             for (i in 0 until rv.childCount) (rv.getChildViewHolder(rv.getChildAt(i)) as? PageHolder)?.speedBadge?.visibility = View.GONE
-                if (speedLocked) pager.post { holderAt(pos)?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE } }
+            if (speedLocked) {
+                pager.post {
+                    holderAt(pos)?.speedBadge?.apply {
+                        text = "2배 ▶▶ 고정"
+                        visibility = View.VISIBLE
+                    }
+                }
+            }
         }
         attachTexture(pos)
         val url = item.url
@@ -482,21 +537,21 @@ class ShortsFragment : BaseFragment() {
     }
 
     /** 영상 정보 (영상·소리가 따로인 요즘 방식도 본 플레이어와 같은 방법으로 재생). */
-    private fun resolve(url: String): StreamInfo =
-        StreamInfo.getInfo(NewPipe.getService(YtAccount.youtubeServiceId), url)
+    private fun resolve(url: String): StreamInfo = StreamInfo.getInfo(NewPipe.getService(YtAccount.youtubeServiceId), url)
 
     private val resolver by lazy {
         val c = requireContext().applicationContext
         org.schabi.newpipe.player.resolver.VideoPlaybackResolver(
             c,
             org.schabi.newpipe.player.helper.PlayerDataSource(
-                c, com.google.android.exoplayer2.upstream.DefaultBandwidthMeter.Builder(c).build()
+                c,
+                com.google.android.exoplayer2.upstream.DefaultBandwidthMeter.Builder(c).build()
             ),
             object : org.schabi.newpipe.player.resolver.VideoPlaybackResolver.QualityResolver {
-                override fun getDefaultResolutionIndex(sortedVideos: List<org.schabi.newpipe.extractor.stream.VideoStream>) =
-                    org.schabi.newpipe.util.ListHelper.getDefaultResolutionIndex(c, sortedVideos)
+                override fun getDefaultResolutionIndex(sortedVideos: List<org.schabi.newpipe.extractor.stream.VideoStream>) = org.schabi.newpipe.util.ListHelper.getDefaultResolutionIndex(c, sortedVideos)
                 override fun getOverrideResolutionIndex(
-                    sortedVideos: List<org.schabi.newpipe.extractor.stream.VideoStream>, playbackQuality: String?
+                    sortedVideos: List<org.schabi.newpipe.extractor.stream.VideoStream>,
+                    playbackQuality: String?
                 ) = org.schabi.newpipe.util.ListHelper.getDefaultResolutionIndex(c, sortedVideos)
             }
         )
@@ -526,7 +581,10 @@ class ShortsFragment : BaseFragment() {
             return
         }
         p.setMediaSource(source)
-        pendingSeek?.takeIf { it.first == info.url }?.let { p.seekTo(it.second); pendingSeek = null }
+        pendingSeek?.takeIf { it.first == info.url }?.let {
+            p.seekTo(it.second)
+            pendingSeek = null
+        }
         p.prepare()
         if (isResumed) p.play()
         preloadNext()
@@ -546,8 +604,7 @@ class ShortsFragment : BaseFragment() {
         holderAt(current)?.pauseIcon?.visibility = if (paused) View.VISIBLE else View.GONE
     }
 
-    private fun holderAt(pos: Int) =
-        (pager.getChildAt(0) as? RecyclerView)?.findViewHolderForAdapterPosition(pos) as? PageHolder
+    private fun holderAt(pos: Int) = (pager.getChildAt(0) as? RecyclerView)?.findViewHolderForAdapterPosition(pos) as? PageHolder
 
     private fun attachTexture(pos: Int, tries: Int = 0) {
         val holder = holderAt(pos)
@@ -571,7 +628,8 @@ class ShortsFragment : BaseFragment() {
             runCatching {
                 val all = SubscriptionManager(app).subscriptionTable().getAll().blockingFirst()
                     .filter { it.serviceId == YtAccount.youtubeServiceId }.map { normalize(it.url) }
-                subscribed.clear(); subscribed.addAll(all)
+                subscribed.clear()
+                subscribed.addAll(all)
             }
             view?.post { if (isAdded) pager.adapter?.notifyDataSetChanged() }
         }.start()
@@ -623,14 +681,21 @@ class ShortsFragment : BaseFragment() {
         val ch = normalize(h.channelUrl ?: it.uploaderUrl)
         val isSub = ch in subscribed
         when {
-            isSub && ch !in toggledHere -> h.subBtn.visibility = View.GONE // 유튜브처럼: 이미 구독한 채널은 버튼 없음
+            isSub && ch !in toggledHere -> h.subBtn.visibility = View.GONE
+
+            // 유튜브처럼: 이미 구독한 채널은 버튼 없음
             isSub -> h.subBtn.apply {
-                visibility = View.VISIBLE; text = "구독중"
-                setTextColor(Color.WHITE); background = BtUi.rounded(0x55FFFFFF, BtUi.dp(context, 16).toFloat())
+                visibility = View.VISIBLE
+                text = "구독중"
+                setTextColor(Color.WHITE)
+                background = BtUi.rounded(0x55FFFFFF, BtUi.dp(context, 16).toFloat())
             }
+
             else -> h.subBtn.apply {
-                visibility = View.VISIBLE; text = "구독"
-                setTextColor(Color.BLACK); background = BtUi.rounded(BtUi.ACCENT, BtUi.dp(context, 16).toFloat())
+                visibility = View.VISIBLE
+                text = "구독"
+                setTextColor(Color.BLACK)
+                background = BtUi.rounded(BtUi.ACCENT, BtUi.dp(context, 16).toFloat())
             }
         }
     }
@@ -652,12 +717,14 @@ class ShortsFragment : BaseFragment() {
         val likeIcon = BtUi.icon(root.context, R.drawable.ic_thumb_up, 32, Color.WHITE)
         val likeText = BtUi.text(root.context, "좋아요", 12f).apply { setTextColor(Color.WHITE) }
         val pauseIcon = BtUi.icon(root.context, R.drawable.ic_play_arrow, 84, Color.WHITE).apply {
-            visibility = View.GONE; alpha = 0.85f
+            visibility = View.GONE
+            alpha = 0.85f
             background = BtUi.rounded(0x66000000, BtUi.dp(root.context, 60).toFloat())
             setPadding(BtUi.dp(root.context, 18), BtUi.dp(root.context, 18), BtUi.dp(root.context, 18), BtUi.dp(root.context, 18))
         }
         val bigHeart = BtUi.icon(root.context, R.drawable.ic_thumb_up, 110, BtUi.ACCENT).apply { visibility = View.GONE }
         var channelUrl: String? = null
+
         // 유튜브 쇼츠처럼: 위 가운데 작은 회색 '2배 ▶▶' · 아래 '↓ 아래로 당기세요' 안내
         val speedBadge = BtUi.text(root.context, "2배 ▶▶", 14f, bold = true).apply {
             setTextColor(0xE6FFFFFF.toInt())
@@ -671,11 +738,15 @@ class ShortsFragment : BaseFragment() {
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
+
         /** 2배속 누르는 동안 숨길 것들 (제목·채널·오른쪽 버튼) */
         var chrome: List<View> = emptyList()
 
         fun boostUi(on: Boolean, hint: String?) {
-            chrome.forEach { v -> v.animate().cancel(); v.animate().alpha(if (on) 0f else 1f).setDuration(150).start() }
+            chrome.forEach { v ->
+                v.animate().cancel()
+                v.animate().alpha(if (on) 0f else 1f).setDuration(150).start()
+            }
             speedHint.text = hint ?: ""
             speedHint.visibility = if (on && hint != null) View.VISIBLE else View.GONE
         }
@@ -698,12 +769,15 @@ class ShortsFragment : BaseFragment() {
             h.videoBox.addView(h.thumb, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             root.addView(h.videoBox, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             // 아래쪽 글자 가독성용 그림자
-            root.addView(View(c).apply {
-                background = android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                    intArrayOf(0xCC000000.toInt(), 0x00000000)
-                )
-            }, FrameLayout.LayoutParams(MATCH_PARENT, dp(240), Gravity.BOTTOM))
+            root.addView(
+                View(c).apply {
+                    background = android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                        intArrayOf(0xCC000000.toInt(), 0x00000000)
+                    )
+                },
+                FrameLayout.LayoutParams(MATCH_PARENT, dp(240), Gravity.BOTTOM)
+            )
 
             // 아래 왼쪽: [프사][@채널][구독] / 제목  (유튜브 쇼츠처럼)
             val info = LinearLayout(c).apply {
@@ -715,9 +789,13 @@ class ShortsFragment : BaseFragment() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             chRow.addView(h.avatar, LinearLayout.LayoutParams(dp(36), dp(36)))
-            chRow.addView(h.channel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 0f).apply {
-                marginStart = dp(10); marginEnd = dp(10)
-            })
+            chRow.addView(
+                h.channel,
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 0f).apply {
+                    marginStart = dp(10)
+                    marginEnd = dp(10)
+                }
+            )
             chRow.addView(h.subBtn)
             // 프사·채널 이름 누르면 그 채널로
             val openCh = View.OnClickListener { openChannel(h.bindingAdapterPosition, h.channelUrl) }
@@ -757,12 +835,18 @@ class ShortsFragment : BaseFragment() {
             root.addView(h.pauseIcon, FrameLayout.LayoutParams(dp(120), dp(120), Gravity.CENTER))
             root.addView(h.bigHeart, FrameLayout.LayoutParams(dp(110), dp(110), Gravity.CENTER))
             root.addView(h.progress, FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.BOTTOM))
-            root.addView(h.speedBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(24)
-            })
-            root.addView(h.speedHint, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-                bottomMargin = dp(36)
-            })
+            root.addView(
+                h.speedBadge,
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                    topMargin = dp(24)
+                }
+            )
+            root.addView(
+                h.speedHint,
+                FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+                    bottomMargin = dp(36)
+                }
+            )
             h.chrome = listOf(info, side)
             root.holder = h
             return h
@@ -780,7 +864,9 @@ class ShortsFragment : BaseFragment() {
             h.bigHeart.visibility = View.GONE
             h.pauseIcon.visibility = View.GONE
             // 댓글 창 때 줄였던 모양 되돌리기 (칸 재사용)
-            h.videoBox.scaleX = 1f; h.videoBox.scaleY = 1f; h.videoBox.translationX = 0f
+            h.videoBox.scaleX = 1f
+            h.videoBox.scaleY = 1f
+            h.videoBox.translationX = 0f
             for (i in 0 until h.root.childCount) h.root.getChildAt(i).alpha = 1f
             bindSide(h, position)
             // 재사용된 칸에 다른 쇼츠의 화면이 남아 있으면 떼어 냄
@@ -814,10 +900,13 @@ class ShortsFragment : BaseFragment() {
             // 가로: 댓글이 오른쪽 → 영상은 왼쪽 남은 칸 가운데로
             box.animate().translationX(if (open) sheetH / 2f else 0f).setDuration(220).start()
         } else {
-            val scale = if (open && root.height > 0) ((root.height - sheetH).toFloat() / box.height.coerceAtLeast(1)).coerceIn(0.2f, 1f) else 1f
             box.pivotX = box.width / 2f
             box.pivotY = 0f
-            box.animate().scaleX(scale).scaleY(scale).translationX(0f).setDuration(220).start()
+            // Keep portrait video full width while the comments sheet overlays its lower part.
+            // Scaling both axes made the video look like a tiny thumbnail on narrow phones.
+            val visibleHeight = (root.height - sheetH).coerceAtLeast(0)
+            val videoOffset = if (open) -((box.height - visibleHeight).coerceAtLeast(0) / 2f) else 0f
+            box.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(videoOffset).setDuration(220).start()
         }
         // 영상 위 글자·버튼은 댓글 보는 동안 숨김
         for (i in 0 until h.root.childCount) {
@@ -831,7 +920,10 @@ class ShortsFragment : BaseFragment() {
         val url = chUrl ?: items[pos].uploaderUrl ?: return
         player?.pause()
         NavigationHelper.openChannelFragment(
-            requireActivity().supportFragmentManager, items[pos].serviceId, url, items[pos].uploaderName ?: ""
+            requireActivity().supportFragmentManager,
+            items[pos].serviceId,
+            url,
+            items[pos].uploaderName ?: ""
         )
     }
 
@@ -898,7 +990,10 @@ class ShortsFragment : BaseFragment() {
     /** 두 번 누르기: 가운데 큰 엄지가 잠깐 뜨고 좋아요. */
     private fun doubleTapLike(h: PageHolder) {
         h.bigHeart.apply {
-            visibility = View.VISIBLE; alpha = 1f; scaleX = 0.6f; scaleY = 0.6f
+            visibility = View.VISIBLE
+            alpha = 1f
+            scaleX = 0.6f
+            scaleY = 0.6f
             animate().scaleX(1.1f).scaleY(1.1f).setDuration(180).withEndAction {
                 animate().alpha(0f).setStartDelay(350).setDuration(250).withEndAction { visibility = View.GONE }.start()
             }.start()
@@ -908,9 +1003,12 @@ class ShortsFragment : BaseFragment() {
 
     private fun share(pos: Int) {
         if (pos !in items.indices) return
-        startActivity(Intent.createChooser(
-            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, items[pos].url), "공유"
-        ))
+        startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, items[pos].url),
+                "공유"
+            )
+        )
     }
 
     private fun openFull(pos: Int) {
@@ -918,8 +1016,13 @@ class ShortsFragment : BaseFragment() {
         player?.pause()
         val it = items[pos]
         NavigationHelper.openVideoDetailFragment(
-            requireContext(), requireActivity().supportFragmentManager,
-            it.serviceId, it.url, it.name, null, false
+            requireContext(),
+            requireActivity().supportFragmentManager,
+            it.serviceId,
+            it.url,
+            it.name,
+            null,
+            false
         )
     }
 
@@ -968,7 +1071,10 @@ class ShortsFragment : BaseFragment() {
                 boosted = true
                 parent?.requestDisallowInterceptTouchEvent(true) // 2배속 중엔 넘기기 막기
                 player?.setPlaybackParameters(PlaybackParameters(2f))
-                holder?.speedBadge?.apply { text = "2배 ▶▶"; visibility = View.VISIBLE }
+                holder?.speedBadge?.apply {
+                    text = "2배 ▶▶"
+                    visibility = View.VISIBLE
+                }
                 holder?.boostUi(true, "↓  2배속을 고정하려면 아래로 당기세요.")
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 boostOwner = this
@@ -987,6 +1093,7 @@ class ShortsFragment : BaseFragment() {
             if (boostOwner === this) boostOwner = null
         }
         private var unlockedNow = false
+
         /** 이번 누름에서 이미 고정/해제를 했는지 */
         private var toggled = false
 
@@ -1005,24 +1112,35 @@ class ShortsFragment : BaseFragment() {
                 MotionEvent.ACTION_DOWN -> {
                     cancelBoost()
                     down = true
-                    downX = ev.x; downY = ev.y; downAt = ev.eventTime; moved = false
+                    downX = ev.x
+                    downY = ev.y
+                    downAt = ev.eventTime
+                    moved = false
                     unlockedNow = false
                     // 가장자리 + (태블릿 가로처럼) 영상 양옆 빈 곳 어디든
-                    val tex = holder?.videoBox?.let { vb -> (0 until vb.childCount).map { vb.getChildAt(it) }
-                        .firstOrNull { it is TextureView && it.width > 0 && it.visibility == View.VISIBLE } }
+                    val tex = holder?.videoBox?.let { vb ->
+                        (0 until vb.childCount).map { vb.getChildAt(it) }
+                            .firstOrNull { it is TextureView && it.width > 0 && it.visibility == View.VISIBLE }
+                    }
                     val outside = tex != null && tex.width < width * 0.8f && (ev.x < tex.left || ev.x > tex.right)
-                    @Suppress("UNUSED_VARIABLE") val edge = outside || ev.x < width * 0.25f || ev.x > width * 0.75f
+
+                    @Suppress("UNUSED_VARIABLE")
+                    val edge = outside || ev.x < width * 0.25f || ev.x > width * 0.75f
                     // 버튼(좋아요·댓글·공유·구독·프사) 위를 누른 건 일시정지·2배속으로 치지 않음
                     onControl = hitsClickable(this, ev.x, ev.y)
                     // 유튜브처럼 화면 어디든 꾹 누르면 2배속
                     if (!onControl) postDelayed(boost, 400L)
                 }
+
                 MotionEvent.ACTION_MOVE -> if (boosted && !toggled && ev.y - downY > slop * 4) {
                     toggled = true
                     if (!speedLocked) {
                         // 2배속 중 아래로 당기면 → 2배속 고정
                         speedLocked = true
-                        holder?.speedBadge?.apply { text = "2배 ▶▶ 고정"; visibility = View.VISIBLE }
+                        holder?.speedBadge?.apply {
+                            text = "2배 ▶▶ 고정"
+                            visibility = View.VISIBLE
+                        }
                         holder?.boostUi(true, "2배속으로 고정했어요")
                     } else {
                         // 고정 중 꾹 누르고 아래로 당기면 → 보통 속도로
@@ -1038,6 +1156,7 @@ class ShortsFragment : BaseFragment() {
                     moved = true
                     removeCallbacks(boost)
                 }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     down = false
                     val wasBoosted = boosted

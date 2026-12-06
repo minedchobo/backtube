@@ -19,6 +19,8 @@ import android.widget.Toast
 import androidx.core.text.HtmlCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import org.schabi.newpipe.R
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -28,8 +30,6 @@ import org.schabi.newpipe.extractor.stream.Description
 import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.util.image.CoilHelper
 import org.schabi.newpipe.ytaccount.YtAccount
-import java.lang.ref.WeakReference
-import java.util.concurrent.Executors
 
 /**
  * 쇼츠 댓글 창: 유튜브처럼 아래에서 올라오고, 위쪽에는 영상이 계속 재생된다.
@@ -39,7 +39,7 @@ class ShortsComments(
     private val activity: Activity,
     private val host: FrameLayout,
     /** 열림/닫힘 + 창 높이 (영상 줄이기용) */
-    private val onState: (open: Boolean, sheetHeight: Int) -> Unit,
+    private val onState: (open: Boolean, sheetHeight: Int) -> Unit
 ) {
     private val c = activity
     private fun dp(v: Int) = BtUi.dp(c, v)
@@ -60,12 +60,14 @@ class ShortsComments(
 
     private sealed class Row {
         class Comment(val item: CommentsInfoItem, val reply: Boolean) : Row()
+
         /** '답글 N개' / '답글 더 보기' 버튼 */
         class Replies(val parent: CommentsInfoItem, val page: Page, val label: String, var busy: Boolean = false) : Row()
         object More : Row()
     }
 
     val isOpen get() = sheet != null
+
     /** 가로 화면: 오른쪽 패널 */
     private var side = false
 
@@ -74,8 +76,9 @@ class ShortsComments(
         this.serviceId = serviceId
         this.url = url
         side = host.width > host.height
-        // 세로: 아래 62% / 가로: 오른쪽 45% 전체 높이 (유튜브처럼)
-        val h = if (side) host.height else (host.height * 0.62f).toInt()
+        // 세로는 처음부터 댓글을 넉넉히 보여 주고, 손잡이를 올리면 거의 전체 화면까지 확장한다.
+        val maxPortraitHeight = (host.height - dp(16)).coerceAtLeast(dp(240))
+        val h = if (side) host.height else minOf((host.height * 0.82f).toInt(), maxPortraitHeight)
         val w = if (side) (host.width * 0.45f).toInt() else host.width
         halfH = h
 
@@ -83,8 +86,14 @@ class ShortsComments(
         scrim = View(c).apply {
             setOnClickListener { close() }
         }
-        host.addView(scrim, if (side) FrameLayout.LayoutParams(host.width - w, MATCH_PARENT, Gravity.START)
-            else FrameLayout.LayoutParams(MATCH_PARENT, host.height - h, Gravity.TOP))
+        host.addView(
+            scrim,
+            if (side) {
+                FrameLayout.LayoutParams(host.width - w, MATCH_PARENT, Gravity.START)
+            } else {
+                FrameLayout.LayoutParams(MATCH_PARENT, host.height - h, Gravity.TOP)
+            }
+        )
 
         val s = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -98,17 +107,28 @@ class ShortsComments(
         }
         // 손잡이 + 제목줄 (여기를 끌어 내리면 닫힘)
         val top = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        top.addView(View(c).apply { background = BtUi.rounded(0x66FFFFFF, dp(3).toFloat()) },
-            LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(10) })
+        top.addView(
+            View(c).apply { background = BtUi.rounded(0x66FFFFFF, dp(3).toFloat()) },
+            LinearLayout.LayoutParams(dp(40), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(10)
+            }
+        )
         val head = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), dp(10), dp(8), dp(10))
         }
         head.addView(BtUi.text(c, "댓글", 19f, bold = true).apply { setTextColor(Color.WHITE) })
-        countText = BtUi.text(c, "", 16f).apply { setTextColor(0xFFAAAAAA.toInt()); setPadding(dp(10), 0, 0, 0) }
+        countText = BtUi.text(c, "", 16f).apply {
+            setTextColor(0xFFAAAAAA.toInt())
+            setPadding(dp(10), 0, 0, 0)
+        }
         head.addView(countText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        val x = FrameLayout(c).apply { setPadding(dp(10), dp(10), dp(10), dp(10)); addView(BtUi.icon(c, R.drawable.ic_close, 28, Color.WHITE)) }
+        val x = FrameLayout(c).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            addView(BtUi.icon(c, R.drawable.ic_close, 28, Color.WHITE))
+        }
         BtUi.clickable(x) { close() }
         head.addView(x)
         top.addView(head)
@@ -129,7 +149,10 @@ class ShortsComments(
             })
         }
         body.addView(list, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        status = BtUi.text(c, "댓글 불러오는 중…", 15f).apply { setTextColor(0xFFAAAAAA.toInt()); gravity = Gravity.CENTER }
+        status = BtUi.text(c, "댓글 불러오는 중…", 15f).apply {
+            setTextColor(0xFFAAAAAA.toInt())
+            gravity = Gravity.CENTER
+        }
         body.addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         s.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -142,7 +165,8 @@ class ShortsComments(
         }
         val me = ImageView(c).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = BtUi.rounded(0x33FFFFFF, dp(17).toFloat()); clipToOutline = true
+            background = BtUi.rounded(0x33FFFFFF, dp(17).toFloat())
+            clipToOutline = true
         }
         if (YtAccount.isLoggedIn(c)) CoilHelper.loadAvatar(me, YtAccount.channelAvatar(c))
         comp.addView(me, LinearLayout.LayoutParams(dp(34), dp(34)))
@@ -157,8 +181,14 @@ class ShortsComments(
         comp.addView(pill, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
         s.addView(comp)
 
-        host.addView(s, if (side) FrameLayout.LayoutParams(w, MATCH_PARENT, Gravity.END)
-            else FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.BOTTOM))
+        host.addView(
+            s,
+            if (side) {
+                FrameLayout.LayoutParams(w, MATCH_PARENT, Gravity.END)
+            } else {
+                FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.BOTTOM)
+            }
+        )
         sheet = s
         openRef = WeakReference(this)
         if (side) {
@@ -199,23 +229,38 @@ class ShortsComments(
     private fun enableDrag(handle: View, s: View) {
         var startY = 0f
         var startH = 0
-        fun maxH() = host.height - dp(150)
+
+        // 150dp를 남기면 댓글을 최대로 키워도 영상이 화면을 많이 차지한다.
+        // 상태 표시줄은 host 바깥에 있으므로 댓글 창은 host 상단 가까이까지 확장해도 가리지 않는다.
+        fun maxH() = (host.height - dp(16)).coerceAtLeast(dp(240))
         fun setH(h: Int) {
             if (s.layoutParams.height != h) s.layoutParams = s.layoutParams.apply { height = h }
             scrim?.let { sc -> sc.layoutParams = sc.layoutParams.apply { height = host.height - h } }
         }
         handle.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startY = ev.rawY; startH = s.height; true }
-                MotionEvent.ACTION_MOVE -> {
-                    val want = (startH - (ev.rawY - startY)).toInt()
-                    if (want >= halfH) { setH(minOf(want, maxH())); s.translationY = 0f }
-                    else { setH(halfH); s.translationY = (halfH - want).toFloat() }
+                MotionEvent.ACTION_DOWN -> {
+                    startY = ev.rawY
+                    startH = s.height
                     true
                 }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val want = (startH - (ev.rawY - startY)).toInt()
+                    if (want >= halfH) {
+                        setH(minOf(want, maxH()))
+                        s.translationY = 0f
+                    } else {
+                        setH(halfH)
+                        s.translationY = (halfH - want).toFloat()
+                    }
+                    true
+                }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     when {
                         s.translationY > halfH * 0.25f -> close()
+
                         s.height > halfH -> {
                             // 반쯤 / 거의 전체 중 가까운 쪽으로 붙음
                             val target = if (s.height > (halfH + maxH()) / 2) maxH() else halfH
@@ -226,10 +271,15 @@ class ShortsComments(
                             }
                             onState(true, target)
                         }
-                        else -> { s.animate().translationY(0f).setDuration(150).start(); onState(true, halfH) }
+
+                        else -> {
+                            s.animate().translationY(0f).setDuration(150).start()
+                            onState(true, halfH)
+                        }
                     }
                     true
                 }
+
                 else -> false
             }
         }
@@ -237,7 +287,8 @@ class ShortsComments(
     // ---------- 불러오기 ----------
 
     private fun reload() {
-        rows.clear(); adapter.notifyDataSetChanged()
+        rows.clear()
+        adapter.notifyDataSetChanged()
         status.visibility = View.VISIBLE
         status.text = "댓글 불러오는 중…"
         nextPage = null
@@ -248,7 +299,8 @@ class ShortsComments(
                 if (sheet == null || forUrl != url) return@runOnUiThread
                 r.onSuccess { info ->
                     if (info.isCommentsDisabled) {
-                        status.text = "댓글을 쓸 수 없는 영상이에요"; return@onSuccess
+                        status.text = "댓글을 쓸 수 없는 영상이에요"
+                        return@onSuccess
                     }
                     countText.text = if (info.commentsCount >= 0) shortCount(info.commentsCount.toLong()) else ""
                     addComments(info.relatedItems)
@@ -343,22 +395,28 @@ class ShortsComments(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH = when (viewType) {
             0 -> VH(commentView())
-            1 -> VH(BtUi.text(c, "", 14f, bold = true).apply {
-                setTextColor(BtUi.ACCENT)
-                setPadding(dp(70), dp(2), dp(16), dp(12))
-                layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-            })
+
+            1 -> VH(
+                BtUi.text(c, "", 14f, bold = true).apply {
+                    setTextColor(BtUi.ACCENT)
+                    setPadding(dp(70), dp(2), dp(16), dp(12))
+                    layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                }
+            )
+
             else -> VH(ProgressBar(c).apply { layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, dp(48)) })
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
             when (val r = rows[position]) {
                 is Row.Comment -> bindComment(h.itemView as LinearLayout, r)
+
                 is Row.Replies -> (h.itemView as TextView).apply {
                     text = if (r.busy) "불러오는 중…" else "▾  ${r.label}"
                     setPadding(dp(70), dp(2), dp(16), dp(12))
                     setOnClickListener { loadReplies(r) }
                 }
+
                 Row.More -> {}
             }
         }
@@ -371,43 +429,75 @@ class ShortsComments(
         }
         val av = ImageView(c).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = BtUi.rounded(0x33FFFFFF, dp(20).toFloat()); clipToOutline = true
+            background = BtUi.rounded(0x33FFFFFF, dp(20).toFloat())
+            clipToOutline = true
             id = android.R.id.icon
         }
         row.addView(av, LinearLayout.LayoutParams(dp(40), dp(40)))
-        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        col.addView(BtUi.text(c, "", 13f, lines = 1).apply {
-            setTextColor(0xFFAAAAAA.toInt()); ellipsize = TextUtils.TruncateAt.END; id = android.R.id.text1
-        })
-        col.addView(BtUi.text(c, "", 15f).apply {
-            setTextColor(Color.WHITE); maxLines = 6; ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(3), 0, 0); id = android.R.id.text2
-        })
+        val col = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        col.addView(
+            BtUi.text(c, "", 13f, lines = 1).apply {
+                setTextColor(0xFFAAAAAA.toInt())
+                ellipsize = TextUtils.TruncateAt.END
+                id = android.R.id.text1
+            }
+        )
+        col.addView(
+            BtUi.text(c, "", 15f).apply {
+                setTextColor(Color.WHITE)
+                maxLines = 6
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, 0)
+                id = android.R.id.text2
+            }
+        )
         // 한국어가 아닌 댓글 번역
-        col.addView(BtUi.text(c, "번역하기", 13f, bold = true).apply {
-            setTextColor(BtUi.ACCENT); setPadding(0, dp(4), 0, 0); id = android.R.id.button3; visibility = View.GONE
-        })
+        col.addView(
+            BtUi.text(c, "번역하기", 13f, bold = true).apply {
+                setTextColor(BtUi.ACCENT)
+                setPadding(0, dp(4), 0, 0)
+                id = android.R.id.button3
+                visibility = View.GONE
+            }
+        )
         val acts = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, 0)
         }
-        acts.addView(BtUi.icon(c, R.drawable.ic_thumb_up, 18, 0xFFCCCCCC.toInt()).apply {
-            setOnClickListener {
-                Toast.makeText(c, "댓글 좋아요는 유튜브가 다른 앱에 열어 주지 않아 누를 수 없어요", Toast.LENGTH_SHORT).show()
+        acts.addView(
+            BtUi.icon(c, R.drawable.ic_thumb_up, 18, 0xFFCCCCCC.toInt()).apply {
+                setOnClickListener {
+                    Toast.makeText(c, "댓글 좋아요는 유튜브가 다른 앱에 열어 주지 않아 누를 수 없어요", Toast.LENGTH_SHORT).show()
+                }
             }
-        })
-        acts.addView(BtUi.text(c, "", 13f).apply {
-            setTextColor(0xFFCCCCCC.toInt()); setPadding(dp(6), 0, dp(22), 0); id = android.R.id.summary
-        })
-        acts.addView(BtUi.text(c, "답글", 13f, bold = true).apply {
-            setTextColor(0xFFCCCCCC.toInt()); setPadding(dp(4), dp(4), dp(12), dp(4)); id = android.R.id.button1
-        })
+        )
+        acts.addView(
+            BtUi.text(c, "", 13f).apply {
+                setTextColor(0xFFCCCCCC.toInt())
+                setPadding(dp(6), 0, dp(22), 0)
+                id = android.R.id.summary
+            }
+        )
+        acts.addView(
+            BtUi.text(c, "답글", 13f, bold = true).apply {
+                setTextColor(0xFFCCCCCC.toInt())
+                setPadding(dp(4), dp(4), dp(12), dp(4))
+                id = android.R.id.button1
+            }
+        )
         col.addView(acts)
         row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        row.addView(BtUi.icon(c, R.drawable.ic_more_vert, 22, 0xFFCCCCCC.toInt()).apply {
-            id = android.R.id.button2
-            setPadding(dp(6), dp(2), 0, dp(6))
-        }, LinearLayout.LayoutParams(dp(30), dp(30)))
+        row.addView(
+            BtUi.icon(c, R.drawable.ic_more_vert, 22, 0xFFCCCCCC.toInt()).apply {
+                id = android.R.id.button2
+                setPadding(dp(6), dp(2), 0, dp(6))
+            },
+            LinearLayout.LayoutParams(dp(30), dp(30))
+        )
         return row
     }
 
@@ -451,11 +541,16 @@ class ShortsComments(
 
     init {
         // 예전에 로그인해서 내 채널 ID 가 저장 안 된 경우 한 번 받아 둠
-        if (myId == null && YtAccount.isLoggedIn(activity)) io.execute {
-            runCatching {
-                val api = org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: return@execute)
-                api.myChannel()
-                api.lastChannelId?.let { YtAccount.saveChannelId(activity, it); myId = it }
+        if (myId == null && YtAccount.isLoggedIn(activity)) {
+            io.execute {
+                runCatching {
+                    val api = org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: return@execute)
+                    api.myChannel()
+                    api.lastChannelId?.let {
+                        YtAccount.saveChannelId(activity, it)
+                        myId = it
+                    }
+                }
             }
         }
     }
@@ -489,39 +584,47 @@ class ShortsComments(
         val it = r.item
         val id = it.commentId ?: return
         BtSheet.show(activity, null) { body, d ->
-            body.addView(BtSheet.row(activity, R.drawable.ic_bt_edit, "수정") {
-                d.dismiss()
-                val cur = (edited[id] ?: text(it.commentText)).toString()
-                DetailExtras.writeCommentEx(activity, url, null, null, id, cur) { _, t ->
-                    edited[id] = t
-                    rows.indexOf(r).takeIf { i -> i >= 0 }?.let { i -> adapter.notifyItemChanged(i) }
+            body.addView(
+                BtSheet.row(activity, R.drawable.ic_bt_edit, "수정") {
+                    d.dismiss()
+                    val cur = (edited[id] ?: text(it.commentText)).toString()
+                    DetailExtras.writeCommentEx(activity, url, null, null, id, cur) { _, t ->
+                        edited[id] = t
+                        rows.indexOf(r).takeIf { i -> i >= 0 }?.let { i -> adapter.notifyItemChanged(i) }
+                    }
                 }
-            })
-            body.addView(BtSheet.row(activity, R.drawable.ic_delete, "삭제") {
-                d.dismiss()
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle("댓글 삭제")
-                    .setMessage("이 댓글을 삭제할까요? 되돌릴 수 없어요.")
-                    .setNegativeButton("취소", null)
-                    .setPositiveButton("삭제") { _, _ ->
-                        io.execute {
-                            val res = runCatching {
-                                org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: error("다시 로그인해 주세요")).deleteComment(id)
+            )
+            body.addView(
+                BtSheet.row(activity, R.drawable.ic_delete, "삭제") {
+                    d.dismiss()
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle("댓글 삭제")
+                        .setMessage("이 댓글을 삭제할까요? 되돌릴 수 없어요.")
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("삭제") { _, _ ->
+                            io.execute {
+                                val res = runCatching {
+                                    org.schabi.newpipe.ytaccount.YtApi(YtAccount.tokenBlocking(activity) ?: error("다시 로그인해 주세요")).deleteComment(id)
+                                }
+                                activity.runOnUiThread {
+                                    res.onSuccess {
+                                        val i = rows.indexOf(r)
+                                        if (i >= 0) {
+                                            rows.removeAt(i)
+                                            adapter.notifyItemRemoved(i)
+                                            // 그 댓글의 '답글 N개' 줄도 같이 치움
+                                            (rows.getOrNull(i) as? Row.Replies)?.takeIf { x -> x.parent === r.item }?.let {
+                                                rows.removeAt(i)
+                                                adapter.notifyItemRemoved(i)
+                                            }
+                                        }
+                                        Toast.makeText(activity, "댓글을 삭제했어요", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { e -> Toast.makeText(activity, "삭제하지 못했어요: ${e.message}", Toast.LENGTH_LONG).show() }
+                                }
                             }
-                            activity.runOnUiThread {
-                                res.onSuccess {
-                                    val i = rows.indexOf(r)
-                                    if (i >= 0) {
-                                        rows.removeAt(i); adapter.notifyItemRemoved(i)
-                                        // 그 댓글의 '답글 N개' 줄도 같이 치움
-                                        (rows.getOrNull(i) as? Row.Replies)?.takeIf { x -> x.parent === r.item }?.let { rows.removeAt(i); adapter.notifyItemRemoved(i) }
-                                    }
-                                    Toast.makeText(activity, "댓글을 삭제했어요", Toast.LENGTH_SHORT).show()
-                                }.onFailure { e -> Toast.makeText(activity, "삭제하지 못했어요: ${e.message}", Toast.LENGTH_LONG).show() }
-                            }
-                        }
-                    }.show()
-            })
+                        }.show()
+                }
+            )
         }
     }
 

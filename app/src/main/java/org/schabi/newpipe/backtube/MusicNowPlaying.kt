@@ -66,7 +66,9 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         }
     }
     private val title = BtUi.text(a, "", 24f, bold = true, lines = 1).apply {
-        setTextColor(white); ellipsize = TextUtils.TruncateAt.MARQUEE; marqueeRepeatLimit = -1; isSelected = true
+        // 긴 제목은 스포티파이처럼 옆으로 흐르게 (maxLines 만으론 흐르지 않고 '…' 없이 잘렸음 → 한 줄 모드 필요)
+        setTextColor(white); isSingleLine = true; setHorizontallyScrolling(true)
+        ellipsize = TextUtils.TruncateAt.MARQUEE; marqueeRepeatLimit = -1; isSelected = true
     }
     private val artist = BtUi.text(a, "", 16f, lines = 1).apply { setTextColor(dim); ellipsize = TextUtils.TruncateAt.END }
     private val likeChip = chip(R.drawable.ic_thumb_up, "좋아요")

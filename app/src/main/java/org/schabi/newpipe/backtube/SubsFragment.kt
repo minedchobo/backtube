@@ -115,7 +115,12 @@ class SubsFragment : BaseFragment() {
         val c = requireContext()
         row.removeAllViews()
         if (list.isEmpty()) {
-            row.addView(BtUi.text(c, "아직 구독한 채널이 없어요 · 보관함 → 로그인하면 유튜브 구독을 가져와요", 14f, alpha = 0.6f).apply { setPadding(dp(8), dp(16), dp(8), dp(16)) })
+            row.addView(BtUi.text(
+                c,
+                if (org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) "아직 구독한 채널이 없어요 · 보관함 → 계정 → '구독 채널 다시 가져오기'로 유튜브 구독을 가져올 수 있어요"
+                else "아직 구독한 채널이 없어요 · 보관함 → 로그인하면 유튜브 구독을 가져와요",
+                14f, alpha = 0.6f
+            ).apply { setPadding(dp(8), dp(16), dp(8), dp(16)) })
             return
         }
         for (s in list.sortedBy { it.name?.lowercase() ?: "" }) row.addView(chip(s))

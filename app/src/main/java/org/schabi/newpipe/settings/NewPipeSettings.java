@@ -61,6 +61,17 @@ public final class NewPipeSettings {
         PreferenceManager.setDefaultValues(context, R.xml.debug_settings, true);
         PreferenceManager.setDefaultValues(context, R.xml.backup_restore_settings, true);
 
+        // 귤튜브 1.5.4: '다음 영상 자동 대기열'을 유튜브처럼 켬 (NewPipe 에서 물려받은 '꺼짐'이
+        // 첫 실행 때 저장돼 있어서 기본값만 바꿔선 안 바뀜) — 한 번만, 그 뒤 사용자가 끄면 그대로
+        final android.content.SharedPreferences prefs =
+                PreferenceManager.getDefaultSharedPreferences(context);
+        if (!prefs.getBoolean("bt_auto_queue_on_v154", false)) {
+            prefs.edit()
+                    .putBoolean(context.getString(R.string.auto_queue_key), true)
+                    .putBoolean("bt_auto_queue_on_v154", true)
+                    .apply();
+        }
+
         saveDefaultVideoDownloadDirectory(context);
         saveDefaultAudioDownloadDirectory(context);
 

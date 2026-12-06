@@ -95,12 +95,16 @@ class AccountActivity : AppCompatActivity() {
             minHeight = dp(56)
         }
         BtUi.clickable(loginBtn) { if (!busy) login() }
-        root.addView(loginBtn, LinearLayout.LayoutParams(
-            dp(minOf(resources.configuration.screenWidthDp - 48, 480)), WRAP_CONTENT
-        ).apply {
-            setMargins(dp(24), dp(24), dp(24), 0)
-            gravity = Gravity.CENTER_HORIZONTAL
-        })
+        root.addView(
+            loginBtn,
+            LinearLayout.LayoutParams(
+                dp(minOf(resources.configuration.screenWidthDp - 48, 480)),
+                WRAP_CONTENT
+            ).apply {
+                setMargins(dp(24), dp(24), dp(24), 0)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        )
         // 비밀번호 없이: 휴대폰에 등록된 구글 계정으로 (브랜드 채널은 못 고름)
         quickBtn = BtUi.text(c, "휴대폰에 있는 계정으로 바로 로그인\n(비밀번호 없이 · 기본 채널만)", 14f, alpha = 0.85f).apply {
             gravity = Gravity.CENTER
@@ -108,23 +112,33 @@ class AccountActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         BtUi.clickable(quickBtn) { if (!busy) login(quick = true) }
-        root.addView(quickBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            topMargin = dp(8)
-        })
+        root.addView(
+            quickBtn,
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(8)
+            }
+        )
 
         // 로그인 후 메뉴
         accountRows = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         accountRows.addView(BtUi.section(c, "내 유튜브"))
-        accountRows.addView(BtUi.navRow(c, R.drawable.ic_person, "내 채널 보기", "내 영상·재생목록") {
-            YtAccount.openMyChannel(c)
-        })
-        accountRows.addView(BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", null) {
-            YtListActivity.openLiked(c)
-        })
-        accountRows.addView(BtUi.navRow(c, R.drawable.ic_playlist_play, "내 재생목록", null) {
-            YtListActivity.openPlaylists(c)
-        })
+        accountRows.addView(
+            BtUi.navRow(c, R.drawable.ic_person, "내 채널 보기", "내 영상·재생목록") {
+                YtAccount.openMyChannel(c)
+            }
+        )
+        accountRows.addView(
+            BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", null) {
+                YtListActivity.openLiked(c)
+            }
+        )
+        accountRows.addView(
+            BtUi.navRow(c, R.drawable.ic_playlist_play, "내 재생목록", null) {
+                YtListActivity.openPlaylists(c)
+            }
+        )
+        driveRow = buildDriveRow().also { accountRows.addView(it) }
         accountRows.addView(
             BtUi.navRow(c, R.drawable.ic_refresh, "구독 채널 다시 가져오기", "유튜브에서 새로 구독한 채널을 가져와요") {
                 if (!busy) importSubs()
@@ -136,9 +150,11 @@ class AccountActivity : AppCompatActivity() {
                 if (!busy) confirmSwitch()
             }
         )
-        accountRows.addView(BtUi.navRow(c, R.drawable.ic_close, "로그아웃", "앱의 구독 목록은 그대로 남아요") {
-            if (!busy) logout()
-        })
+        accountRows.addView(
+            BtUi.navRow(c, R.drawable.ic_close, "로그아웃", "앱의 구독 목록은 그대로 남아요") {
+                if (!busy) logout()
+            }
+        )
         root.addView(accountRows)
 
         root.addView(
@@ -147,7 +163,8 @@ class AccountActivity : AppCompatActivity() {
                 "· 로그인하면 유튜브 구독 채널이 '구독' 탭에 들어와요.\n" +
                     "· 앱에서 구독·구독 취소하면 유튜브 계정에도 똑같이 반영돼요.\n" +
                     "· 유튜브 홈 추천과 시청 기록은 유튜브가 다른 앱에 주지 않아 가져올 수 없어요.",
-                14f, alpha = 0.6f
+                14f,
+                alpha = 0.6f
             ).apply { setPadding(dp(24), dp(24), dp(24), 0) }
         )
 
@@ -187,8 +204,11 @@ class AccountActivity : AppCompatActivity() {
             this,
             "구글 로그인 안내",
             listOf(
-                if (quick) "휴대폰에 등록된 계정 중 하나를 고르세요. (채널을 고르려면 위의 큰 버튼으로 로그인)"
-                else "계정을 고르세요. 채널이 여러 개면 '채널 선택'에서 쓸 채널을 누르세요.",
+                if (quick) {
+                    "휴대폰에 등록된 계정 중 하나를 고르세요. (채널을 고르려면 위의 큰 버튼으로 로그인)"
+                } else {
+                    "계정을 고르세요. 채널이 여러 개면 '채널 선택'에서 쓸 채널을 누르세요."
+                },
                 "'Google에서 확인하지 않은 앱'이 나오면 [고급] → 맨 아래 [귤튜브(으)로 이동]을 누르세요. 개인이 만든 앱이라 나오는 안내예요.",
                 "권한 화면에서 [모두 선택]에 체크하고 [계속]을 누르면 앱으로 돌아와요. (체크 안 하면 구독·댓글이 안 돼요)"
             ),
@@ -201,6 +221,69 @@ class AccountActivity : AppCompatActivity() {
                 WebLogin.start(this)
             }
         }
+    }
+
+    private var driveRow: android.view.View? = null
+
+    /** Drive 동기화 줄 (연결 상태가 바뀌면 다시 만들어 바꿔 끼움). */
+    private fun buildDriveRow(): android.view.View {
+        val c = this
+        val driveOn = org.schabi.newpipe.backtube.DriveMusicSync.isConnected(c)
+        val driveSub = if (driveOn) {
+            "연결됨 · 누르면 지금 맞추기"
+        } else {
+            org.schabi.newpipe.backtube.DriveMusicSync.lastError(c)?.let { "연결 안 됨 · $it" }
+                ?: "꺼짐 · 다른 기기와 믹스·이어 듣기 맞추기"
+        }
+        return BtUi.navRow(
+            c,
+            R.drawable.ic_refresh,
+            if (driveOn) "Google Drive 동기화" else "Google Drive 동기화 연결",
+            driveSub
+        ) {
+            if (busy) return@navRow
+            if (org.schabi.newpipe.backtube.DriveMusicSync.isConnected(c)) {
+                setBusy(true, "동기화하는 중…")
+                org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) { restored ->
+                    val ok = org.schabi.newpipe.backtube.DriveMusicSync.isConnected(applicationContext) &&
+                        org.schabi.newpipe.backtube.DriveMusicSync.lastError(applicationContext) == null
+                    setBusy(
+                        false,
+                        if (!ok) {
+                            "동기화 실패: ${org.schabi.newpipe.backtube.DriveMusicSync.lastError(applicationContext)}"
+                        } else if (restored) {
+                            "다른 기기의 음악 상태를 가져왔어요."
+                        } else {
+                            "동기화했어요."
+                        }
+                    )
+                    if (!isDestroyed) refreshDriveRow()
+                }
+            } else {
+                BtUi.guideDialog(
+                    this,
+                    "Drive 동기화 권한",
+                    listOf(
+                        "앱 전용 Drive 저장 공간에 음악 믹스, 추천 목록, 이어 듣기 상태를 저장합니다.",
+                        "일반 Drive 파일은 읽지 않습니다. Google 로그인 화면에서 권한을 허용해 주세요.",
+                        "채널을 고르는 화면에서는 지금과 같은 채널(${YtAccount.channelTitle(c) ?: "내 채널"})을 고르세요. " +
+                            "다른 기기도 같은 채널로 연결해야 서로 맞춰져요."
+                    ),
+                    "연결"
+                ) {
+                    setBusy(true, "Drive 권한을 연결하는 중…")
+                    WebLogin.start(this, withDrive = true)
+                }
+            }
+        }
+    }
+
+    private fun refreshDriveRow() {
+        val old = driveRow ?: return
+        val i = accountRows.indexOfChild(old)
+        if (i < 0) return
+        accountRows.removeViewAt(i)
+        driveRow = buildDriveRow().also { accountRows.addView(it, i) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -228,9 +311,15 @@ class AccountActivity : AppCompatActivity() {
         Thread {
             try {
                 val token = WebLogin.finish(applicationContext, android.net.Uri.parse(raw))
-                runOnUiThread { finishing = false; onAuthorized(token) }
+                runOnUiThread {
+                    finishing = false
+                    onAuthorized(token)
+                }
             } catch (e: Exception) {
-                runOnUiThread { finishing = false; setBusy(false, errorText(e)) }
+                runOnUiThread {
+                    finishing = false
+                    setBusy(false, errorText(e))
+                }
             }
         }.start()
     }
@@ -259,7 +348,21 @@ class AccountActivity : AppCompatActivity() {
                 val (title, pic) = api.myChannel()
                 YtAccount.saveLogin(applicationContext, title, pic)
                 YtAccount.saveChannelId(applicationContext, api.lastChannelId)
+                YtAccount.saveChannelCountry(applicationContext, api.lastChannelCountry)
                 val added = YtAccount.importSubscriptions(applicationContext, api)
+                org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) {
+                    val app = applicationContext
+                    val message = when {
+                        org.schabi.newpipe.backtube.DriveMusicSync.isConnected(app) -> "Google Drive 동기화가 연결됐어요."
+
+                        // Drive 권한을 고르지 않고 로그인했으면 조용히 (유튜브 기능은 그대로 됨)
+                        !WebLogin.hasScope(app, org.schabi.newpipe.backtube.DriveMusicSync.SCOPE) -> null
+
+                        else -> "Drive 동기화에 실패했어요: ${org.schabi.newpipe.backtube.DriveMusicSync.lastError(app) ?: "잠시 뒤 다시 시도해 주세요."}"
+                    }
+                    if (message != null) Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                    if (!isDestroyed) refreshDriveRow()
+                }
                 runOnUiThread { setBusy(false, "로그인했어요. 구독 채널 ${added}개를 가져왔어요.") }
             } catch (e: Exception) {
                 runOnUiThread { setBusy(false, errorText(e)) }

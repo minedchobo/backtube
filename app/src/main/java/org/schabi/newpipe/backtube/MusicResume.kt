@@ -22,15 +22,19 @@ object MusicResume {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun shuffleOn(c: Context) = prefs(c).getBoolean("shuffle", false)
-    fun setShuffle(c: Context, on: Boolean) = prefs(c).edit().putBoolean("shuffle", on).apply()
-
     /** 재생목록을 소리만으로 처음부터(또는 섞어서) 재생하고 이어 듣기용으로 저장. */
     private const val MAX_QUEUE = 200
 
     fun play(
-        c: Context, key: String, title: String, thumb: String?, songs: List<YtApi.Video>,
-        start: Int = 0, background: Boolean = false, shuffle: Boolean = shuffleOn(c)
+        c: Context,
+        key: String,
+        title: String,
+        thumb: String?,
+        songs: List<YtApi.Video>,
+        start: Int = 0,
+        background: Boolean = false,
+        shuffle: Boolean = false,
+        startMs: Long = 0
     ) {
         if (songs.isEmpty()) {
             Toast.makeText(c, "재생할 곡이 없어요.", Toast.LENGTH_SHORT).show()
@@ -45,7 +49,7 @@ object MusicResume {
             first -= from
         }
         save(c, key, title, thumb, order, first)
-        start(c, key, order, first, background)
+        start(c, key, order, first, background, startMs)
     }
 
     /** 마지막으로 듣던 재생목록을 그 곡부터 이어서. 없으면 false. */
@@ -54,7 +58,8 @@ object MusicResume {
         // 이미 그 목록을 듣는 중이면 다시 시작하지 않고(끊김 없이) 음악 화면만
         val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
         val q = p?.playQueue
-        if (q is MusicPlayQueue && q.key == s.key) {
+        // X 로 닫혀 멈춘 플레이어(isStopped)는 '듣는 중'이 아님 → 새로 시작 (예전엔 화면만 뜨고 소리가 안 났음)
+        if (p != null && !p.isStopped && q is MusicPlayQueue && q.key == s.key) {
             if (!p.isPlaying) p.play()
             (c as? android.app.Activity)?.let { MusicNowPlaying.open(it) }
             return true
@@ -63,8 +68,17 @@ object MusicResume {
         return true
     }
 
-    private fun start(c: Context, key: String, songs: List<YtApi.Video>, index: Int, background: Boolean = false) {
+    private fun start(c: Context, key: String, songs: List<YtApi.Video>, index: Int, background: Boolean = false, startMs: Long = 0) {
         val queue = MusicPlayQueue(songs.map { it.toStreamInfoItem() }, index, key)
+        // '음악으로 듣기': 영상에서 듣던 곳부터 이어서 (첫 곡만)
+        if (startMs > 1000) queue.setRecovery(index, startMs)
+        // 영상이 '백그라운드(소리만)'·팝업으로 돌고 있으면 영상 화면이 새 목록을 자동 재생하지 않아
+        // 음악 대신 그 영상이 계속 나왔음 → 먼저 그 플레이어를 정리
+        val holder = org.schabi.newpipe.player.helper.PlayerHolder.getInstance()
+        val cur = holder.playerOrNull
+        if (!background && cur != null && (!cur.videoPlayerSelected() || cur.isStopped)) {
+            holder.stopService()
+        }
         if (background) {
             NavigationHelper.playOnBackgroundPlayer(c, queue, false)
             return
@@ -74,8 +88,10 @@ object MusicResume {
         val act = c as? android.app.Activity
         val sidePanel = act != null && act.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()
         // 음악 재생 화면을 먼저 띄우고(스포티파이처럼 아래에서 올라옴) 그 뒤에서 플레이어를 켬
-        if (act != null && !sidePanel) songs.getOrNull(index)?.let { s ->
-            MusicNowPlaying.openPending(act, s.title, s.channel, s.thumbnail, s.id)
+        if (act != null && !sidePanel) {
+            songs.getOrNull(index)?.let { s ->
+                MusicNowPlaying.openPending(act, s.title, s.channel, s.thumbnail, s.id)
+            }
         }
         NavigationHelper.playOnMainPlayer(c, queue, false)
         // 태블릿: 음악 탭 오른쪽 칸이 보이면 거기서 재생, 다른 화면이면 음악 재생 화면을 띄움
@@ -93,6 +109,7 @@ object MusicResume {
         val p = prefs(c)
         if (p.getString("key", null) == queue.key && index >= 0) {
             p.edit().putInt("index", index).apply()
+            DriveMusicSync.markDirty(c)
         }
     }
 
@@ -106,8 +123,11 @@ object MusicResume {
         }
         if (songs.isEmpty()) return null
         return Saved(
-            key, p.getString("title", "") ?: "", p.getString("thumb", null),
-            p.getInt("index", 0).coerceIn(0, songs.size - 1), songs
+            key,
+            p.getString("title", "") ?: "",
+            p.getString("thumb", null),
+            p.getInt("index", 0).coerceIn(0, songs.size - 1),
+            songs
         )
     }
 
@@ -120,6 +140,35 @@ object MusicResume {
             .putString("key", key).putString("title", title).putString("thumb", thumb)
             .putInt("index", index).putString("songs", arr.toString())
             .apply()
+        DriveMusicSync.markDirty(c)
+    }
+
+    /** Queue snapshot used by account cloud sync. */
+    internal fun exportCloudState(c: Context): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        prefs(c).all.forEach { (key, value) ->
+            when (value) {
+                is String -> out.put(key, value)
+                is Int -> out.put(key, value)
+                is Long -> out.put(key, value)
+                is Boolean -> out.put(key, value)
+            }
+        }
+        return out
+    }
+
+    /** Restore queue data without marking it as a local edit. */
+    internal fun importCloudState(c: Context, state: org.json.JSONObject) {
+        val edit = prefs(c).edit().clear()
+        state.keys().forEach { key ->
+            when (val value = state.opt(key)) {
+                is String -> edit.putString(key, value)
+                is Int -> edit.putInt(key, value)
+                is Long -> edit.putLong(key, value)
+                is Boolean -> edit.putBoolean(key, value)
+            }
+        }
+        edit.apply()
     }
 }
 

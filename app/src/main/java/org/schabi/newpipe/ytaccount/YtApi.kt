@@ -1,5 +1,8 @@
 package org.schabi.newpipe.ytaccount
 
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -8,9 +11,6 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
-import java.io.IOException
-import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /** YouTube Data API v3 (로그인 토큰 사용). 모든 함수는 백그라운드 스레드에서 호출. */
 class YtApi(private val token: String) {
@@ -74,14 +74,17 @@ class YtApi(private val token: String) {
     }
 
     /** 로그인한 채널의 (이름, 프로필 사진). */
+
     /** myChannel() 이 마지막으로 본 내 채널 ID */
     var lastChannelId: String? = null
+    var lastChannelCountry: String? = null
 
     fun myChannel(): Pair<String, String?> {
         val items = call("GET", "channels?part=snippet&mine=true").optJSONArray("items")
         val s = items?.optJSONObject(0)?.getJSONObject("snippet")
         val title = s?.optString("title")?.ifEmpty { null } ?: "(채널 없음)"
         lastChannelId = items?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
+        lastChannelCountry = s?.optString("country")?.ifEmpty { null }
         return title to s?.let { thumb(it) }
     }
 
@@ -109,13 +112,11 @@ class YtApi(private val token: String) {
     }
 
     /** 이 재생목록에 이 영상이 들어 있으면 그 항목 ID (빼기용), 없으면 null. */
-    fun playlistItemId(playlistId: String, videoId: String): String? =
-        call("GET", "playlistItems?part=id&maxResults=1&playlistId=" + enc(playlistId) + "&videoId=" + enc(videoId))
-            .optJSONArray("items")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
+    fun playlistItemId(playlistId: String, videoId: String): String? = call("GET", "playlistItems?part=id&maxResults=1&playlistId=" + enc(playlistId) + "&videoId=" + enc(videoId))
+        .optJSONArray("items")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
 
     fun addToPlaylist(playlistId: String, videoId: String) {
-        val body = JSONObject().put("snippet", JSONObject().put("playlistId", playlistId).put(
-            "resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId)))
+        val body = JSONObject().put("snippet", JSONObject().put("playlistId", playlistId).put("resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId)))
         call("POST", "playlistItems?part=snippet", body.toString())
     }
 
@@ -144,8 +145,14 @@ class YtApi(private val token: String) {
 
     /** 채널 자세한 정보 (정보 탭용). */
     data class ChannelAbout(
-        val handle: String?, val description: String?, val subscribers: Long, val hiddenSubs: Boolean,
-        val videos: Long, val views: Long, val joined: String?, val country: String?
+        val handle: String?,
+        val description: String?,
+        val subscribers: Long,
+        val hiddenSubs: Boolean,
+        val videos: Long,
+        val views: Long,
+        val joined: String?,
+        val country: String?
     )
 
     fun channelAbout(channelId: String): ChannelAbout? {
@@ -161,7 +168,7 @@ class YtApi(private val token: String) {
             st?.optString("videoCount")?.toLongOrNull() ?: -1,
             st?.optString("viewCount")?.toLongOrNull() ?: -1,
             s?.optString("publishedAt")?.take(10)?.ifEmpty { null },
-            s?.optString("country")?.ifEmpty { null },
+            s?.optString("country")?.ifEmpty { null }
         )
     }
 
@@ -205,9 +212,9 @@ class YtApi(private val token: String) {
         return out
     }
 
-    fun likedVideos(): List<Video> {
+    fun likedVideos(limit: Int = 1000): List<Video> {
         val out = ArrayList<Video>()
-        paged("videos?part=snippet&myRating=like", 1000) {
+        paged("videos?part=snippet&myRating=like", limit) {
             val s = it.getJSONObject("snippet")
             out += Video(it.getString("id"), s.optString("title"), s.optString("channelTitle"), thumb(s))
         }
@@ -228,15 +235,19 @@ class YtApi(private val token: String) {
             // 이미 구독 중이면 무시
             if (e.message?.contains("subscriptionDuplicate", true) != true &&
                 e.message?.contains("already", true) != true
-            ) throw e
+            ) {
+                throw e
+            }
         }
     }
 
     /** 영상에 새 댓글. */
     fun postComment(videoId: String, text: String): String {
         val body = JSONObject().put(
-            "snippet", JSONObject().put("videoId", videoId).put(
-                "topLevelComment", JSONObject().put("snippet", JSONObject().put("textOriginal", text))
+            "snippet",
+            JSONObject().put("videoId", videoId).put(
+                "topLevelComment",
+                JSONObject().put("snippet", JSONObject().put("textOriginal", text))
             )
         )
         val r = call("POST", "commentThreads?part=snippet", body.toString())
@@ -261,9 +272,8 @@ class YtApi(private val token: String) {
     }
 
     /** 이 영상에 내가 누른 것: "like" / "dislike" / "none". */
-    fun getRating(videoId: String): String =
-        call("GET", "videos/getRating?id=" + enc(videoId)).optJSONArray("items")
-            ?.optJSONObject(0)?.optString("rating") ?: "none"
+    fun getRating(videoId: String): String = call("GET", "videos/getRating?id=" + enc(videoId)).optJSONArray("items")
+        ?.optJSONObject(0)?.optString("rating") ?: "none"
 
     /** 좋아요 누르기(like) / 취소(none). */
     fun rate(videoId: String, rating: String) {
@@ -286,6 +296,7 @@ class YtApi(private val token: String) {
         private val CHANNEL_ID = Regex("/channel/(UC[\\w-]{10,})")
 
         fun channelUrl(id: String) = "https://www.youtube.com/channel/$id"
+
         /** 토큰의 허락을 구글에서 지운다 → 다음 로그인 때 계정·채널 선택 화면이 다시 나온다. */
         fun revoke(token: String) {
             val req = Request.Builder()
@@ -295,12 +306,10 @@ class YtApi(private val token: String) {
             http.newCall(req).execute().close()
         }
 
-        fun channelIdFromUrl(url: String?): String? =
-            url?.let { CHANNEL_ID.find(it)?.groupValues?.get(1) }
+        fun channelIdFromUrl(url: String?): String? = url?.let { CHANNEL_ID.find(it)?.groupValues?.get(1) }
 
         /** watch?v=ID · shorts/ID · youtu.be/ID 에서 영상 ID. */
-        fun videoIdFromUrl(url: String?): String? =
-            url?.let { Regex("(?:v=|/shorts/|youtu\\.be/)([\\w-]{11})").find(it)?.groupValues?.get(1) }
+        fun videoIdFromUrl(url: String?): String? = url?.let { Regex("(?:v=|/shorts/|youtu\\.be/)([\\w-]{11})").find(it)?.groupValues?.get(1) }
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 

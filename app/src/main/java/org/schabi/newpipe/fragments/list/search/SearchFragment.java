@@ -228,9 +228,11 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
     public void onViewCreated(@NonNull final View rootView, final Bundle savedInstanceState) {
         searchBinding = FragmentSearchBinding.bind(rootView);
         super.onViewCreated(rootView, savedInstanceState);
-        addBtFilterChips(rootView);
 
         updateService();
+        if (service != null && service.getServiceId() == 0) {
+            addBtFilterChips(rootView);
+        }
         // Add the service name to search string hint
         // to make it more obvious which platform is being searched.
         if (service != null) {
@@ -689,6 +691,9 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
             Log.d(TAG, "showSuggestionsPanel() called");
         }
         suggestionsPanelVisible = true;
+        if (btChipRow != null) {
+            btChipRow.setVisibility(View.GONE);
+        }
         animate(searchBinding.suggestionsPanel, true, 200,
                 AnimationType.LIGHT_SLIDE_AND_ALPHA);
     }
@@ -698,6 +703,9 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
             Log.d(TAG, "hideSuggestionsPanel() called");
         }
         suggestionsPanelVisible = false;
+        if (btChipRow != null) {
+            btChipRow.setVisibility(View.VISIBLE);
+        }
         animate(searchBinding.suggestionsPanel, false, 200,
                 AnimationType.LIGHT_SLIDE_AND_ALPHA);
     }
@@ -980,10 +988,13 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
     // Utils
     //////////////////////////////////////////////////////////////////////////*/
 
-    /** 귤튜브: 유튜브 앱처럼 결과 위에 '전체 · 동영상 · 채널 · 재생목록' 칩 */
+    /** 귤튜브: 유튜브 앱처럼 결과 위에 '전체 · 동영상 · 채널 · 재생목록' 칩. */
     private final List<android.widget.TextView> btChips = new java.util.ArrayList<>();
+    /** 칩 줄: 검색어 추천 목록이 떠 있는 동안엔 숨김 (추천 첫 줄을 가렸음). */
+    @Nullable
+    private View btChipRow;
     private static final String[][] BT_FILTERS = {
-            {"전체", "all"}, {"동영상", "videos"}, {"채널", "channels"}, {"재생목록", "playlists"}};
+            {"전체", ""}, {"동영상", "videos"}, {"채널", "channels"}, {"재생목록", "playlists"}};
 
     private void addBtFilterChips(final View rootView) {
         if (!(rootView instanceof android.widget.RelativeLayout)) {
@@ -1000,8 +1011,15 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
             chip.setTextSize(14);
             chip.setPadding((int) (16 * d), (int) (7 * d), (int) (16 * d), (int) (7 * d));
             chip.setOnClickListener(v -> {
-                contentFilter = new String[]{f[1]};
+                contentFilter = f[1].isEmpty() ? new String[0] : new String[]{f[1]};
                 paintBtChips();
+                if (service != null) {
+                    searchEditText.setHint(contentFilter.length == 0
+                            ? getString(R.string.search_with_service_name,
+                                    service.getServiceInfo().getName())
+                            : getString(R.string.search_with_service_name_and_filter,
+                                    service.getServiceInfo().getName(), f[0]));
+                }
                 if (!TextUtils.isEmpty(searchString)) {
                     search(searchString, contentFilter, sortFilter);
                 }
@@ -1020,6 +1038,9 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
                 new android.widget.RelativeLayout.LayoutParams(-1, -2);
         hp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP);
         ((android.widget.RelativeLayout) rootView).addView(hs, 0, hp);
+        hs.bringToFront();
+        btChipRow = hs;
+        hs.setVisibility(suggestionsPanelVisible ? View.GONE : View.VISIBLE);
         final View first = searchBinding.correctSuggestion;
         final android.widget.RelativeLayout.LayoutParams fp =
                 (android.widget.RelativeLayout.LayoutParams) first.getLayoutParams();
@@ -1029,15 +1050,17 @@ public class SearchFragment extends BaseListFragment<SearchInfo, ListExtractor.I
     }
 
     private void paintBtChips() {
-        final String cur = contentFilter.length == 0 ? "all" : contentFilter[0];
+        final String cur = contentFilter.length == 0 ? "" : contentFilter[0];
         for (int i = 0; i < btChips.size(); i++) {
             final boolean on = BT_FILTERS[i][1].equals(cur);
             final android.widget.TextView chip = btChips.get(i);
-            chip.setTextColor(on ? android.graphics.Color.BLACK : android.graphics.Color.WHITE);
+            chip.setTextColor(on ? android.graphics.Color.BLACK
+                    : org.schabi.newpipe.util.ThemeHelper.resolveColorFromAttr(
+                            chip.getContext(), android.R.attr.textColorPrimary));
             final android.graphics.drawable.GradientDrawable g =
                     new android.graphics.drawable.GradientDrawable();
             g.setCornerRadius(18 * chip.getResources().getDisplayMetrics().density);
-            g.setColor(on ? 0xFFFF9500 : 0x33808080);
+            g.setColor(on ? 0xFFFF9500 : 0x22808080);
             chip.setBackground(g);
         }
     }

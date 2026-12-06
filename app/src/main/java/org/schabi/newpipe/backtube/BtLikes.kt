@@ -20,9 +20,13 @@ object BtLikes {
     private const val PREF = "bt_likes"
     private val main = Handler(Looper.getMainLooper())
     private var list: MutableList<YtApi.Video>? = null
+
     /** 유튜브에서 좋아요한 영상 id (✓ 표시용) */
     private val ytIds = HashSet<String>()
     private var syncedAt = 0L
+    private var syncedFor: String? = null
+    private var syncingFor: String? = null
+    private var playlistOwner: String? = null
     private val listeners = ArrayList<() -> Unit>()
 
     private fun load(c: Context): MutableList<YtApi.Video> {
@@ -54,8 +58,12 @@ object BtLikes {
         return ytIds.contains(id) || load(c.applicationContext).any { it.id == id }
     }
 
-    fun addListener(l: () -> Unit) { listeners += l }
-    fun removeListener(l: () -> Unit) { listeners -= l }
+    fun addListener(l: () -> Unit) {
+        listeners += l
+    }
+    fun removeListener(l: () -> Unit) {
+        listeners -= l
+    }
     private fun changed() = listeners.toList().forEach { runCatching { it() } }
 
     /** + / ✓ 누름. 바뀐 뒤 상태(좋아요면 true)를 돌려줌 */
@@ -63,15 +71,23 @@ object BtLikes {
         val app = a.applicationContext
         val l = load(app)
         val want = !isLiked(app, v.id)
-        if (want) { l.removeAll { it.id == v.id }; l.add(0, v) } else { l.removeAll { it.id == v.id }; ytIds.remove(v.id) }
+        if (want) {
+            l.removeAll { it.id == v.id }
+            l.add(0, v)
+        } else {
+            l.removeAll { it.id == v.id }
+            ytIds.remove(v.id)
+        }
         save(app)
         changed()
         Toast.makeText(a, if (want) "좋아요 표시한 곡에 추가했어요" else "좋아요 표시한 곡에서 뺐어요", Toast.LENGTH_SHORT).show()
-        if (YtAccount.isLoggedIn(app)) Thread {
-            runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
-            if (want) synchronized(ytIds) { ytIds.add(v.id) }
-            pushToAccount(app, v.id, want)
-        }.start()
+        if (YtAccount.isLoggedIn(app)) {
+            Thread {
+                runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
+                if (want) synchronized(ytIds) { ytIds.add(v.id) }
+                pushToAccount(app, v.id, want)
+            }.start()
+        }
         return want
     }
 
@@ -90,28 +106,46 @@ object BtLikes {
         val app = c.applicationContext
         val l = load(app)
         val want = !isLiked(app, v.id)
-        if (want) { l.removeAll { it.id == v.id }; l.add(0, v) } else { l.removeAll { it.id == v.id }; ytIds.remove(v.id) }
+        if (want) {
+            l.removeAll { it.id == v.id }
+            l.add(0, v)
+        } else {
+            l.removeAll { it.id == v.id }
+            ytIds.remove(v.id)
+        }
         save(app)
         main.post { changed() }
         Toast.makeText(app, if (want) "좋아요 표시한 곡에 추가했어요" else "좋아요 표시한 곡에서 뺐어요", Toast.LENGTH_SHORT).show()
-        if (YtAccount.isLoggedIn(app)) Thread {
-            runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
-            pushToAccount(app, v.id, want)
-        }.start()
+        if (YtAccount.isLoggedIn(app)) {
+            Thread {
+                runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).rate(v.id, if (want) "like" else "none") }
+                pushToAccount(app, v.id, want)
+            }.start()
+        }
     }
 
     // ---- 기기 사이 연동: 유튜브 계정의 비공개 재생목록 '좋아요 표시한 곡 (귤튜브)' 에도 저장 ----
     private const val PL_TITLE = "좋아요 표시한 곡 (귤튜브)"
     private var plId: String? = null
 
-    private fun playlistId(api: YtApi): String =
-        plId ?: (api.playlists().firstOrNull { it.title == PL_TITLE }?.id ?: api.createPlaylist(PL_TITLE, "private")).also { plId = it }
+    @Synchronized
+    private fun playlistId(api: YtApi, owner: String): String {
+        if (playlistOwner != owner) {
+            playlistOwner = owner
+            plId = null
+        }
+        return plId ?: (
+            api.playlists().firstOrNull { it.title == PL_TITLE }?.id
+                ?: api.createPlaylist(PL_TITLE, "private")
+            ).also { plId = it }
+    }
 
     /** 백그라운드에서: 계정 재생목록에 넣거나 뺌 */
     private fun pushToAccount(app: Context, id: String, add: Boolean) {
         runCatching {
+            val owner = YtAccount.channelId(app) ?: YtAccount.channelTitle(app) ?: return
             val api = YtApi(YtAccount.tokenBlocking(app) ?: return)
-            val pl = playlistId(api)
+            val pl = playlistId(api, owner)
             val item = api.playlistItemId(pl, id)
             if (add && item == null) api.addToPlaylist(pl, id)
             if (!add && item != null) api.removePlaylistItem(item)
@@ -119,32 +153,49 @@ object BtLikes {
     }
 
     /** 유튜브 좋아요 목록을 30분에 한 번 읽어 ✓ 표시에 씀 */
-    fun sync(c: Context) {
-        val now = System.currentTimeMillis()
-        if (now - syncedAt < 30 * 60_000) return
-        syncedAt = now
+    fun sync(c: Context, force: Boolean = false) {
         val app = c.applicationContext
         if (!YtAccount.isLoggedIn(app)) return
+        val owner = YtAccount.channelId(app) ?: YtAccount.channelTitle(app) ?: return
+        val now = System.currentTimeMillis()
+        if (syncingFor == owner || (!force && owner == syncedFor && now - syncedAt < 30 * 60_000)) return
+        syncingFor = owner
+        syncedFor = owner
+        syncedAt = now
         Thread {
             val ids = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("x")).likedVideos().map { it.id } }.getOrNull()
-            if (ids != null) synchronized(ytIds) { ytIds.clear(); ytIds.addAll(ids) }
+            if (ids != null) {
+                synchronized(ytIds) {
+                    ytIds.clear()
+                    ytIds.addAll(ids)
+                }
+            }
             // 계정 재생목록과 맞추기 (다른 기기에서 넣은 곡도 보이게). 처음 한 번은 이 기기 곡을 올림
             val remote = runCatching {
                 val api = YtApi(YtAccount.tokenBlocking(app) ?: error("x"))
-                val pl = playlistId(api)
+                val pl = playlistId(api, owner)
                 val prefs = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
                 var list = api.playlistVideos(pl)
-                if (!prefs.getBoolean("uploaded", false)) {
+                val uploadedKey = "uploaded_$owner"
+                val oldOwner = prefs.getString("owner", null)
+                if (!prefs.getBoolean(uploadedKey, false) && (oldOwner == null || oldOwner == owner)) {
                     val have = list.map { it.id }.toSet()
                     load(app).reversed().filter { it.id !in have }.forEach { runCatching { api.addToPlaylist(pl, it.id) } }
-                    prefs.edit().putBoolean("uploaded", true).apply()
+                    prefs.edit().putBoolean(uploadedKey, true).putString("owner", owner).apply()
                     list = api.playlistVideos(pl)
                 }
-                list.reversed()   // 최근에 넣은 곡이 먼저
+                list.reversed() // 최근에 넣은 곡이 먼저
             }.getOrNull()
             main.post {
-                if (remote != null) { val l = load(app); l.clear(); l.addAll(remote); save(app) }
-                changed()
+                if (syncingFor == owner) syncingFor = null
+                val activeOwner = YtAccount.channelId(app) ?: YtAccount.channelTitle(app)
+                if (remote != null && activeOwner == owner) {
+                    val l = load(app)
+                    l.clear()
+                    l.addAll(remote)
+                    save(app)
+                    changed()
+                }
             }
         }.start()
     }

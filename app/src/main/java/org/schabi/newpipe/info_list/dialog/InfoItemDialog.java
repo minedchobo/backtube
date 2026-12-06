@@ -60,8 +60,14 @@ public final class InfoItemDialog {
         titleView.setText(info.getName());
 
         final TextView detailsView = bannerView.findViewById(R.id.itemAdditionalDetails);
-        if (info.getUploaderName() != null) {
-            detailsView.setText(info.getUploaderName());
+        // 귤튜브: 업로더 옆에 업로드 날짜도 (영상 더보기 메뉴에서 언제 올린 영상인지 보이게)
+        final String uploadDate =
+                org.schabi.newpipe.backtube.BtVideoMenu.uploadDateText(info);
+        final String details = info.getUploaderName() == null ? uploadDate
+                : uploadDate == null ? info.getUploaderName()
+                : info.getUploaderName() + " · 업로드: " + uploadDate;
+        if (details != null) {
+            detailsView.setText(details);
             detailsView.setVisibility(View.VISIBLE);
         } else {
             detailsView.setVisibility(View.GONE);

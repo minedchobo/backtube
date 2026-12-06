@@ -20,8 +20,14 @@ object BtMyComment {
     }
 
     @JvmStatic
-    fun longPress(h: RecyclerView.ViewHolder, a: Activity, item: CommentsInfoItem, text: CharSequence?,
-                  reply: Runnable, author: Runnable) {
+    fun longPress(
+        h: RecyclerView.ViewHolder,
+        a: Activity,
+        item: CommentsInfoItem,
+        text: CharSequence?,
+        reply: Runnable,
+        author: Runnable
+    ) {
         val mine = isMine(a, item)
         val labels = if (mine) arrayOf("답글 달기", "복사", "수정", "삭제") else arrayOf("답글 달기", "복사", "작성자 채널")
         androidx.appcompat.app.AlertDialog.Builder(a).setItems(labels) { _, which ->
@@ -39,7 +45,10 @@ object BtMyComment {
         val id = item.commentId ?: return
         DetailExtras.writeCommentEx(a, item.url, null, null, id, item.commentText?.content()) { _, t ->
             item.commentText = Description(t, Description.Type.PLAIN_TEXT)
-            h.bindingAdapter?.notifyItemChanged(h.bindingAdapterPosition)
+            val position = h.bindingAdapterPosition
+            if (position != RecyclerView.NO_POSITION) {
+                h.bindingAdapter?.notifyItemChanged(position)
+            }
         }
     }
 
@@ -54,11 +63,15 @@ object BtMyComment {
                 Thread {
                     val r = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("다시 로그인해 주세요")).deleteComment(id) }
                     a.runOnUiThread {
+                        if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                         r.onSuccess {
                             val ad = h.bindingAdapter as? InfoListAdapter
                             val list = ad?.itemsList
                             val i = list?.indexOf(item) ?: -1
-                            if (ad != null && i >= 0) { list!!.removeAt(i); ad.notifyDataSetChanged() }
+                            if (ad != null && i >= 0) {
+                                list!!.removeAt(i)
+                                ad.notifyDataSetChanged()
+                            }
                             Toast.makeText(a, "댓글을 삭제했어요", Toast.LENGTH_SHORT).show()
                         }.onFailure { e -> Toast.makeText(a, "삭제하지 못했어요: ${e.message}", Toast.LENGTH_LONG).show() }
                     }
