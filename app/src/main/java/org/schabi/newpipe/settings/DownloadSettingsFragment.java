@@ -109,8 +109,17 @@ public class DownloadSettingsFragment extends BasePreferenceFragment {
             return;
         }
 
-        final String summary = ContentResolver.SCHEME_FILE.equals(uri.getScheme())
+        String summary = ContentResolver.SCHEME_FILE.equals(uri.getScheme())
                 ? uri.getPath() : uri.toString();
+        // 귤튜브: 'content://...tree/primary%3AMusic' 대신 '휴대폰 저장공간 › Music'
+        final String seg = uri.getLastPathSegment();
+        if (!ContentResolver.SCHEME_FILE.equals(uri.getScheme()) && seg != null
+                && seg.contains(":")) {
+            final String vol = seg.substring(0, seg.indexOf(':'));
+            final String rest = seg.substring(seg.indexOf(':') + 1);
+            summary = ("primary".equals(vol) ? "휴대폰 저장공간" : "SD 카드")
+                    + (rest.isEmpty() ? "" : " › " + rest.replace("/", " › "));
+        }
         target.setSummary(summary);
     }
 
