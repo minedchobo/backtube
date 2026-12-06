@@ -21,7 +21,8 @@ object BtDrivePrompt {
     fun check(a: Activity) {
         val app = a.applicationContext
         if (!YtAccount.isLoggedIn(app) || checking || dialog?.isShowing == true) return
-        if (app.getSharedPreferences(PREFS, 0).getBoolean(grantedKey(app), false)) {
+        val prefs = app.getSharedPreferences(PREFS, 0)
+        if (prefs.getBoolean(grantedKey(app), false)) {
             // 권한은 있는데 아직 한 번도 못 맞췄으면(예: 서버 쪽 설정이 늦게 켜짐) 다시 시도
             if (DriveMusicSync.isConnected(app)) DriveMusicSync.syncIfConnected(app) else DriveMusicSync.sync(app)
             return
@@ -38,10 +39,17 @@ object BtDrivePrompt {
                     if (!DriveMusicSync.isConnected(app)) DriveMusicSync.sync(app)
                     return@post
                 }
-                if (!a.isFinishing && !a.isDestroyed && YtAccount.isLoggedIn(app)) show(a)
+                // 한 번만 묻는다 (구글이 어떤 계정엔 Drive 를 막아 허용이 안 되는데, 예전엔 닫을 수 없는 창이 계속 떠서 앱을 못 썼음)
+                if (prefs.getBoolean(askedKey(app), false)) return@post
+                if (!a.isFinishing && !a.isDestroyed && YtAccount.isLoggedIn(app)) {
+                    prefs.edit().putBoolean(askedKey(app), true).apply()
+                    show(a)
+                }
             }
         }.start()
     }
+
+    private fun askedKey(c: android.content.Context) = "asked_" + grantedKey(c)
 
     private fun grantedKey(c: android.content.Context) =
         "granted_" + (YtAccount.channelId(c) ?: YtAccount.channelTitle(c) ?: "x")
@@ -59,7 +67,7 @@ object BtDrivePrompt {
             setPadding(dp(24), dp(26), dp(24), dp(18))
             background = BtUi.rounded(BtSheet.bg(a), dp(28).toFloat())
         }
-        card.addView(BtUi.text(c, "권한 하나만 더 허용해 주세요", 21f, bold = true).apply { gravity = Gravity.CENTER })
+        card.addView(BtUi.text(c, "기기끼리 이어 듣기 켤까요?", 21f, bold = true).apply { gravity = Gravity.CENTER })
         card.addView(
             BtUi.text(
                 c,
@@ -93,11 +101,11 @@ object BtDrivePrompt {
             card.addView(row)
         }
         card.addView(
-            BtUi.text(c, "일반 Drive 파일은 보거나 바꾸지 않아요.", 13f, alpha = 0.6f).apply { setPadding(0, dp(14), 0, 0) }
+            BtUi.text(c, "일반 Drive 파일은 보거나 바꾸지 않아요. 구글이 '서비스를 사용할 수 없음'이라고 하면 이 계정은 Drive 동기화를 쓸 수 없는 거예요. 창을 닫으면 돼요. 유튜브 기능은 그대로 써요. 나중에 보관함 → 계정에서 켤 수도 있어요.", 13f, alpha = 0.6f).apply { setPadding(0, dp(14), 0, 0) }
         )
         val d = android.app.Dialog(a)
         card.addView(
-            BtUi.text(c, "시작하기", 18f, bold = true).apply {
+            BtUi.text(c, "켜기", 18f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setTextColor(android.graphics.Color.BLACK)
                 background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())
@@ -109,10 +117,19 @@ object BtDrivePrompt {
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) }
         )
+        card.addView(
+            BtUi.text(c, "나중에", 16f).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                alpha = 0.75f
+                setOnClickListener { d.dismiss() }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+        )
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         d.setContentView(card)
-        // 허용한 다음에 쓸 수 있게: 바깥 누르기·뒤로 가기로 닫히지 않음 (앱으로 돌아오면 다시 확인)
-        d.setCancelable(false)
+        // 동기화는 선택: 바깥 누르기·뒤로 가기로도 닫힘 (예전엔 못 닫아서 Drive 가 막힌 계정은 앱을 못 썼음)
+        d.setCancelable(true)
         d.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
             setLayout(minOf(a.resources.displayMetrics.widthPixels - dp(32), dp(480)), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)

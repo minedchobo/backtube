@@ -29,7 +29,9 @@ object WebLogin {
     const val REDIRECT = "$SCHEME:/oauth2redirect"
     private const val SCOPE = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl"
 
-    /** 로그인 때 유튜브 권한과 함께 묻는 Drive(앱 전용 저장 공간) 권한 — 기기 간 음악·시청 기록 맞추기용 */
+    /** Drive(앱 전용 저장 공간) 권한 — 'Drive 동기화'를 켤 때만 따로 묻는다.
+     *  (1.5.5~1.6.0 은 로그인 때 같이 물었는데, 구글이 일부 계정에 '서비스를 사용할 수 없음'을 띄워
+     *   로그인 자체가 안 됐음) */
     private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     private const val PREFS = "yt_web_login"
 
@@ -44,7 +46,7 @@ object WebLogin {
     fun hasScope(c: Context, scope: String) = prefs(c).getString("scope", null)?.split(' ')?.contains(scope) == true
 
     /** 브라우저 탭으로 구글 로그인 시작 (계정 고르기 → 채널 고르기 → 허용). */
-    fun start(a: Activity, withDrive: Boolean = true) {
+    fun start(a: Activity, withDrive: Boolean = false) {
         val verifier = randomString(64)
         val state = randomString(24)
         prefs(a).edit().putString("verifier", verifier).putString("state", state).apply()
@@ -61,6 +63,7 @@ object WebLogin {
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("state", state)
             .appendQueryParameter("access_type", "offline")
+            .appendQueryParameter("include_granted_scopes", "true")
             .appendQueryParameter("prompt", "select_account consent")
             .build()
         try {

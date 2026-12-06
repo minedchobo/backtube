@@ -183,7 +183,7 @@ class AccountActivity : AppCompatActivity() {
             setBusy(true, "구글 로그인 화면에서 Drive 권한을 허용해 주세요…")
             WebLogin.start(this, withDrive = true)
         } else {
-            loginNative()
+            loginNative(withDrive = true)
         }
     }
 
@@ -224,7 +224,7 @@ class AccountActivity : AppCompatActivity() {
                     "계정을 고르세요. 채널이 여러 개면 '채널 선택'에서 쓸 채널을 누르세요."
                 },
                 "'Google에서 확인하지 않은 앱'이 나오면 [고급] → 맨 아래 [귤튜브(으)로 이동]을 누르세요. 개인이 만든 앱이라 나오는 안내예요.",
-                "권한 화면에서 [모두 선택]에 체크하고 아래로 내려 [계속]을 누르세요. (체크 안 하면 구독·댓글·기기 간 이어 보기가 안 돼요)",
+                "권한 화면에서 [모두 선택]에 체크하고 아래로 내려 [계속]을 누르세요. (체크 안 하면 구독·댓글이 안 돼요)",
                 "'연결 앱'을 고르라고 나오면 [귤튜브] → [한 번만]을 누르면 앱으로 돌아와요."
             ),
             "로그인하기"
@@ -287,7 +287,8 @@ class AccountActivity : AppCompatActivity() {
                         "앱 전용 Drive 저장 공간에 음악 믹스, 추천 목록, 이어 듣기 상태를 저장합니다.",
                         "일반 Drive 파일은 읽지 않습니다. Google 로그인 화면에서 권한을 허용해 주세요.",
                         "채널을 고르는 화면에서는 지금과 같은 채널(${YtAccount.channelTitle(c) ?: "내 채널"})을 고르세요. " +
-                            "다른 기기도 같은 채널로 연결해야 서로 맞춰져요."
+                            "다른 기기도 같은 채널로 연결해야 서로 맞춰져요.",
+                        "구글이 '서비스를 사용할 수 없음'이라고 하면 이 계정은 Drive 동기화를 쓸 수 없는 거예요. 창을 닫으면 돼요. 유튜브 기능은 그대로 써요."
                     ),
                     "연결"
                 ) {
@@ -345,9 +346,10 @@ class AccountActivity : AppCompatActivity() {
     }
 
     /** 빠른 로그인: 기기에 등록된 구글 계정 선택 (비밀번호 입력 없음, 브랜드 채널 선택 불가). */
-    private fun loginNative() {
+    private fun loginNative(withDrive: Boolean = false) {
         setBusy(true, "로그인 중…")
-        Identity.getAuthorizationClient(this).authorize(YtAccount.loginRequest())
+        Identity.getAuthorizationClient(this)
+            .authorize(if (withDrive) YtAccount.driveRequest() else YtAccount.loginRequest())
             .addOnSuccessListener { r ->
                 val pi = r.pendingIntent
                 if (r.hasResolution() && pi != null) {

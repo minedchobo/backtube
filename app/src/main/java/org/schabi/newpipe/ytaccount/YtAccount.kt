@@ -63,10 +63,10 @@ object YtAccount {
         .setRequestedScopes(listOf(Scope(SCOPE), Scope("https://www.googleapis.com/auth/youtube.force-ssl")))
         .build()
 
-    /** 로그인할 때 묻는 권한 = 유튜브 + Drive(앱 전용) 한 번에. */
-    fun loginRequest(): AuthorizationRequest = driveRequest()
+    /** 로그인할 때 묻는 권한 = 유튜브만 (Drive 는 동기화를 켤 때 따로). */
+    fun loginRequest(): AuthorizationRequest = request()
 
-    private fun driveRequest(): AuthorizationRequest = AuthorizationRequest.builder()
+    fun driveRequest(): AuthorizationRequest = AuthorizationRequest.builder()
         .setRequestedScopes(
             listOf(
                 Scope(SCOPE),
