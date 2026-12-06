@@ -6,36 +6,42 @@
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.VideoAudioSettingsFragment"
+        android:summary="화질, 데이터 아끼기, 화면 밀어서 밝기·소리"
         android:icon="@drawable/ic_headset"
         android:title="@string/settings_category_video_audio_title"
         app:iconSpaceReserved="false" />
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.DownloadSettingsFragment"
+        android:summary="저장할 곳, 와이파이에서만 받기"
         android:icon="@drawable/ic_file_download"
         android:title="@string/settings_category_downloads_title"
         app:iconSpaceReserved="false" />
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.AppearanceSettingsFragment"
+        android:summary="밝게·어둡게, 자막 크기"
         android:icon="@drawable/ic_palette"
         android:title="@string/settings_category_appearance_title"
         app:iconSpaceReserved="false" />
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.HistorySettingsFragment"
+        android:summary="본 기록·검색 기록 끄기·지우기"
         android:icon="@drawable/ic_history"
         android:title="@string/settings_category_history_title"
         app:iconSpaceReserved="false" />
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.ContentSettingsFragment"
+        android:summary="보여 줄 언어·나라, 댓글·설명 보이기"
         android:icon="@drawable/ic_language"
         android:title="@string/content"
         app:iconSpaceReserved="false" />
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.NotificationsSettingsFragment"
+        android:summary="새 영상 알림, 재생 중 알림"
         android:icon="@drawable/ic_notifications"
         android:title="@string/notifications"
         app:iconSpaceReserved="false" />
@@ -49,6 +55,7 @@
 
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.BackupRestoreSettingsFragment"
+        android:summary="구독·기록을 파일로 저장하고 다른 폰에서 불러오기"
         android:icon="@drawable/ic_settings_backup_restore"
         android:title="@string/settings_category_backup_restore_title"
         app:iconSpaceReserved="false" />
