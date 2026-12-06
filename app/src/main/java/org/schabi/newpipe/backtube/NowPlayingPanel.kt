@@ -304,7 +304,7 @@ class NowPlayingPanel(private val a: Activity) {
         if (q !== shownQueue) scroller?.post { scroller?.smoothScrollTo(0, 0) }
         shownQueue = q; shownIndex = q.index; shownSize = q.size()
         val it = q.item ?: return
-        title.text = it.title
+        title.text = BtLyrics.displayTitle(it.title)
         artist.text = it.uploader
         CoilHelper.loadThumbnail(art, it.thumbnails)
         from.text = if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue)
@@ -361,7 +361,7 @@ class NowPlayingPanel(private val a: Activity) {
             val q = q() ?: return
             val idx = q.index + 1 + position
             val it = q.getItem(idx) ?: return
-            h.t.text = it.title
+            h.t.text = BtLyrics.displayTitle(it.title)
             h.s.text = it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
             CoilHelper.loadThumbnail(h.img, it.thumbnails)
             h.itemView.setOnClickListener { val p = h.bindingAdapterPosition; if (p >= 0) q.setIndex(q.index + 1 + p) }

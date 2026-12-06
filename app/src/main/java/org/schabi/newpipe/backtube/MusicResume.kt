@@ -109,9 +109,31 @@ object MusicResume {
     fun onSongChanged(c: Context, queue: MusicPlayQueue, index: Int) {
         val p = prefs(c)
         if (p.getString("key", null) == queue.key && index >= 0) {
-            p.edit().putInt("index", index).apply()
+            // 곡을 빼거나 옮기거나 더했으면 목록째 저장 (번호만 저장하면 '이어 듣기'가 다른 곡에서 시작했음)
+            if (!syncSongs(c, queue, index)) p.edit().putInt("index", index).apply()
             DriveMusicSync.markDirty(c)
         }
+    }
+
+    /** 재생목록을 고친 뒤 (빼기·옮기기·다음에 재생·되돌리기) 부른다. */
+    fun onQueueEdited(c: Context, queue: MusicPlayQueue) {
+        if (prefs(c).getString("key", null) != queue.key) return
+        syncSongs(c, queue, queue.index)
+    }
+
+    /** 저장된 곡 목록이 지금 재생목록과 다르면 새로 저장. 저장했으면 true */
+    private fun syncSongs(c: Context, queue: MusicPlayQueue, index: Int): Boolean {
+        val items = queue.streams
+        val songs = items.mapNotNull { s ->
+            YtApi.videoIdFromUrl(s.url)?.let { YtApi.Video(it, s.title, s.uploader.ifEmpty { null }, s.thumbnails.lastOrNull()?.url) }
+        }
+        if (songs.size != items.size || songs.isEmpty() || index !in songs.indices) return false
+        val saved = runCatching { JSONArray(prefs(c).getString("songs", "[]")) }.getOrNull() ?: return false
+        val same = saved.length() == songs.size && songs.indices.all { saved.getJSONObject(it).optString("id") == songs[it].id }
+        if (same) return false
+        val p = prefs(c)
+        save(c, queue.key, p.getString("title", "") ?: "", p.getString("thumb", null), songs, index)
+        return true
     }
 
     const val SINGLE_PREFIX = "single:"

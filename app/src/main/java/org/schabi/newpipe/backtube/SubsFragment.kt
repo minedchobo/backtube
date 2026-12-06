@@ -39,6 +39,11 @@ import io.reactivex.rxjava3.disposables.Disposable
  */
 class SubsFragment : BaseFragment() {
     private lateinit var row: LinearLayout
+    private lateinit var empty: LinearLayout
+    private lateinit var emptyBtn: TextView
+    private lateinit var emptyMsg: TextView
+    private var importing = false
+    private var subCount = -1
     private var sub: Disposable? = null
     private val feedId = View.generateViewId()
 
@@ -92,6 +97,31 @@ class SubsFragment : BaseFragment() {
             androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
                 behavior = com.google.android.material.appbar.AppBarLayout.ScrollingViewBehavior()
             })
+        // 구독이 하나도 없을 때: 알 수 없는 기호·'마지막으로 업데이트 된 피드' 대신 한 줄 설명 + 단추 하나
+        // 바깥(앱) 테마의 배경색 (덧씌운 Material 테마 배경은 회색이 더 밝았음)
+        val bg = android.util.TypedValue().also { requireContext().theme.resolveAttribute(android.R.attr.windowBackground, it, true) }
+            .takeIf { it.type >= android.util.TypedValue.TYPE_FIRST_COLOR_INT && it.type <= android.util.TypedValue.TYPE_LAST_COLOR_INT }
+            ?: android.util.TypedValue().also { requireContext().theme.resolveAttribute(android.R.attr.colorBackground, it, true) }
+        empty = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(bg.data)
+            setPadding(dp(32), 0, dp(32), dp(60))
+            isClickable = true
+            visibility = View.GONE
+        }
+        empty.addView(BtUi.icon(c, R.drawable.ic_subscriptions, 56).apply { alpha = 0.7f })
+        emptyMsg = BtUi.text(c, "", 18f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(20)) }
+        empty.addView(emptyMsg)
+        emptyBtn = BtUi.text(c, "", 17f, bold = true).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())
+            setPadding(dp(28), dp(14), dp(28), dp(14))
+        }
+        BtUi.clickable(emptyBtn) { onEmptyButton() }
+        empty.addView(emptyBtn)
+        root.addView(empty, androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         return root
     }
 
@@ -112,7 +142,7 @@ class SubsFragment : BaseFragment() {
      */
     override fun setMenuVisibility(menuVisible: Boolean) {
         super.setMenuVisibility(menuVisible)
-        if (isAdded) childFragmentManager.fragments.forEach { it.setMenuVisibility(menuVisible) }
+        if (isAdded) childFragmentManager.fragments.forEach { it.setMenuVisibility(menuVisible && subCount != 0) }
     }
 
     override fun onDestroyView() {
@@ -120,17 +150,76 @@ class SubsFragment : BaseFragment() {
         super.onDestroyView()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 유튜브 앱에서 새로 구독한 채널도 저절로 (6시간에 한 번, 비어 있으면 바로)
+        val c = requireContext()
+        if (!org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) return
+        val last = c.getSharedPreferences("bt_subs", android.content.Context.MODE_PRIVATE).getLong("import_at", 0)
+        if (subCount == 0 || System.currentTimeMillis() - last > 6 * 3600_000L) importNow(quiet = true)
+    }
+
+    private fun onEmptyButton() {
+        val c = requireContext()
+        if (org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) importNow(quiet = false)
+        else org.schabi.newpipe.ytaccount.AccountActivity.open(requireActivity())
+    }
+
+    /** 유튜브 계정의 구독 채널을 가져옴 (없는 것만). 새로 생기면 피드도 새로 고침 */
+    private fun importNow(quiet: Boolean) {
+        if (importing) return
+        importing = true
+        val app = requireContext().applicationContext
+        if (!quiet || subCount == 0) { emptyBtn.text = "가져오는 중…"; emptyBtn.alpha = 0.6f }
+        Thread {
+            val added = runCatching {
+                val token = org.schabi.newpipe.ytaccount.YtAccount.tokenBlocking(app) ?: error("login")
+                org.schabi.newpipe.ytaccount.YtAccount.importSubscriptions(app, org.schabi.newpipe.ytaccount.YtApi(token))
+            }
+            if (added.isSuccess) {
+                app.getSharedPreferences("bt_subs", android.content.Context.MODE_PRIVATE).edit()
+                    .putLong("import_at", System.currentTimeMillis()).apply()
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                importing = false
+                if (!isAdded || view == null) return@post
+                val n = added.getOrNull() ?: -1
+                if (n > 0) {
+                    (childFragmentManager.findFragmentById(feedId) as? FeedFragment)?.reloadContent()
+                    if (!quiet || subCount <= 0) android.widget.Toast.makeText(app, "구독 채널 ${n}개를 가져왔어요", android.widget.Toast.LENGTH_SHORT).show()
+                } else if (!quiet) {
+                    android.widget.Toast.makeText(
+                        app,
+                        if (n == 0) "유튜브에 구독한 채널이 없어요" else "가져오지 못했어요. 잠시 뒤 다시 눌러 주세요",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+                updateEmpty()
+            }
+        }.start()
+    }
+
+    private fun updateEmpty() {
+        if (!::empty.isInitialized || !isAdded) return
+        val loggedIn = org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(requireContext())
+        empty.visibility = if (subCount == 0) View.VISIBLE else View.GONE
+        // 비어 있을 땐 피드의 눈·물음표 단추도 숨김 (누를 게 없음)
+        childFragmentManager.fragments.forEach { it.setMenuVisibility(isMenuVisible && subCount != 0) }
+        emptyMsg.text = if (loggedIn) "구독한 채널이 없어요" else "로그인하면 유튜브 구독이 여기 나와요"
+        emptyBtn.text = if (loggedIn) "유튜브 구독 가져오기" else "구글 계정으로 로그인"
+        emptyBtn.alpha = 1f
+    }
+
     private fun fill(list: List<SubscriptionEntity>) {
         if (!isAdded) return
         val c = requireContext()
         row.removeAllViews()
+        val first = subCount < 0
+        subCount = list.size
+        if (!importing) updateEmpty()
         if (list.isEmpty()) {
-            row.addView(BtUi.text(
-                c,
-                if (org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) "아직 구독한 채널이 없어요 · 보관함 → 계정 → '구독 채널 다시 가져오기'로 유튜브 구독을 가져올 수 있어요"
-                else "아직 구독한 채널이 없어요 · 보관함 → 로그인하면 유튜브 구독을 가져와요",
-                14f, alpha = 0.6f
-            ).apply { setPadding(dp(8), dp(16), dp(8), dp(16)) })
+            // 처음 열었는데 비어 있으면 바로 한 번 가져와 봄
+            if (first && org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) importNow(quiet = true)
             return
         }
         for (s in list.sortedBy { it.name?.lowercase() ?: "" }) row.addView(chip(s))

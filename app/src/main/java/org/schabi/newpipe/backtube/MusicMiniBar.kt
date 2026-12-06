@@ -192,7 +192,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val it = q!!.item!!
         if (it.url != shownUrl) {
             shownUrl = it.url
-            title.text = it.title
+            title.text = BtLyrics.displayTitle(it.title)
             artist.text = it.uploader
             CoilHelper.loadThumbnail(art, it.thumbnails)
             paintPlus(YtApi.videoIdFromUrl(it.url))

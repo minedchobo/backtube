@@ -445,7 +445,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     }
 
     private fun showItem(q: PlayQueue, it: PlayQueueItem) {
-        title.text = it.title
+        title.text = BtLyrics.displayTitle(it.title)
         artist.text = it.uploader
         CoilHelper.loadThumbnail(art, it.thumbnails)
         CoilHelper.loadThumbnail(bgArt, it.thumbnails)
@@ -520,6 +520,13 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             plusBtn.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
         }.start()
         paintPlus()
+    }
+
+    /** 재생목록을 고쳤으면 '이어 듣기'에도 (곡 추가·삭제 뒤 다른 곡에서 이어지던 것) */
+    private fun queueEdited() {
+        val mq = player()?.playQueue as? org.schabi.newpipe.player.playqueue.MusicPlayQueue ?: return
+        // 큐 변경 이벤트가 먼저 반영되도록 한 박자 뒤에
+        main.postDelayed({ runCatching { MusicResume.onQueueEdited(a.applicationContext, mq) } }, 300)
     }
 
     private fun save() {
@@ -737,6 +744,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 if (n <= 0) return@clickable
                 for (i in qq.size() - 1 downTo qq.index + 1) qq.remove(i)
                 Toast.makeText(a, "다음 곡 ${n}개를 지웠어요", Toast.LENGTH_SHORT).show()
+                queueEdited()
                 showTab(0)
             }
             head.addView(clearBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
@@ -781,7 +789,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 val it = qq.getItem(position) ?: return
                 val isCur = position == qq.index
                 h.itemView.findViewById<TextView>(android.R.id.text1).apply {
-                    text = it.title; setTextColor(if (isCur) BtUi.ACCENT else white)
+                    text = BtLyrics.displayTitle(it.title); setTextColor(if (isCur) BtUi.ACCENT else white)
                 }
                 h.itemView.findViewById<TextView>(android.R.id.text2).text =
                     it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
@@ -873,10 +881,12 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     if (pos != to) qq.move(pos, to)
                     Toast.makeText(a, "다음에 재생할게요", Toast.LENGTH_SHORT).show()
                     rv.post { rv.adapter?.notifyDataSetChanged() }
+                    queueEdited()
                     return
                 }
                 val removed = qq.getItem(pos)
                 qq.remove(pos)
+                queueEdited()
                 // 여러 개 빼도 빈 칸이 남지 않게 목록 전체를 다시 그림
                 rv.post { rv.adapter?.notifyDataSetChanged() }
                 // 실수로 밀었을 때 바로 되돌리기 (원래 자리로)
@@ -886,10 +896,12 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     val last = cur.size() - 1
                     if (pos < last) cur.move(last, pos)
                     rv.post { rv.adapter?.notifyDataSetChanged() }
+                    queueEdited()
                 }
             }
             override fun clearView(r: RecyclerView, vh: RecyclerView.ViewHolder) {
                 super.clearView(r, vh); r.post { r.adapter?.notifyDataSetChanged() }
+                queueEdited()
             }
         })
         helper.attachToRecyclerView(rv)
@@ -920,6 +932,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     k++
                 }
                 Toast.makeText(a, "${picked.size}곡을 다음 순서로 옮겼어요", Toast.LENGTH_SHORT).show()
+                queueEdited()
                 picked.clear(); editMode = false; showTab(0)
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
             bar.addView(pill("삭제") {
@@ -928,6 +941,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 val n = picked.size
                 picked.forEach { item -> val i = qq.indexOf(item); if (i >= 0 && i != qq.index) qq.remove(i) }
                 Toast.makeText(a, "${n}곡을 뺐어요", Toast.LENGTH_SHORT).show()
+                queueEdited()
                 picked.clear(); editMode = false; showTab(0)
             })
         } else {

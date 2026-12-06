@@ -818,7 +818,13 @@ class ShortsFragment : BaseFragment() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(8), dp(10), dp(8), dp(10))
                 }
-                b.addView(iconView)
+                // 하얀 영상 위에서도 보이게: 아이콘은 옅은 검은 동그라미 안에, 글자엔 그림자 (유튜브 쇼츠처럼)
+                val circle = FrameLayout(c).apply { background = BtUi.rounded(0x40000000, dp(26).toFloat()) }
+                (iconView.parent as? ViewGroup)?.removeView(iconView)
+                circle.addView(iconView, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+                b.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)))
+                label.setShadowLayer(6f, 0f, 1f, 0xCC000000.toInt())
+                label.setPadding(0, dp(3), 0, 0)
                 b.addView(label)
                 BtUi.clickable(b, act)
                 side.addView(b)

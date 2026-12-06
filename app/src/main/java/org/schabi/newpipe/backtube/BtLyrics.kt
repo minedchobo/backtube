@@ -58,6 +58,19 @@ object BtLyrics {
         return s.replace(Regex("\\s+"), " ").trim().ifEmpty { t }
     }
 
+    /** 음악 화면에 보일 곡 이름 (스포티파이처럼 '가수 - '·'(Official Video)' 뺌). 이상하면 원래 제목 */
+    fun displayTitle(t: String?): String {
+        if (t.isNullOrBlank()) return t.orEmpty()
+        // 'Golden | KPop Demon Hunters' 처럼 | 뒤는 대개 프로그램·채널 이름
+        val head = t.substringBefore(" | ").ifBlank { t }
+        var s = cleanTitle(head).trim { it.isWhitespace() || it == '-' || it == '_' || it == '|' || it == '·' }
+            .replace(Regex("\\s+(['’\"”])"), "$1")
+        // '뛰어' / “Golden” 처럼 따옴표로만 싸여 있으면 벗김
+        val q = "'‘’\"“”"
+        if (s.length >= 3 && s.first() in q && s.last() in q) s = s.substring(1, s.length - 1).trim()
+        return if (s.length < 2) t else s
+    }
+
     fun cleanArtist(a: String?): String? = a
         ?.replace(Regex("(?i)\\s*-\\s*topic|official|vevo|チャンネル|channel|\\s+and\\s+.*$"), "")
         ?.trim()?.ifEmpty { null }
