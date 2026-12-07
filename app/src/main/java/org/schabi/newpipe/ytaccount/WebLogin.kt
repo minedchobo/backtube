@@ -45,10 +45,54 @@ object WebLogin {
     /** 로그인 때 사용자가 실제로 허락한 권한(구글 동의 화면에서 항목별로 끌 수 있음). */
     fun hasScope(c: Context, scope: String) = prefs(c).getString("scope", null)?.split(' ')?.contains(scope) == true
 
-    /** 브라우저 탭으로 구글 로그인 시작 (계정 고르기 → 채널 고르기 → 허용). */
+    /**
+     * Drive 권한은 유튜브 로그인과 따로 받아 따로 저장한다.
+     * 유튜브+Drive 를 한 번에 물으면 구글이 '채널 선택'을 띄우는데, 브랜드 계정 채널에는 Drive 가 없어서
+     * 그걸 고르면 '서비스를 사용할 수 없음'(info/servicerestricted)으로 막혔다 (2026-12-07 확인).
+     * Drive 만 물으면 채널 선택 없이 본인 구글 계정으로 받는다.
+     */
+    private const val DRIVE_PREFS = "yt_web_login_drive"
+
+    private fun dprefs(c: Context) = c.getSharedPreferences(DRIVE_PREFS, Context.MODE_PRIVATE)
+
+    fun hasDriveLogin(c: Context) = dprefs(c).getString("refresh", null) != null
+
+    /** 돌아온 주소가 Drive 권한 받기의 결과인지 */
+    fun isDriveResult(uri: Uri) = uri.getQueryParameter("state")?.startsWith("d") == true
+
+    /** Drive 전용 토큰 (없거나 무효면 null). (백그라운드 스레드) */
+    fun driveAccessTokenBlocking(c: Context): String? {
+        val p = dprefs(c)
+        val refresh = p.getString("refresh", null) ?: return null
+        val cached = p.getString("access", null)
+        if (cached != null && System.currentTimeMillis() < p.getLong("expiry", 0)) return cached
+        val json = try {
+            post(
+                FormBody.Builder()
+                    .add("client_id", CLIENT_ID)
+                    .add("refresh_token", refresh)
+                    .add("grant_type", "refresh_token")
+                    .build()
+            )
+        } catch (e: Expired) {
+            p.edit().clear().apply()
+            return null
+        }
+        save(json, refresh, p)
+        return json.getString("access_token")
+    }
+
+    fun invalidateDriveAccess(c: Context) {
+        dprefs(c).edit().remove("access").putLong("expiry", 0).apply()
+    }
+
+    fun clearDrive(c: Context) = dprefs(c).edit().clear().apply()
+
+    /** 브라우저 탭으로 구글 로그인 시작 (계정 고르기 → 채널 고르기 → 허용).
+     *  withDrive = Drive 권한만 따로 받기 (채널 선택 없음). */
     fun start(a: Activity, withDrive: Boolean = false) {
         val verifier = randomString(64)
-        val state = randomString(24)
+        val state = (if (withDrive) "d" else "y") + randomString(24)
         prefs(a).edit().putString("verifier", verifier).putString("state", state).apply()
         val challenge = Base64.encodeToString(
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()),
@@ -58,12 +102,11 @@ object WebLogin {
             .appendQueryParameter("client_id", CLIENT_ID)
             .appendQueryParameter("redirect_uri", REDIRECT)
             .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("scope", if (withDrive) "$SCOPE $DRIVE_SCOPE" else SCOPE)
+            .appendQueryParameter("scope", if (withDrive) DRIVE_SCOPE else SCOPE)
             .appendQueryParameter("code_challenge", challenge)
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("state", state)
             .appendQueryParameter("access_type", "offline")
-            .appendQueryParameter("include_granted_scopes", "true")
             .appendQueryParameter("prompt", "select_account consent")
             .build()
         try {
@@ -90,7 +133,7 @@ object WebLogin {
         )
         val refresh = json.optString("refresh_token").ifEmpty { null }
             ?: throw IllegalStateException("로그인 실패 (토큰 없음)")
-        save(c, json, refresh)
+        if (isDriveResult(uri)) save(json, refresh, dprefs(c)) else save(c, json, refresh)
         return json.getString("access_token")
     }
 
@@ -140,9 +183,11 @@ object WebLogin {
         prefs(c).edit().remove("access").putLong("expiry", 0).apply()
     }
 
-    private fun save(c: Context, json: JSONObject, refresh: String) {
+    private fun save(c: Context, json: JSONObject, refresh: String) = save(json, refresh, prefs(c))
+
+    private fun save(json: JSONObject, refresh: String, p: android.content.SharedPreferences) {
         val expiresIn = json.optLong("expires_in", 3600)
-        val e = prefs(c).edit()
+        val e = p.edit()
         // 토큰 응답의 scope = 실제로 허락된 권한. 갱신 응답에 없으면 예전 값 유지
         json.optString("scope").ifEmpty { null }?.let { e.putString("scope", it) }
         e

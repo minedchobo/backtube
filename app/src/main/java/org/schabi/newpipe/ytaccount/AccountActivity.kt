@@ -163,8 +163,7 @@ class AccountActivity : AppCompatActivity() {
                 "· 로그인하면 유튜브 구독 채널이 '구독' 탭에 들어와요.\n" +
                     "· 앱에서 구독·구독 취소하면 유튜브 계정에도 똑같이 반영돼요.\n" +
                     "· 유튜브 홈 추천과 시청 기록은 유튜브가 다른 앱에 주지 않아 가져올 수 없어요.\n" +
-                    "· 구글이 '서비스를 사용할 수 없음'이라고 하면: 학교·회사 계정이나 " +
-                    "보호자가 관리하는 계정이라 막힌 거예요. 개인 Gmail 계정으로 해 보세요.",
+                    "· 학교·회사 계정이나 보호자가 관리하는 계정은 구글이 막을 수 있어요. 개인 Gmail 계정으로 해 보세요.",
                 14f,
                 alpha = 0.6f
             ).apply { setPadding(dp(24), dp(24), dp(24), 0) }
@@ -286,9 +285,8 @@ class AccountActivity : AppCompatActivity() {
                     listOf(
                         "앱 전용 Drive 저장 공간에 음악 믹스, 추천 목록, 이어 듣기 상태를 저장합니다.",
                         "일반 Drive 파일은 읽지 않습니다. Google 로그인 화면에서 권한을 허용해 주세요.",
-                        "채널을 고르는 화면에서는 지금과 같은 채널(${YtAccount.channelTitle(c) ?: "내 채널"})을 고르세요. " +
-                            "다른 기기도 같은 채널로 연결해야 서로 맞춰져요.",
-                        "구글이 '서비스를 사용할 수 없음'이라고 하면 이 계정은 Drive 동기화를 쓸 수 없는 거예요. 창을 닫으면 돼요. 유튜브 기능은 그대로 써요."
+                        "구글 화면에서 내 구글 계정(이메일)을 고르세요. 채널을 고르는 게 아니에요.",
+                        "다른 기기에서도 같은 구글 계정을 고르면 서로 맞춰져요."
                     ),
                     "연결"
                 ) {
@@ -328,13 +326,15 @@ class AccountActivity : AppCompatActivity() {
         val raw = i?.getStringExtra(EXTRA_WEB_RESULT) ?: return
         i.removeExtra(EXTRA_WEB_RESULT)
         finishing = true
-        setBusy(true, "로그인 마무리 중…")
+        val uri = android.net.Uri.parse(raw)
+        val drive = WebLogin.isDriveResult(uri)
+        setBusy(true, if (drive) "Drive 연결 마무리 중…" else "로그인 마무리 중…")
         Thread {
             try {
-                val token = WebLogin.finish(applicationContext, android.net.Uri.parse(raw))
+                val token = WebLogin.finish(applicationContext, uri)
                 runOnUiThread {
                     finishing = false
-                    onAuthorized(token)
+                    if (drive) onDriveAuthorized() else onAuthorized(token)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -360,6 +360,24 @@ class AccountActivity : AppCompatActivity() {
                 }
             }
             .addOnFailureListener { e -> setBusy(false, errorText(e)) }
+    }
+
+    /** Drive 권한만 따로 받은 뒤: 바로 한 번 맞춤 (유튜브 로그인은 그대로). */
+    private fun onDriveAuthorized() {
+        setBusy(true, "동기화하는 중…")
+        org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) { restored ->
+            val app = applicationContext
+            val err = org.schabi.newpipe.backtube.DriveMusicSync.lastError(app)
+            if (!isDestroyed) refreshDriveRow()
+            setBusy(
+                false,
+                when {
+                    err != null -> "동기화 실패: $err"
+                    restored -> "Drive 를 연결하고 다른 기기의 음악·시청 기록을 가져왔어요."
+                    else -> "Drive 동기화를 연결했어요."
+                }
+            )
+        }
     }
 
     private fun onAuthorized(token: String) {
@@ -443,6 +461,7 @@ class AccountActivity : AppCompatActivity() {
     private fun logout() {
         val app = applicationContext
         Thread { runCatching { WebLogin.revokeAndClear(app) } }.start()
+        WebLogin.clearDrive(app)
         YtAccount.logout(this)
         Toast.makeText(this, "로그아웃했어요. 앱 구독 목록은 그대로 남아요.", Toast.LENGTH_LONG).show()
         refresh()

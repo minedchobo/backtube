@@ -81,6 +81,8 @@ object YtAccount {
      */
     fun driveTokenBlocking(c: Context): String? {
         if (!isLoggedIn(c)) return null
+        // Drive 만 따로 받은 토큰 (본인 구글 계정) — 유튜브 채널이 브랜드 계정이어도 됨
+        WebLogin.driveAccessTokenBlocking(c)?.let { return it }
         if (WebLogin.hasLogin(c)) {
             return if (WebLogin.hasScopeBlocking(c, DriveMusicSync.SCOPE)) WebLogin.accessTokenBlocking(c) else null
         }

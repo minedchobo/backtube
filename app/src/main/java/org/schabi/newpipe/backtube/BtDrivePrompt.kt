@@ -78,9 +78,8 @@ object BtDrivePrompt {
         )
         // 휴대폰이 익숙하지 않은 사람도 따라 하게: 실제로 보이는 단추 이름 그대로, 큰 번호
         listOf(
-            "내 구글 계정을 눌러요. (유튜브에 쓰는 계정)",
-            "'확인하지 않은 앱'이라고 나오면 [고급] → 맨 아래 [귤튜브(으)로 이동]을 눌러요. 직접 만든 앱이라 나오는 안내라 괜찮아요.",
-            "화면을 아래로 내려 [계속]을 눌러요.",
+            "내 구글 계정(이메일)을 눌러요.",
+            "[계속]을 눌러요.",
             "'연결 앱'을 고르라고 나오면 [귤튜브] → [한 번만]을 눌러요."
         ).forEachIndexed { i, step ->
             val row = LinearLayout(c).apply {
@@ -101,7 +100,7 @@ object BtDrivePrompt {
             card.addView(row)
         }
         card.addView(
-            BtUi.text(c, "일반 Drive 파일은 보거나 바꾸지 않아요. 구글이 '서비스를 사용할 수 없음'이라고 하면 이 계정은 Drive 동기화를 쓸 수 없는 거예요. 창을 닫으면 돼요. 유튜브 기능은 그대로 써요. 나중에 보관함 → 계정에서 켤 수도 있어요.", 13f, alpha = 0.6f).apply { setPadding(0, dp(14), 0, 0) }
+            BtUi.text(c, "일반 Drive 파일은 보거나 바꾸지 않아요. 나중에 보관함 → 계정에서 켤 수도 있어요.", 13f, alpha = 0.6f).apply { setPadding(0, dp(14), 0, 0) }
         )
         val d = android.app.Dialog(a)
         card.addView(
