@@ -701,11 +701,16 @@ class ShortsFragment : BaseFragment() {
         )
     }
 
+    /** 아래 진행 막대를 끌고 있는 중 */
+    private var seeking = false
+
+    private fun fmt(ms: Long): String { val t = ms / 1000; return "%d:%02d".format(t / 60, t % 60) }
+
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
             val h = holderAt(current)
-            if (h != null && p.duration > 0) h.progress.progress = (p.currentPosition * 1000 / p.duration).toInt()
+            if (h != null && p.duration > 0 && !seeking) h.progress.progress = (p.currentPosition * 1000 / p.duration).toInt()
             view?.postDelayed(this, 200L)
         }
     }
@@ -1006,6 +1011,48 @@ class ShortsFragment : BaseFragment() {
             root.addView(h.pauseIcon, FrameLayout.LayoutParams(dp(120), dp(120), Gravity.CENTER))
             root.addView(h.bigHeart, FrameLayout.LayoutParams(dp(110), dp(110), Gravity.CENTER))
             root.addView(h.progress, FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.BOTTOM))
+            // 아래 진행 막대를 잡고 끌면 앞뒤로 (유튜브 쇼츠처럼): 끄는 동안 막대가 굵어지고 시간이 보임
+            val seekTime = BtUi.text(c, "", 20f, bold = true).apply {
+                setTextColor(Color.WHITE); visibility = View.GONE
+                // 채널 이름 위에 겹쳐도 읽히게 어두운 둥근 바탕
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xCC000000.toInt()); cornerRadius = dp(20).toFloat()
+                }
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+            }
+            root.addView(seekTime, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                .apply { bottomMargin = dp(56) })
+            val seekStrip = object : View(c) {
+                private fun frac(x: Float) = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                private fun show(f: Float) {
+                    val p = player ?: return
+                    h.progress.progress = (f * 1000).toInt()
+                    if (p.duration > 0) seekTime.text = "${fmt((f * p.duration).toLong())} / ${fmt(p.duration)}"
+                }
+                @SuppressLint("ClickableViewAccessibility")
+                override fun onTouchEvent(e: MotionEvent): Boolean {
+                    if (h.bindingAdapterPosition != current) return false
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            seeking = true
+                            h.progress.animate().scaleY(2.5f).setDuration(120).start()
+                            seekTime.visibility = View.VISIBLE
+                            show(frac(e.x))
+                        }
+                        MotionEvent.ACTION_MOVE -> show(frac(e.x))
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            val p = player
+                            if (p != null && p.duration > 0 && e.actionMasked == MotionEvent.ACTION_UP) p.seekTo((frac(e.x) * p.duration).toLong())
+                            seeking = false
+                            h.progress.animate().scaleY(1f).setDuration(120).start()
+                            seekTime.visibility = View.GONE
+                        }
+                    }
+                    return true
+                }
+            }.apply { isClickable = true }
+            root.addView(seekStrip, FrameLayout.LayoutParams(MATCH_PARENT, dp(26), Gravity.BOTTOM))
             root.addView(
                 h.speedBadge,
                 FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {

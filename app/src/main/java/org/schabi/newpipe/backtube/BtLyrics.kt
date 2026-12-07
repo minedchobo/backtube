@@ -30,10 +30,16 @@ object BtLyrics {
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
     private val cache = HashMap<String, Lyrics?>()
+    private val misses = HashMap<String, Long>()
+
+    /** '다시 찾기' — 못 찾았다고 기억해 둔 것 지움 */
+    fun forget(videoId: String) { misses.remove(videoId); cache.remove(videoId) }
 
     /** 백그라운드에서. 못 찾으면 null */
     fun get(c: Context, videoId: String, title: String, artist: String?, durationSec: Long, realTitle: String? = null): Lyrics? {
-        if (cache.containsKey(videoId)) return cache[videoId]
+        cache[videoId]?.let { return it }
+        // 못 찾은 건 잠깐만 기억 (인터넷이 잠깐 끊겼던 때 못 찾은 게 앱을 끌 때까지 남던 것)
+        misses[videoId]?.let { if (System.currentTimeMillis() - it < 90_000) return null }
         // 일본어·한국어 노래면 같은 글자로 된 가사만 (번역 제목 'Heroine' 으로 찾아 영어 노래 가사가 붙던 것)
         val meta = listOfNotNull(title, artist, realTitle).joinToString(" ")
         val titles = listOfNotNull(realTitle?.takeIf { it.isNotBlank() }, title).distinct()
@@ -45,7 +51,7 @@ object BtLyrics {
         if (r == null) r = runCatching { YtMusic.lyrics(c, videoId) }.getOrNull()
             ?.takeIf { scriptOk(meta, it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
-        cache[videoId] = r
+        if (r != null) { cache[videoId] = r; misses.remove(videoId) } else misses[videoId] = System.currentTimeMillis()
         return r
     }
 
@@ -112,6 +118,8 @@ object BtLyrics {
     }
 
     fun cleanArtist(a: String?): String? = a
+        // 'ヨルシカ / n-buna Official' 처럼 채널 이름에 여러 이름이 있으면 앞의 것만
+        ?.split(" / ", "／", " | ", "｜")?.firstOrNull()
         ?.replace(Regex("(?i)\\s*-\\s*topic|official|vevo|チャンネル|channel|\\s+and\\s+.*$"), "")
         ?.trim()?.ifEmpty { null }
 

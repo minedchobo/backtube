@@ -389,6 +389,72 @@ class MusicNowPlaying private constructor(
             }
         }
         root.addView(BtUi.centered(a, scroll, maxDp = 620), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // 아래로 내려 재생 버튼이 안 보이면 위에 '지금 곡' 막대 (제목 · ⊕ · 재생/멈춤 · 진행 줄). 누르면 맨 위로
+        val bar = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF121626.toInt()); elevation = dp(6).toFloat()
+            visibility = View.GONE; alpha = 0f
+            isClickable = true
+            BtUi.clickable(this) { scroll.smoothScrollTo(0, 0) }
+        }
+        val barRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(8), dp(8), dp(8)) }
+        val texts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        val bt = BtUi.text(a, "", 16f, bold = true, lines = 1).apply { setTextColor(white); ellipsize = TextUtils.TruncateAt.END }
+        val ba = BtUi.text(a, "", 13f, lines = 1).apply { setTextColor(dim); ellipsize = TextUtils.TruncateAt.END }
+        texts.addView(bt); texts.addView(ba)
+        barRow.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val bPlus = ImageView(a).apply { setPadding(dp(10), dp(10), dp(10), dp(10)); BtUi.clickable(this) { togglePlus() } }
+        val bPlay = ImageView(a).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10)); imageTintList = ColorStateList.valueOf(white)
+            BtUi.clickable(this) { player()?.playPause() }
+        }
+        barRow.addView(bPlus, LinearLayout.LayoutParams(dp(48), dp(48)))
+        barRow.addView(bPlay, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(barRow)
+        val prog = FrameLayout(a).apply { setBackgroundColor(0x33FFFFFF) }
+        val progFill = View(a).apply { setBackgroundColor(white) }
+        prog.addView(progFill, FrameLayout.LayoutParams(0, MATCH_PARENT))
+        bar.addView(prog, LinearLayout.LayoutParams(MATCH_PARENT, dp(2)))
+        root.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        topBar = bar; topTitle = bt; topArtist = ba; topPlus = bPlus; topPlay = bPlay; topProg = progFill
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            // 재생 버튼 줄이 위로 사라질 즈음부터
+            val want = y > playBtn.bottom.let { b -> var v: View = playBtn; var top = 0
+                while (v !== screen && v.parent is View) { top += v.top; v = v.parent as View }
+                top + playBtn.height } - dp(60)
+            if (want && bar.visibility != View.VISIBLE) {
+                paintTopBar(); bar.visibility = View.VISIBLE; bar.translationY = -dp(20).toFloat()
+                bar.animate().alpha(1f).translationY(0f).setDuration(160).start()
+            } else if (!want && bar.visibility == View.VISIBLE && bar.alpha == 1f) {
+                bar.animate().alpha(0f).translationY(-dp(20).toFloat()).setDuration(140).withEndAction { bar.visibility = View.GONE }.start()
+            }
+        }
+    }
+
+    private var topBar: View? = null
+    private var topTitle: TextView? = null
+    private var topArtist: TextView? = null
+    private var topPlus: ImageView? = null
+    private var topPlay: ImageView? = null
+    private var topProg: View? = null
+
+    /** 위 '지금 곡' 막대를 지금 상태로 */
+    private fun paintTopBar() {
+        val b = topBar ?: return
+        topTitle?.text = title.text
+        topArtist?.text = artist.text
+        topPlus?.let { it.setImageDrawable(plusBtn.drawable); it.imageTintList = plusBtn.imageTintList }
+        val p = player()
+        topPlay?.setImageResource(if (p?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        val exo = p?.exoPlayer
+        val d = exo?.duration?.takeIf { it > 0 } ?: 0L
+        val c = exo?.currentPosition ?: 0L
+        topProg?.let { v ->
+            val w = if (d > 0) (b.width * (c.toFloat() / d)).toInt() else 0
+            val lp = v.layoutParams
+            if (lp.width != w) { lp.width = w; v.layoutParams = lp }
+        }
     }
 
     // ---------------- 오른쪽 칸(끼워 넣은 것): 그림 접기·펴기 · 재생목록 ----------------
@@ -594,6 +660,7 @@ class MusicNowPlaying private constructor(
             if (info.likeCount >= 0) likeChip.text = Localization.shortCount(a, info.likeCount)
         }
         if (lyricScroll != null) highlightLyric(c)
+        if (topBar?.visibility == View.VISIBLE) paintTopBar()
         if (qTimer != null && BtAudio.sleepActive()) qTimer?.text = BtAudio.sleepLabel()
     }
 
@@ -723,6 +790,7 @@ class MusicNowPlaying private constructor(
                 body.addView(BtSheet.row(a, R.drawable.ic_comment, "댓글", null) { d.dismiss(); openComments() })
             }
             body.addView(BtSheet.row(a, R.drawable.ic_share, "공유", null) { d.dismiss(); share() })
+            body.addView(BtSheet.row(a, R.drawable.ic_bt_translate, "가사 번역", trLang()?.let { trName(it) } ?: "꺼짐") { d.dismiss(); chooseTrLang() })
             body.addView(BtSheet.row(a, R.drawable.ic_add_circle_outline, "플레이리스트에 추가", "내 유튜브 재생목록에 저장") { d.dismiss(); save() })
             body.addView(BtSheet.row(a, if (likedNow) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
                 if (likedNow) "좋아요 표시한 곡에서 빼기" else "좋아요 표시한 곡에 추가", null) { d.dismiss(); togglePlus() })
@@ -822,7 +890,7 @@ class MusicNowPlaying private constructor(
 
     fun closeSheet(): Boolean {
         val s = sheet ?: return false
-        sheet = null; sheetBody = null; lyricScroll = null; lyricViews = emptyList()
+        sheet = null; sheetBody = null; lyricScroll = null; lyricViews = emptyList(); lyricRows = emptyList(); lyricTrViews = emptyList(); lyricChip = null
         if (!embedded) queueList = null
         main.post { fillLyricsCard() }
         val fr = sheetFrame; val dim = sheetDim
@@ -846,11 +914,11 @@ class MusicNowPlaying private constructor(
         val body = sheetBody ?: return
         body.removeAllViews()
         if (!embedded) queueList = null
-        lyricScroll = null; lyricViews = emptyList(); lastLyricIdx = -1
+        lyricScroll = null; lyricViews = emptyList(); lyricRows = emptyList(); lyricTrViews = emptyList(); lyricChip = null; lastLyricIdx = -1
         when (i) {
             // 오른쪽 칸은 재생목록이 아래에 늘 있으니 창에는 가사만
             0 -> if (embedded) { closeSheet(); refreshQueue() } else body.addView(queueView())
-            1 -> body.addView(lyricsView())
+            1 -> body.addView(lyricsView(full = true))
             else -> body.addView(relatedView())
         }
     }
@@ -1048,9 +1116,16 @@ class MusicNowPlaying private constructor(
                     else cv.drawRect(v.right + dX, v.top.toFloat(), v.right.toFloat(), v.bottom.toFloat(), paint)
                     val ic = androidx.core.content.ContextCompat.getDrawable(a, if (dX > 0) R.drawable.ic_bt_queue_next else R.drawable.ic_delete)?.mutate()
                     if (ic != null) {
+                        // 아이콘은 드러난 색 칸 안에만 (예전엔 밀기 전부터 줄 위에 겹쳐 보였음)
                         val sz = dp(28); val cy = (v.top + v.bottom) / 2
-                        val x = if (dX > 0) v.left + dp(28) else v.right - dp(28) - sz
-                        ic.setTint(Color.WHITE); ic.setBounds(x, cy - sz / 2, x + sz, cy + sz / 2); ic.draw(cv)
+                        val x = if (dX > 0) v.left + dp(24) else v.right - dp(24) - sz
+                        cv.save()
+                        if (dX > 0) cv.clipRect(v.left.toFloat(), v.top.toFloat(), v.left + dX, v.bottom.toFloat())
+                        else cv.clipRect(v.right + dX, v.top.toFloat(), v.right.toFloat(), v.bottom.toFloat())
+                        ic.setTint(Color.WHITE); ic.setBounds(x, cy - sz / 2, x + sz, cy + sz / 2)
+                        ic.alpha = ((kotlin.math.abs(dX) - dp(16)) / dp(48).toFloat() * 255).toInt().coerceIn(0, 255)
+                        ic.draw(cv)
+                        cv.restore()
                     }
                 }
                 super.onChildDraw(cv, r, vh, dX, dY, state, active)
@@ -1180,41 +1255,202 @@ class MusicNowPlaying private constructor(
         return wrap
     }
 
-    private fun lyricsView(): View {
-        val sv = ScrollView(a)
+    // ---- 가사 번역 · 손으로 스크롤할 때 ----
+    /** 가사 줄(원문 + 번역)을 담은 칸들 — 스크롤 위치 계산용 */
+    private var lyricRows: List<View> = emptyList()
+    private var lyricTrViews: List<TextView> = emptyList()
+    /** 번역 결과: 어떤 곡·언어인지("영상id|언어") 와 줄별 번역 */
+    private var lyricTrFor: String? = null
+    private var lyricTr: List<String>? = null
+    private var lyricTrBusy: String? = null
+    /** 지금 부르는 줄을 따라가는지 (손으로 다른 곳을 보고 있으면 끌고 오지 않음) */
+    private var lyricFollow = true
+    private var lyricTouchAt = 0L
+    private var lyricJump: View? = null
+    private var lyricChip: TextView? = null
+    private val prefs by lazy { androidx.preference.PreferenceManager.getDefaultSharedPreferences(a) }
+    private val trLangs = listOf(
+        null to "꺼짐", "ko" to "한국어", "en" to "영어", "ja" to "일본어", "zh" to "중국어",
+        "es" to "스페인어", "id" to "인도네시아어", "vi" to "베트남어", "th" to "태국어"
+    )
+    private fun trLang(): String? = prefs.getString("bt_lyric_tr", null)
+    private fun trName(l: String?) = trLangs.firstOrNull { it.first == l }?.second ?: "번역"
+
+    /** 가사 번역 언어 고르기 (꺼짐 · 한국어 · 영어 …) */
+    private fun chooseTrLang() {
+        val now = trLang()
+        BtSheet.show(a, "가사 번역") { body, d ->
+            trLangs.forEach { (code, name) ->
+                body.addView(BtSheet.row(a, null, name, null, checked = code == now) {
+                    d.dismiss()
+                    prefs.edit().putString("bt_lyric_tr", code).apply()
+                    paintTrChip()
+                    applyLyricTr()
+                    if (code != null) requestLyricTr()
+                })
+            }
+        }
+    }
+
+    private fun paintTrChip(busy: String? = null) {
+        val c = lyricChip ?: return
+        val l = trLang()
+        c.text = busy ?: if (l == null) "번역" else trName(l)
+        val on = l != null && busy == null
+        c.setTextColor(if (on) Color.BLACK else white)
+        c.compoundDrawablesRelative[0]?.mutate()?.setTint(if (on) Color.BLACK else white)
+        c.background = BtUi.rounded(if (on) white else 0x59000000, dp(22).toFloat())
+    }
+
+    /** 번역을 가사 줄 아래에 (없거나 꺼져 있으면 숨김) */
+    private fun applyLyricTr() {
+        val l = trLang()
+        val tr = if (l != null && lyricTrFor == "$lyricFor|$l") lyricTr else null
+        val lines = lyric?.lines
+        lyricTrViews.forEachIndexed { i, tv ->
+            val t = tr?.getOrNull(i)?.trim().orEmpty()
+            val show = t.isNotEmpty() && t != lines?.getOrNull(i)?.text?.trim()
+            tv.text = if (show) t else ""
+            tv.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        lastLyricIdx = -2
+    }
+
+    private fun requestLyricTr() {
+        val lang = trLang() ?: return
+        val vid = lyricFor ?: return
+        val l = lyric ?: return
+        val key = "$vid|$lang"
+        if (lyricTrFor == key && lyricTr != null) { applyLyricTr(); return }
+        if (lyricTrBusy == key) return
+        lyricTrBusy = key
+        paintTrChip("번역 중…")
+        BtTranslate.translateLines(a, l.lines.map { it.text }, lang, onModel = { paintTrChip("번역 준비 중…") }) { r ->
+            if (lyricTrBusy == key) lyricTrBusy = null
+            if (lyricFor != vid || trLang() != lang) { paintTrChip(); return@translateLines }
+            r.onSuccess { out ->
+                lyricTrFor = key; lyricTr = out ?: emptyList()
+                paintTrChip()
+                applyLyricTr()
+                if (out == null) Toast.makeText(a, "가사가 이미 ${trName(lang)}예요", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                paintTrChip()
+                Toast.makeText(a, "번역하지 못했어요. 인터넷을 확인해 주세요 (처음 한 번은 번역 모델을 받아요)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** 지금 부르는 줄로 다시 (따라가기 켜기) */
+    private fun followLyricsAgain() {
+        lyricFollow = true
+        lyricJump?.visibility = View.GONE
+        lastLyricIdx = -2
+        player()?.exoPlayer?.currentPosition?.let { highlightLyric(it) }
+    }
+
+    private fun lyricsView(full: Boolean = false): View {
+        val host = FrameLayout(a)
+        val sv = ScrollView(a).apply { isVerticalScrollBarEnabled = false }
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(120)) }
         sv.addView(col)
+        host.addView(sv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         lyricScroll = sv
-        val it = current() ?: return sv
-        val vid = videoId() ?: return sv
+        lyricFollow = true
+        lyricRows = emptyList(); lyricTrViews = emptyList()
+        // '지금 부분으로' — 손으로 다른 곳을 보고 있을 때만 보임
+        val jump = BtUi.text(a, "지금 부분으로", 13f, bold = true).apply {
+            setTextColor(Color.BLACK); background = BtUi.rounded(white, dp(18).toFloat())
+            setPadding(dp(14), dp(8), dp(14), dp(8)); visibility = View.GONE; elevation = dp(4).toFloat()
+            BtUi.clickable(this) { followLyricsAgain() }
+        }
+        host.addView(jump, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT,
+            Gravity.BOTTOM or (if (full) Gravity.END else Gravity.CENTER_HORIZONTAL)).apply { setMargins(dp(16), 0, dp(16), dp(16)) })
+        lyricJump = jump
+        // 손으로 스크롤하면 그때부터는 억지로 끌고 오지 않음
+        sv.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    lyricTouchAt = System.currentTimeMillis()
+                    if (lyricFollow && lyric?.synced == true) { lyricFollow = false; jump.visibility = View.VISIBLE }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> lyricTouchAt = System.currentTimeMillis()
+            }
+            false
+        }
+        // 가사 번역 (전체 가사 화면): 왼쪽 아래 '번역' → 언어 고르기
+        lyricChip = null
+        if (full) {
+            val chip = BtUi.text(a, "번역", 14f, bold = true).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_bt_translate, 0, 0, 0)
+                compoundDrawablePadding = dp(8)
+                setPadding(dp(14), dp(9), dp(16), dp(9)); elevation = dp(4).toFloat()
+                visibility = View.GONE
+                BtUi.clickable(this) { chooseTrLang() }
+            }
+            host.addView(chip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
+                .apply { setMargins(dp(16), 0, dp(16), dp(16)) })
+            lyricChip = chip
+            paintTrChip()
+        }
+        val it = current() ?: return host
+        val vid = videoId() ?: return host
         fun render(l: BtLyrics.Lyrics?) {
             col.removeAllViews()
             if (l == null) {
+                lyricChip?.visibility = View.GONE
                 col.addView(BtUi.text(a, "이 곡의 가사를 찾지 못했어요", 16f).apply { setTextColor(dim); setPadding(0, dp(30), 0, 0) })
+                col.addView(BtUi.text(a, "다시 찾기", 14f, bold = true).apply {
+                    setTextColor(white); background = BtUi.rounded(0x33FFFFFF, dp(18).toFloat())
+                    setPadding(dp(16), dp(8), dp(16), dp(8))
+                    BtUi.clickable(this) {
+                        BtLyrics.forget(vid); lyricFor = null; lyric = null
+                        (host.parent as? ViewGroup)?.let { parent ->
+                            val i = parent.indexOfChild(host); val lp = host.layoutParams
+                            parent.removeView(host); parent.addView(lyricsView(full), i, lp)
+                        }
+                    }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
                 return
             }
+            lyricChip?.visibility = View.VISIBLE
             lyric = l
-            lyricViews = l.lines.map { line ->
-                BtUi.text(a, line.text.ifBlank { " " }, if (l.synced) 22f else 18f).apply {
-                    setTextColor(if (l.synced) LYRIC_NEXT else 0xDDFFFFFF.toInt()); // 오른쪽 여백: 지금 줄이 살짝 커질 때(1.04배) 끝 글자가 잘리지 않게
+            val rows = ArrayList<View>(); val mains = ArrayList<TextView>(); val trs = ArrayList<TextView>()
+            l.lines.forEach { line ->
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
                     setPadding(0, dp(if (l.synced) 10 else 4), if (l.synced) dp(18) else 0, dp(if (l.synced) 10 else 4))
-                    pivotX = 0f
-                    // 줄을 누르면 그 부분으로 (스포티파이처럼), 멈춰 있었으면 바로 재생
-                    if (l.synced && line.ms >= 0) BtUi.clickable(this) {
-                        player()?.let { p ->
-                            p.seekTo(line.ms)
-                            if (!p.isPlaying) p.play()
-                        }
-                        lastLyricIdx = -2
-                        highlightLyric(line.ms)
-                        BtUi.haptic(this)
-                    }
                 }
+                val tv = BtUi.text(a, line.text.ifBlank { " " }, if (l.synced) 22f else 18f).apply {
+                    // 오른쪽 여백: 지금 줄이 살짝 커질 때(1.04배) 끝 글자가 잘리지 않게
+                    setTextColor(if (l.synced) LYRIC_NEXT else 0xDDFFFFFF.toInt())
+                    pivotX = 0f
+                }
+                val tr = BtUi.text(a, "", if (l.synced) 15f else 14f).apply {
+                    setTextColor(if (l.synced) LYRIC_NEXT else 0xAAFFFFFF.toInt()); visibility = View.GONE
+                    setPadding(0, dp(2), 0, 0); pivotX = 0f
+                }
+                row.addView(tv); row.addView(tr)
+                // 줄을 누르면 그 부분으로 (스포티파이처럼), 멈춰 있었으면 바로 재생
+                if (l.synced && line.ms >= 0) BtUi.clickable(row) {
+                    player()?.let { p ->
+                        p.seekTo(line.ms)
+                        if (!p.isPlaying) p.play()
+                    }
+                    lyricFollow = true; jump.visibility = View.GONE
+                    lastLyricIdx = -2
+                    highlightLyric(line.ms)
+                    BtUi.haptic(row)
+                }
+                rows += row; mains += tv; trs += tr
+                col.addView(row)
             }
-            lyricViews.forEach { v -> col.addView(v) }
+            lyricRows = rows; lyricViews = mains; lyricTrViews = trs
             col.addView(BtUi.text(a, "가사 출처: ${l.source}", 12f).apply { setTextColor(0x66FFFFFF); setPadding(0, dp(24), 0, 0) })
+            applyLyricTr()
+            if (trLang() != null) requestLyricTr()
         }
-        if (lyricFor == vid && lyric != null) { render(lyric); return sv }
+        if (lyricFor == vid && lyric != null) { render(lyric); return host }
         col.addView(BtUi.text(a, "가사 찾는 중…", 16f).apply { setTextColor(dim); setPadding(0, dp(30), 0, 0) })
         val app = a.applicationContext
         val durS = (player()?.exoPlayer?.duration ?: 0L).let { if (it > 0) it / 1000 else it.coerceAtLeast(0) }.takeIf { it > 0 } ?: it.duration
@@ -1228,10 +1464,10 @@ class MusicNowPlaying private constructor(
                 render(l)
             }
         }.start()
-        return sv
+        return host
     }
 
-    /** 시간 붙은 가사: 지금 부르는 줄을 밝게 + 가운데로 */
+    /** 시간 붙은 가사: 지금 부르는 줄을 밝게 + 가운데로 (손으로 다른 곳을 보고 있으면 가운데로 끌고 오지 않음) */
     private fun highlightLyric(posMs: Long) {
         val l = lyric ?: return
         if (!l.synced || lyricViews.isEmpty() || lyricFor != videoId()) return
@@ -1242,13 +1478,22 @@ class MusicNowPlaying private constructor(
         // 스포티파이처럼: 지금 줄 = 굵게·하양·살짝 크게, 지난 줄 = 하양(옅게), 다음 줄 = 흐리게
         lyricViews.forEachIndexed { i, tv ->
             val cur = i == idx
-            tv.setTextColor(if (cur) white else if (i < idx) LYRIC_PAST else LYRIC_NEXT)
+            val color = if (cur) white else if (i < idx) LYRIC_PAST else LYRIC_NEXT
+            tv.setTextColor(color)
             tv.setTypeface(android.graphics.Typeface.create(tv.typeface, if (cur) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL))
+            lyricTrViews.getOrNull(i)?.setTextColor(color)
             val sc = if (cur) 1.04f else 1f
             if (tv.scaleX != sc) tv.animate().scaleX(sc).scaleY(sc).setDuration(180).start()
         }
-        val v = lyricViews.getOrNull(idx) ?: return
-        lyricScroll?.let { sv -> sv.smoothScrollTo(0, (v.top - sv.height / 3).coerceAtLeast(0)) }
+        val row = lyricRows.getOrNull(idx) ?: return
+        val sv = lyricScroll ?: return
+        if (!lyricFollow) {
+            // 손을 뗀 지 조금 지났고 지금 줄이 화면에 보이면(돌아와서 보는 중) 다시 따라감
+            val visible = row.top >= sv.scrollY && row.bottom <= sv.scrollY + sv.height
+            if (!visible || System.currentTimeMillis() - lyricTouchAt < 1500) return
+            lyricFollow = true; lyricJump?.visibility = View.GONE
+        }
+        sv.smoothScrollTo(0, (row.top - sv.height / 3).coerceAtLeast(0))
     }
 
     private fun relatedView(card: Boolean = false): View {

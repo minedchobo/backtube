@@ -144,14 +144,7 @@ public class MainFragment extends BaseFragment
         requireContext().getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackgroundBorderless, tv, true);
         b.setBackgroundResource(tv.resourceId);
-        b.setOnClickListener(v -> {
-            try {
-                NavigationHelper.openSearchFragment(getFM(),
-                        ServiceHelper.getSelectedServiceId(activity), "");
-            } catch (final Exception e) {
-                ErrorUtil.showUiErrorSnackbar(this, "Opening search fragment", e);
-            }
-        });
+        b.setOnClickListener(v -> openSearchForTab());
         final int sz = (int) (48 * getResources().getDisplayMetrics().density);
         // 탭 줄 높이에 맞춰 세로 가운데 (폰은 아이콘 아래 글자라 탭 줄이 더 높음)
         final RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(sz,
@@ -286,6 +279,8 @@ public class MainFragment extends BaseFragment
                     + "menu = [" + menu + "], inflater = [" + inflater + "]");
         }
         inflater.inflate(R.menu.menu_main_fragment, menu);
+        searchMenuItem = menu.findItem(R.id.action_search);
+        paintSearchIcon();
 
         final ActionBar supportActionBar = activity.getSupportActionBar();
         if (supportActionBar != null) {
@@ -296,12 +291,7 @@ public class MainFragment extends BaseFragment
     @Override
     public boolean onOptionsItemSelected(final MenuItem item) {
         if (item.getItemId() == R.id.action_search) {
-            try {
-                NavigationHelper.openSearchFragment(getFM(),
-                        ServiceHelper.getSelectedServiceId(activity), "");
-            } catch (final Exception e) {
-                ErrorUtil.showUiErrorSnackbar(this, "Opening search fragment", e);
-            }
+            openSearchForTab();
             return true;
         }
         return super.onOptionsItemSelected(item);
@@ -354,6 +344,47 @@ public class MainFragment extends BaseFragment
 
     private void updateTitleForTab(final int tabPosition) {
         setTitle(tabsList.get(tabPosition).getTabName(requireContext()));
+        shownTab = tabPosition;
+        paintSearchIcon();
+    }
+
+    /** 귤튜브: 음악 탭이면 검색 단추 = 음악 검색 (아이콘에 음표), 다른 탭은 일반 검색 */
+    private MenuItem searchMenuItem;
+    /** 탭을 누른 순간엔 pager 가 아직 옛 탭이라, 고른 탭 번호를 따로 기억 */
+    private int shownTab = -1;
+
+    private boolean onMusicTab() {
+        if (binding == null || tabsList == null) {
+            return false;
+        }
+        final int i = shownTab >= 0 ? shownTab : binding.pager.getCurrentItem();
+        return i >= 0 && i < tabsList.size() && tabsList.get(i) instanceof Tab.MusicTab;
+    }
+
+    private void paintSearchIcon() {
+        final int icon = onMusicTab() ? R.drawable.ic_bt_music_search : R.drawable.ic_search;
+        final String desc = onMusicTab() ? "음악 검색" : getString(R.string.search);
+        if (wideSearchBtn instanceof android.widget.ImageView) {
+            ((android.widget.ImageView) wideSearchBtn).setImageResource(icon);
+            wideSearchBtn.setContentDescription(desc);
+        }
+        if (searchMenuItem != null) {
+            searchMenuItem.setIcon(icon);
+            searchMenuItem.setTitle(desc);
+        }
+    }
+
+    private void openSearchForTab() {
+        try {
+            if (onMusicTab()) {
+                org.schabi.newpipe.backtube.YtmPageFragment.openSearch(getFM());
+            } else {
+                NavigationHelper.openSearchFragment(getFM(),
+                        ServiceHelper.getSelectedServiceId(activity), "");
+            }
+        } catch (final Exception e) {
+            ErrorUtil.showUiErrorSnackbar(this, "Opening search fragment", e);
+        }
     }
 
     /** 귤튜브: 서랍 메뉴에서 '홈' 탭으로 바로 이동. */

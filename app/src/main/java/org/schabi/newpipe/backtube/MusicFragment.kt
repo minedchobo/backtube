@@ -889,7 +889,9 @@ class MusicFragment : BaseFragment() {
         a == b || (a.length >= 3 && b.length >= 3 && (a.contains(b) || b.contains(a)))
 
     private fun isJunk(v: YtApi.Video) =
-        JUNK_HARD.containsMatchIn(v.title) || JUNK_HARD.containsMatchIn(v.channel.orEmpty())
+        JUNK_HARD.containsMatchIn(v.title) || JUNK_HARD.containsMatchIn(v.channel.orEmpty()) ||
+            // 노래가 아닌 말하는 영상(강의·설명·브이로그)은 믹스 시작 곡이 될 수 없음
+            BtMix.isTalk(v.title, v.channel)
 
     /** 같은 노래(가사·방송·커버 영상)는 처음 것 하나만 */
     private fun dedupeSongs(list: List<YtApi.Video>): List<YtApi.Video> {

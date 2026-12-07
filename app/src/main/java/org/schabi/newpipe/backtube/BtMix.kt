@@ -141,12 +141,24 @@ object BtMix {
     private val notMusic = Regex("(?i)news|뉴스|速報|breaking|recap|roblox|minecraft|마인크래프트|lego|reaction|리액션|gameplay|" +
         "tutorial|vlog|브이로그|asmr|mukbang|먹방|podcast|interview|인터뷰|trailer|예고편|highlights?|하이라이트|shorts?\\b")
 
+    /** 강의·설명·공부·브이로그처럼 말하는 영상 (음악 채널이 올려도 노래가 아님 — '작곡 실력이 느는 사람들의 공통점' 등) */
+    private val talk = Regex("(?i)공통점|하는 ?법|방법|강의|강좌|레슨|꿀팁|비법|노하우|해설|분석|리뷰|후기|총정리|기초|입문|배우기|" +
+        "공부|연습법|문법|단어|회화|인칭|단수|복수|튜토리얼|따라하기|브이로그|먹방|작곡법|작곡 실력|실력이|미디 ?강|믹싱|마스터링|" +
+        "입시|시험|토익|수능|영어로|일본어로|\\bhow to\\b|tutorial|lesson|lecture|course|explained|grammar|pronouns?|vocabulary|" +
+        "\\bunit ?\\d+|\\bvolume ?\\d+|\\btips?\\b|review|reaction|리액션|podcast|팟캐스트|interview|인터뷰|documentary|다큐|" +
+        "in english|in japanese|\\blearn (easy )?(english|korean|japanese|spanish|chinese|french)|\\b101\\b|(first|second|third) person|personal pronoun|解説|講座|やり方|コツ|レビュー|実況|雑談|切り抜き|vlog")
+
+    @JvmStatic
+    fun isTalk(title: String, uploader: String?) = talk.containsMatchIn(title) || talk.containsMatchIn(uploader.orEmpty())
+
     /** 유튜브 '관련 영상' 에서 노래로 보이는 것만 (뉴스·게임·만화 요약 같은 건 뺌) */
     fun looksLikeMusic(title: String, uploader: String?): Boolean {
         val u = uploader.orEmpty()
         if (notMusic.containsMatchIn(title) || notMusic.containsMatchIn(u)) return false
+        if (isTalk(title, u)) return false
         if (u.endsWith("- Topic", true) || u.contains("vevo", true)) return true
-        return musicWords.containsMatchIn(title) || title.contains(" - ") || title.contains(" / ") || title.contains("／")
+        return musicWords.containsMatchIn(title) || title.contains(" - ") || title.contains(" / ") || title.contains("／") ||
+            title.contains(" | ") || title.contains("｜")
     }
 
     /** 유튜브 믹스 (watch?v=X&list=RDX) — 로그인 없이도 유튜브가 만들어 주는 끝없는 목록. 두 쪽까지 받음 */

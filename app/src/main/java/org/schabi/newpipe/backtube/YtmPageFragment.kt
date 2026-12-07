@@ -460,8 +460,12 @@ class YtmPageFragment : BaseFragment() {
                         }
                         val ytm = runCatching { YtMusic.search(app, q) }.getOrDefault(emptyList())
                         val songs = runCatching { songsF.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
-                        val podcast = Regex("(?i)에피소드|episode|팟캐스트|podcast")
-                        val rest = ytm.map { sec -> sec.copy(items = sec.items.filter { !podcast.containsMatchIn(it.subtitle) }) }
+                        val podcast = Regex("(?i)에피소드|episode|팟캐스트|podcast|エピソード|ポッドキャスト")
+                        val rest = ytm.map { sec ->
+                            sec.copy(items = sec.items.filter {
+                                !podcast.containsMatchIn(it.subtitle) && !(it.videoId != null && BtMix.isTalk(it.title, it.subtitle))
+                            })
+                        }
                             .filter { it.items.isNotEmpty() }
                         (if (songs.isNotEmpty()) listOf(YtMusic.Section("노래·동영상", songs.map { it.copy(kind = YtMusic.Kind.SONG) })) else emptyList()) + rest
                     } else {
@@ -508,9 +512,26 @@ class YtmPageFragment : BaseFragment() {
     private fun youtubeSongs(q: String): List<YtMusic.Item> {
         val yt = org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId)
         val h = yt.searchQHFactory.fromQuery(q, listOf("videos"), "")
-        return org.schabi.newpipe.extractor.search.SearchInfo.getInfo(yt, h).relatedItems
+        val found = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(yt, h).relatedItems
             .filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
             .filter { it.duration in 60..900 }   // 노래 길이쯤 (1~15분)
+            // 강의·설명·공부 영상은 빼기 ('2인칭' 을 찾으면 영어 인칭대명사 강의가 잔뜩 나오던 것)
+            .filterNot { BtMix.isTalk(it.name, it.uploaderName) }
+        // 로그인돼 있으면 유튜브에 '음악' 분류인지 물어봄 → 음악 분류이거나 노래처럼 보이는 것(커버 등)만
+        val app = context?.applicationContext
+        val musicIds = app?.let { c ->
+            runCatching {
+                YtAccount.tokenBlocking(c)?.let { t ->
+                    YtApi(t).musicVideoIds(found.mapNotNull { Regex("[?&]v=([\\w-]{11})").find(it.url)?.groupValues?.get(1) })
+                }
+            }.getOrNull()
+        }
+        return found
+            .filter { s ->
+                if (musicIds == null) return@filter true
+                val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1)
+                id in musicIds || BtMix.looksLikeMusic(s.name, s.uploaderName)
+            }
             .mapNotNull { s ->
                 val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1) ?: return@mapNotNull null
                 YtMusic.Item(

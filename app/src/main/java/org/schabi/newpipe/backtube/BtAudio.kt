@@ -36,6 +36,58 @@ object BtAudio {
     /** 직접 바꾼 시각 — 새 곡 첫머리는 길이를 몰라도 서서히 커지게 */
     private var skipAt = 0L
 
+    // ---- 멈춤·재생 페이드 ----
+    private const val PAUSE_FADE_MS = 200L
+    private const val PLAY_FADE_MS = 350f
+    private var pausing: Runnable? = null
+    private var playAt = 0L
+
+    private fun musicFadeOk(p: org.schabi.newpipe.player.Player): Boolean {
+        val c = app ?: return false
+        return p.playQueue is MusicPlayQueue && !p.isMuted && crossfadeOn(c)
+    }
+
+    /** 멈춤: 음악이 나오는 중이면 짧게 작아진 뒤 [pauseNow]. 이 함수가 맡았으면 true */
+    @JvmStatic
+    fun fadePause(p: org.schabi.newpipe.player.Player, pauseNow: Runnable): Boolean {
+        if (pausing != null) return true
+        val exo = p.exoPlayer ?: return false
+        if (!p.isPlaying || !musicFadeOk(p)) return false
+        playAt = 0L
+        val from = exo.volume
+        val t0 = System.currentTimeMillis()
+        val step = object : Runnable {
+            override fun run() {
+                if (pausing !== this) return
+                val x = (System.currentTimeMillis() - t0) / PAUSE_FADE_MS.toFloat()
+                if (x < 1f) {
+                    runCatching { exo.volume = from * (1f - ease(x)) }
+                    main.postDelayed(this, 16L)
+                    return
+                }
+                pausing = null
+                runCatching { exo.volume = 0f }
+                applied = true
+                runCatching { pauseNow.run() }
+            }
+        }
+        pausing = step
+        main.post(step)
+        return true
+    }
+
+    /** 재생 직전: 멈추던 중이면 취소, 음악이면 조용히 시작해 서서히 커짐 */
+    @JvmStatic
+    fun onPlay(p: org.schabi.newpipe.player.Player) {
+        pausing?.let { main.removeCallbacks(it) }
+        pausing = null
+        val exo = p.exoPlayer ?: return
+        if (!musicFadeOk(p)) return
+        playAt = System.currentTimeMillis()
+        runCatching { exo.volume = 0f }
+        applied = true
+    }
+
     /**
      * 음악 재생목록에서 곡을 직접 바꿀 때: 지금 소리를 짧게 줄인 다음 [action] (새 곡은 서서히 커짐).
      * 음악이 아니거나 멈춰 있거나 페이드를 꺼 두었으면 바로 [action].
@@ -178,7 +230,7 @@ object BtAudio {
         val p = PlayerHolder.getInstance().playerOrNull ?: return false
         val exo = p.exoPlayer ?: return false
         if (p.isMuted) return false
-        if (skipFading) return true
+        if (skipFading || pausing != null) return true
         val q = p.playQueue
         val dur = exo.duration.takeIf { it > 0 } ?: 0L
         val pos = exo.currentPosition
@@ -192,6 +244,12 @@ object BtAudio {
             val fin = ease(pos / FADE_IN_MS)
             val fout = if (hasNext && rep != com.google.android.exoplayer2.Player.REPEAT_MODE_ONE) ease((dur - pos) / FADE_OUT_MS) else 1f
             g = minOf(fin, fout)
+        }
+        // 다시 재생: 서서히 커짐
+        if (playAt > 0) {
+            val f = ease((System.currentTimeMillis() - playAt) / PLAY_FADE_MS)
+            if (f >= 1f && p.isPlaying) playAt = 0 else g = minOf(g, if (p.isPlaying) f else 0f)
+            if (System.currentTimeMillis() - playAt > 5000) playAt = 0
         }
         // 직접 곡을 바꾼 직후: 새 곡 길이를 아직 몰라도 첫머리는 조용히 시작해 서서히 커짐
         if (skipAt > 0) {

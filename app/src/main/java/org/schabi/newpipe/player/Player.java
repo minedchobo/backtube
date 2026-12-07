@@ -827,7 +827,8 @@ public final class Player implements PlaybackListener, Listener {
 
         switch (intent.getAction()) {
             case AudioManager.ACTION_AUDIO_BECOMING_NOISY:
-                pause();
+                // 귤튜브: 이어폰이 빠지면 스피커로 새지 않게 페이드 없이 바로
+                pauseNow();
                 break;
             case ACTION_CLOSE:
                 service.destroyPlayerAndStopService();
@@ -1823,6 +1824,8 @@ public final class Player implements PlaybackListener, Listener {
             reloadPlayQueueManager();
         }
 
+        // 귤튜브: 음악이면 서서히 커지며 시작 (멈추던 중이면 멈추기 취소)
+        org.schabi.newpipe.backtube.BtAudio.onPlay(this);
         simpleExoPlayer.play();
         saveStreamProgressState();
     }
@@ -1831,6 +1834,18 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "pause() called");
         }
+        if (audioReactor == null || exoPlayerIsNull()) {
+            return;
+        }
+        // 귤튜브: 음악이면 0.2초 동안 서서히 작아진 뒤 멈춤
+        if (org.schabi.newpipe.backtube.BtAudio.fadePause(this, this::pauseNow)) {
+            return;
+        }
+        pauseNow();
+    }
+
+    /** 페이드 없이 바로 멈춤 */
+    public void pauseNow() {
         if (audioReactor == null || exoPlayerIsNull()) {
             return;
         }
