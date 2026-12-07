@@ -48,8 +48,31 @@ import kotlin.math.abs
  *  - 아래 '다음 트랙 · 가사 · 관련 항목' 창
  * 영상 플레이어는 그대로 뒤에서 돌고, 이 화면은 그 위에 덮는 것 (뒤로 가기 = 닫기).
  */
-class MusicNowPlaying private constructor(private val a: FragmentActivity) {
+class MusicNowPlaying private constructor(
+    private val a: FragmentActivity,
+    /** 태블릿 음악 탭 오른쪽 칸에 끼워 넣은 것 (전체 화면과 똑같은 모양 + 아래에 재생목록) */
+    private val embedded: Boolean = false,
+) {
     private fun dp(v: Int) = BtUi.dp(a, v)
+
+    /** 끼워 넣은 칸: 재생 중인 게 없으면 true (칸 숨김) */
+    var onEmpty: ((Boolean) -> Unit)? = null
+    /** 끼워 넣은 칸: 곡이 바뀌면 */
+    var onItemChanged: (() -> Unit)? = null
+    /** 끼워 넣은 칸: 그림 크기 (펼침 기준 px, 0 = 칸이 낮아 늘 작은 그림) 와 지금 펼친 정도 */
+    private var embedArtFull = -1
+    private var artFrac = 1f
+    private var artTarget = 1f
+    private var artAnim: android.animation.ValueAnimator? = null
+    private var queueHost: FrameLayout? = null
+    private var shownQ: PlayQueue? = null
+    private var shownQSize = -1
+    private val miniArt = ImageView(a).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = BtUi.rounded(0x33FFFFFF, BtUi.dp(a, 8).toFloat())
+        clipToOutline = true
+        visibility = View.GONE
+    }
     private val main = Handler(Looper.getMainLooper())
     private val white = Color.WHITE
     private val dim = 0xB3FFFFFF.toInt()
@@ -60,7 +83,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     private val artBox = object : FrameLayout(a) {
         override fun onMeasure(w: Int, h: Int) {
             val maxH = (resources.displayMetrics.heightPixels * 0.42f).toInt()
-            val side = minOf(MeasureSpec.getSize(w), maxH)
+            val side = if (embedded) minOf(MeasureSpec.getSize(w), (embedArtFull.coerceAtLeast(0) * artFrac).toInt())
+                else minOf(MeasureSpec.getSize(w), maxH)
             val spec = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY)
             super.onMeasure(spec, spec)
         }
@@ -155,7 +179,10 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
 
     init {
         root.isClickable = true
-        root.setBackgroundColor(0xFF0B0E1A.toInt())
+        if (embedded) {
+            root.background = BtUi.rounded(0xFF0B0E1A.toInt(), dp(18).toFloat())
+            root.clipToOutline = true
+        } else root.setBackgroundColor(0xFF0B0E1A.toInt())
         bgArt.scaleType = ImageView.ScaleType.CENTER_CROP
         bgArt.alpha = 0.55f
         if (Build.VERSION.SDK_INT >= 31) {
@@ -167,12 +194,18 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 intArrayOf(0x660B0E1A, 0xCC0B0E1A.toInt(), 0xFF0B0E1A.toInt()))
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(6), dp(22), dp(8)) }
-        // 위: 닫기 · [노래|동영상] · ⋮
+        val col = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            if (embedded) setPadding(dp(16), dp(4), dp(16), 0) else setPadding(dp(22), dp(6), dp(22), dp(8))
+        }
+        // 위: 닫기 · [노래|동영상] · ⋮  (오른쪽 칸에선 닫기 대신 빈칸 — 가운데 맞춤 유지)
         val top = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val close = ctl(R.drawable.ic_expand_more, 30)
-        BtUi.clickable(close) { close() }
-        top.addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (embedded) top.addView(View(a), LinearLayout.LayoutParams(dp(44), dp(40)))
+        else {
+            val close = ctl(R.drawable.ic_expand_more, 30)
+            BtUi.clickable(close) { close() }
+            top.addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
         top.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         val toggle = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -189,7 +222,12 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         top.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         val more = ctl(R.drawable.ic_more_vert, 26)
         BtUi.clickable(more) { moreMenu() }
-        top.addView(more, LinearLayout.LayoutParams(dp(48), dp(48)))
+        top.addView(more, if (embedded) LinearLayout.LayoutParams(dp(44), dp(40)) else LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (embedded) {
+            // 칸이 좁으니 [노래|동영상] 도 작게
+            listOf(songT, videoT).forEach { it.textSize = 13f; it.setPadding(dp(13), dp(5), dp(13), dp(5)) }
+            toggle.setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
         col.addView(top)
 
         // 그림 (옆으로 밀어 곡 넘기기)
@@ -199,34 +237,49 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         artBox.addView(art, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         artBox.setOnTouchListener(swipe())
         col.addView(artBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(14); bottomMargin = dp(22)
+            gravity = Gravity.CENTER_HORIZONTAL
+            if (embedded) { topMargin = dp(6); bottomMargin = dp(12) } else { topMargin = dp(14); bottomMargin = dp(22) }
         })
-        col.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f))
+        // (전체 화면만) 남는 높이는 그림과 제목 사이에 — 오른쪽 칸에선 재생목록이 가져감
+        if (!embedded) col.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f))
         // 곡 이름 · 가수 · 오른쪽 ⊕ (좋아요 표시한 곡에 추가, 스포티파이처럼)
         val titleRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        if (embedded) {
+            // 그림을 접었을 때(재생목록을 내리거나 칸이 낮을 때) 제목 옆 작은 그림 — 누르면 다시 크게
+            titleRow.addView(miniArt, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(12) })
+            title.textSize = 19f; artist.textSize = 14f
+            BtUi.clickable(miniArt) { if (embedArtFull > 0) animateArt(1f) else showVideo() }
+        }
         val tcol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         tcol.addView(title); tcol.addView(artist)
         titleRow.addView(tcol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(plusBtn) { togglePlus() }
-        titleRow.addView(plusBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
+        titleRow.addView(plusBtn, LinearLayout.LayoutParams(dp(if (embedded) 44 else 52), dp(if (embedded) 44 else 52)))
         col.addView(titleRow)
 
         BtUi.clickable(likeChip) { toggleLike() }
 
 
-        col.addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        col.addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (embedded) 2 else 8) })
         val times = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
         times.addView(pos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); times.addView(dur)
         col.addView(times)
-        val ctls = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
-        fun slot(v: View, w: Float = 1f, h: Int = 56) = ctls.addView(v, LinearLayout.LayoutParams(0, dp(h), w))
+        val ctls = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; if (embedded) setPadding(0, 0, 0, dp(4)) else setPadding(0, dp(6), 0, dp(6)) }
+        fun slot(v: View, w: Float = 1f, h: Int = if (embedded) 46 else 56) = ctls.addView(v, LinearLayout.LayoutParams(0, dp(h), w))
         slot(shuffleBtn); slot(prevBtn)
-        ctls.addView(FrameLayout(a).apply { addView(playBtn, FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER)) },
-            LinearLayout.LayoutParams(0, dp(84), 1.4f))
+        val playSz = if (embedded) 52 else 76
+        if (embedded) {
+            playBtn.setPadding(dp(13), dp(13), dp(13), dp(13))
+            listOf(shuffleBtn, repeatBtn).forEach { it.setPadding(dp(12), dp(12), dp(12), dp(12)) }
+            listOf(prevBtn, nextBtn).forEach { it.setPadding(dp(9), dp(9), dp(9), dp(9)) }
+        }
+        ctls.addView(FrameLayout(a).apply { addView(playBtn, FrameLayout.LayoutParams(dp(playSz), dp(playSz), Gravity.CENTER)) },
+            LinearLayout.LayoutParams(0, dp(playSz + if (embedded) 4 else 8), 1.4f))
         slot(nextBtn); slot(repeatBtn)
         col.addView(ctls)
 
         // 아래 아이콘 줄 (스포티파이처럼): 댓글 · 오프라인 저장 · 믹스 …… 공유 · ≡ 재생목록
+        // (오른쪽 칸은 좁아서 이 줄 없이 ⋮ 메뉴에 넣음)
         val icons = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(10)) }
         fun ico(res: Int, go: () -> Unit) = ctl(res, 26).also { v -> BtUi.clickable(v) { go() }; icons.addView(v, LinearLayout.LayoutParams(dp(48), dp(48))) }
         ico(R.drawable.ic_comment) { openComments() }
@@ -235,7 +288,50 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         icons.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         ico(R.drawable.ic_share) { share() }
         ico(R.drawable.ic_list) { openSheet(0) }
-        col.addView(icons)
+        if (!embedded) col.addView(icons)
+        if (embedded) {
+            // [플레이어 | 재생목록 전체] — 그림이 재생목록을 밀어내지 않게 재생목록이 남은 높이를 다 씀
+            col.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
+            val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+            wrap.addView(col, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            val qh = FrameLayout(a)
+            queueHost = qh
+            wrap.addView(qh, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            root.addView(wrap, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // 칸 높이를 보고 큰 그림 크기 결정: 그림·버튼 아래에 재생목록이 넉넉히(약 4곡) 보이게
+            root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+                if (b - t == ob - ot && r - l == or2 - ol && embedArtFull >= 0) return@addOnLayoutChangeListener
+                val avail = (b - t) - dp(230) - dp(330)
+                val full = minOf(avail, (r - l) - dp(32), (a.resources.displayMetrics.heightPixels * 0.42f).toInt())
+                embedArtFull = if (full < dp(120)) 0 else full
+                root.post { applyArtFrac(artFrac) }
+            }
+        }
+        if (!embedded) buildFullScreen(col)
+
+        BtUi.clickable(playBtn) { player()?.playPause(); tick() }
+        BtUi.clickable(prevBtn) { player()?.playPrevious() }
+        BtUi.clickable(nextBtn) { player()?.playNext() }
+        BtUi.clickable(shuffleBtn) { player()?.toggleShuffleModeEnabled(); main.postDelayed({ shownKey = null; tick(); refreshQueueIfShown() }, 150) }
+        BtUi.clickable(repeatBtn) {
+            val pl = player() ?: return@clickable
+            pl.cycleNextRepeatMode()
+            Toast.makeText(a, when (pl.repeatMode) {
+                com.google.android.exoplayer2.Player.REPEAT_MODE_ALL -> "재생목록 전체 반복"
+                com.google.android.exoplayer2.Player.REPEAT_MODE_ONE -> "지금 곡 한 개 반복"
+                else -> "반복 끔"
+            }, Toast.LENGTH_SHORT).show()
+            tick(); paintQueueBar()
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) pos.text = Localization.getDurationString(p / 1000L) }
+            override fun onStartTrackingTouch(s: SeekBar) { dragging = true }
+            override fun onStopTrackingTouch(s: SeekBar) { dragging = false; player()?.seekTo(s.progress.toLong()) }
+        })
+    }
+
+    /** 전체 화면: 한 화면(지금 곡) + 아래로 밀면 가사·관련 항목 카드, 맨 위에서 끌어내리면 닫힘 */
+    private fun buildFullScreen(col: LinearLayout) {
         // 아래로 밀면 가사·관련 항목이 있다는 표시
         col.addView(View(a).apply { background = BtUi.rounded(0x55FFFFFF, dp(3).toFloat()) },
             LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4) })
@@ -292,27 +388,71 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             }
         }
         root.addView(BtUi.centered(a, scroll, maxDp = 620), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-        BtUi.clickable(playBtn) { player()?.playPause(); tick() }
-        BtUi.clickable(prevBtn) { player()?.playPrevious() }
-        BtUi.clickable(nextBtn) { player()?.playNext() }
-        BtUi.clickable(shuffleBtn) { player()?.toggleShuffleModeEnabled(); main.postDelayed({ shownKey = null; tick() }, 150) }
-        BtUi.clickable(repeatBtn) {
-            val pl = player() ?: return@clickable
-            pl.cycleNextRepeatMode()
-            Toast.makeText(a, when (pl.repeatMode) {
-                com.google.android.exoplayer2.Player.REPEAT_MODE_ALL -> "재생목록 전체 반복"
-                com.google.android.exoplayer2.Player.REPEAT_MODE_ONE -> "지금 곡 한 개 반복"
-                else -> "반복 끔"
-            }, Toast.LENGTH_SHORT).show()
-            tick()
-        }
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) pos.text = Localization.getDurationString(p / 1000L) }
-            override fun onStartTrackingTouch(s: SeekBar) { dragging = true }
-            override fun onStopTrackingTouch(s: SeekBar) { dragging = false; player()?.seekTo(s.progress.toLong()) }
-        })
     }
+
+    // ---------------- 오른쪽 칸(끼워 넣은 것): 그림 접기·펴기 · 재생목록 ----------------
+
+    private fun applyArtFrac(f: Float) {
+        artFrac = f
+        val full = embedArtFull
+        val eff = if (full <= 0) 0f else f
+        (artBox.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = (dp(6) * eff).toInt(); lp.bottomMargin = (dp(12) * eff).toInt()
+            artBox.layoutParams = lp
+        }
+        artBox.alpha = eff
+        artBox.visibility = if (eff <= 0.01f) View.GONE else View.VISIBLE
+        miniArt.visibility = if (eff < 0.5f) View.VISIBLE else View.GONE
+        miniArt.alpha = (1f - eff * 2f).coerceIn(0f, 1f)
+        artBox.requestLayout()
+    }
+
+    private fun animateArt(target: Float) {
+        if (embedArtFull <= 0 || artTarget == target) return
+        artTarget = target
+        artAnim?.cancel()
+        artAnim = android.animation.ValueAnimator.ofFloat(artFrac, target).apply {
+            duration = 240
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { applyArtFrac(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    /** 재생목록 다시 그리기 (오른쪽 칸 = 아래 칸, 전체 화면 = 아래 창의 재생목록 탭) */
+    private fun refreshQueue() {
+        if (embedded) {
+            val h = queueHost ?: return
+            h.removeAllViews()
+            queueList = null
+            h.addView(queueView(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        } else showTab(0)
+    }
+
+    private fun refreshQueueIfShown() {
+        if (embedded || (sheet != null && sheetTab == 0)) refreshQueue()
+    }
+
+    /** 오른쪽 칸: 보이기 시작 */
+    fun start() {
+        if (!embedded) return
+        embeddedCur = WeakReference(this)
+        if (running) return
+        running = true
+        shownKey = null
+        BtLikes.addListener(likesListener)
+        loop()
+    }
+
+    /** 오른쪽 칸: 안 보임 (상태 읽기 멈춤) */
+    fun stop() {
+        if (!embedded) return
+        running = false
+        BtLikes.removeListener(likesListener)
+        main.removeCallbacksAndMessages(null)
+    }
+
+    fun isRunning() = running
 
     /** 그림을 옆으로 밀면 다음/이전 곡 */
     /**
@@ -414,9 +554,20 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     }
 
     private fun tick() {
-        val p = player() ?: return
-        val q = p.playQueue ?: return
-        val it = q.item ?: return
+        val p = player()
+        val q = p?.playQueue
+        val it = q?.item
+        if (p == null || q == null || it == null) { onEmpty?.invoke(true); shownQ = null; return }
+        onEmpty?.invoke(false)
+        // 재생목록이 통째로 바뀌었거나(믹스 시작 등) 곡이 늘고 줄면 목록도
+        if (q !== shownQ || (embedded && queueList == null)) {
+            if (q !== shownQ) { editMode = false; picked.clear() }
+            shownQ = q; shownQSize = q.size()
+            refreshQueueIfShown()
+        } else if (q.size() != shownQSize) {
+            shownQSize = q.size()
+            queueList?.takeIf { l -> l.scrollState == RecyclerView.SCROLL_STATE_IDLE && !editMode }?.adapter?.notifyDataSetChanged()
+        }
         pendingId?.let { pid ->
             if (YtApi.videoIdFromUrl(it.url) != pid && System.currentTimeMillis() < pendingUntil) return
             pendingId = null
@@ -441,7 +592,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             if (info.likeCount >= 0) likeChip.text = Localization.shortCount(a, info.likeCount)
         }
         if (lyricScroll != null) highlightLyric(c)
-        if (sheetTab == 0 && sheet != null && qTimer != null && BtAudio.sleepActive()) qTimer?.text = BtAudio.sleepLabel()
+        if (qTimer != null && BtAudio.sleepActive()) qTimer?.text = BtAudio.sleepLabel()
     }
 
     private fun showItem(q: PlayQueue, it: PlayQueueItem) {
@@ -449,6 +600,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         artist.text = it.uploader
         CoilHelper.loadThumbnail(art, it.thumbnails)
         CoilHelper.loadThumbnail(bgArt, it.thumbnails)
+        if (embedded) CoilHelper.loadThumbnail(miniArt, it.thumbnails)
         likeChip.text = "좋아요"
         liked = false
         paintLike()
@@ -465,15 +617,24 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         // 열려 있는 아래 창도 새 곡으로. 재생목록 탭은 다시 만들지 않고 표시만 바꿈
         // (예전엔 목록을 새로 그리며 고른 곡을 맨 위로 '뚝' 끌어올렸음 → 제자리에서 부드럽게)
         val ql = queueList
-        if (sheet != null && sheetTab == 0 && ql != null && !editMode) {
+        if ((embedded || (sheet != null && sheetTab == 0)) && ql != null && !editMode) {
             ql.adapter?.notifyDataSetChanged()
             val lm = ql.layoutManager as? LinearLayoutManager
             val cur = q.index
-            if (lm != null && (cur < lm.findFirstCompletelyVisibleItemPosition() || cur > lm.findLastCompletelyVisibleItemPosition())) {
+            if (embedded && lm != null && ql.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+                // 오른쪽 칸은 목록이 낮으니 지금 곡을 맨 위로 (다음 곡들이 바로 아래 보이게)
+                ql.post {
+                    lm.startSmoothScroll(object : androidx.recyclerview.widget.LinearSmoothScroller(a) {
+                        override fun getVerticalSnapPreference() = SNAP_TO_START
+                    }.apply { targetPosition = cur })
+                }
+            } else if (lm != null && (cur < lm.findFirstCompletelyVisibleItemPosition() || cur > lm.findLastCompletelyVisibleItemPosition())) {
                 ql.smoothScrollToPosition(cur)
             }
-        } else if (sheet != null) showTab(sheetTab)
+        }
+        if (sheet != null && (embedded || sheetTab != 0)) showTab(sheetTab)
         fillLyricsCard(); fillRelatedCard()
+        onItemChanged?.invoke()
     }
 
     private fun paintLike() {
@@ -555,6 +716,10 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         val it = current() ?: return
         BtSheet.show(a, it.title) { body, d ->
             val likedNow = BtLikes.isLiked(a, videoId())
+            if (embedded) {
+                body.addView(BtSheet.row(a, R.drawable.ic_mic, "가사", null) { d.dismiss(); openSheet(1) })
+                body.addView(BtSheet.row(a, R.drawable.ic_comment, "댓글", null) { d.dismiss(); openComments() })
+            }
             body.addView(BtSheet.row(a, R.drawable.ic_share, "공유", null) { d.dismiss(); share() })
             body.addView(BtSheet.row(a, R.drawable.ic_add_circle_outline, "플레이리스트에 추가", "내 유튜브 재생목록에 저장") { d.dismiss(); save() })
             body.addView(BtSheet.row(a, if (likedNow) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
@@ -582,7 +747,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
 
     /** 동영상: 이 화면을 닫고 원래 영상 화면을 크게 */
     private fun showVideo() {
-        close()
+        if (!embedded) close() else closeSheet()
         val holder = a.findViewById<View>(R.id.fragment_player_holder) ?: return
         runCatching { BottomSheetBehavior.from(holder).state = BottomSheetBehavior.STATE_EXPANDED }
     }
@@ -590,6 +755,13 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     // ---------------- 아래 창: 다음 트랙 · 가사 · 관련 항목 ----------------
 
     private fun openSheet(tab: Int) {
+        if (embedded && tab == 0) {
+            // 오른쪽 칸: 재생목록은 이미 아래에 → 지금 곡 자리로
+            closeSheet()
+            val q = player()?.playQueue
+            queueList?.let { l -> q?.let { l.smoothScrollToPosition(it.index) } }
+            return
+        }
         if (sheet == null) buildSheet()
         showTab(tab)
     }
@@ -648,7 +820,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
 
     fun closeSheet(): Boolean {
         val s = sheet ?: return false
-        sheet = null; sheetBody = null; queueList = null; lyricScroll = null; lyricViews = emptyList()
+        sheet = null; sheetBody = null; lyricScroll = null; lyricViews = emptyList()
+        if (!embedded) queueList = null
         main.post { fillLyricsCard() }
         val fr = sheetFrame; val dim = sheetDim
         sheetFrame = null; sheetDim = null
@@ -670,9 +843,11 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         }
         val body = sheetBody ?: return
         body.removeAllViews()
-        queueList = null; lyricScroll = null; lyricViews = emptyList(); lastLyricIdx = -1
+        if (!embedded) queueList = null
+        lyricScroll = null; lyricViews = emptyList(); lastLyricIdx = -1
         when (i) {
-            0 -> body.addView(queueView())
+            // 오른쪽 칸은 재생목록이 아래에 늘 있으니 창에는 가사만
+            0 -> if (embedded) { closeSheet(); refreshQueue() } else body.addView(queueView())
             1 -> body.addView(lyricsView())
             else -> body.addView(relatedView())
         }
@@ -684,6 +859,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     private var qShuffle: TextView? = null
     private var qRepeat: TextView? = null
     private var qTimer: TextView? = null
+    /** 오른쪽 칸: 아래 믹스·셔플·반복·타이머 칸을 펼쳤는지 */
+    private var queueBarOpen = false
 
     private fun box(icon: Int, label: String): TextView = BtUi.text(a, label, 13f, bold = true).apply {
         gravity = Gravity.CENTER
@@ -720,23 +897,28 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         val q = player()?.playQueue
         val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         // 머리
-        val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(12), dp(14), dp(6)) }
+        val head = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            if (embedded) setPadding(dp(16), dp(8), dp(8), dp(4)) else setPadding(dp(18), dp(12), dp(14), dp(6))
+        }
         val names = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        val hTitle = BtUi.text(a, if (editMode) "재생목록 수정" else "재생목록", 20f, bold = true).apply { setTextColor(white) }
+        val hTitle = BtUi.text(a, if (editMode) "재생목록 수정" else "재생목록", if (embedded) 16f else 20f, bold = true).apply { setTextColor(white) }
         val from = if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue) MusicResume.load(a)?.title?.ifEmpty { null } else null
-        val hSub = BtUi.text(a, if (editMode) "고른 곡 ${picked.size}개" else "${from ?: "재생목록"} 재생 중", 13f, lines = 1).apply {
+        val hSub = BtUi.text(a, if (editMode) "고른 곡 ${picked.size}개" else "${from ?: "재생목록"} 재생 중", if (embedded) 12f else 13f, lines = 1).apply {
             setTextColor(dim); ellipsize = TextUtils.TruncateAt.END
         }
         names.addView(hTitle); names.addView(hSub)
         head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        val editBtn = BtUi.text(a, if (editMode) "완료" else "수정", 14f, bold = true).apply {
-            setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat()); setPadding(dp(16), dp(8), dp(16), dp(8))
+        val editBtn = BtUi.text(a, if (editMode) "완료" else "수정", if (embedded) 13f else 14f, bold = true).apply {
+            setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat())
+            if (embedded) setPadding(dp(12), dp(6), dp(12), dp(6)) else setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-        BtUi.clickable(editBtn) { editMode = !editMode; picked.clear(); showTab(0) }
+        BtUi.clickable(editBtn) { editMode = !editMode; picked.clear(); refreshQueue() }
         if (!editMode) {
             // 지우기 = 지금 곡 뒤의 곡을 모두 뺌
-            val clearBtn = BtUi.text(a, "지우기", 14f, bold = true).apply {
-                setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat()); setPadding(dp(16), dp(8), dp(16), dp(8))
+            val clearBtn = BtUi.text(a, "지우기", if (embedded) 13f else 14f, bold = true).apply {
+                setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat())
+                if (embedded) setPadding(dp(12), dp(6), dp(12), dp(6)) else setPadding(dp(16), dp(8), dp(16), dp(8))
             }
             BtUi.clickable(clearBtn) {
                 val qq = q ?: return@clickable
@@ -745,11 +927,24 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 for (i in qq.size() - 1 downTo qq.index + 1) qq.remove(i)
                 Toast.makeText(a, "다음 곡 ${n}개를 지웠어요", Toast.LENGTH_SHORT).show()
                 queueEdited()
-                showTab(0)
+                refreshQueue()
             }
             head.addView(clearBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
         }
         head.addView(editBtn)
+        // 오른쪽 칸: 믹스·셔플·반복·타이머 칸은 ⋯ 를 눌렀을 때만 (좁은 칸에서 목록을 가리지 않게)
+        var barRef: View? = null
+        if (embedded && !editMode) {
+            val dots = ctl(R.drawable.ic_more_horiz, 24).apply {
+                imageTintList = ColorStateList.valueOf(if (queueBarOpen) BtUi.ACCENT else white)
+            }
+            BtUi.clickable(dots) {
+                queueBarOpen = !queueBarOpen
+                dots.imageTintList = ColorStateList.valueOf(if (queueBarOpen) BtUi.ACCENT else white)
+                barRef?.visibility = if (queueBarOpen) View.VISIBLE else View.GONE
+            }
+            head.addView(dots, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(2) })
+        }
         wrap.addView(head)
 
         val rv = RecyclerView(a)
@@ -759,7 +954,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
                 val row = LinearLayout(a).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(16), dp(8), dp(12), dp(8))
+                    if (embedded) setPadding(dp(12), dp(5), dp(6), dp(5)) else setPadding(dp(16), dp(8), dp(12), dp(8))
                     layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 }
                 row.addView(ImageView(a).apply { id = android.R.id.checkbox; setPadding(0, dp(4), dp(12), dp(4)) },
@@ -772,9 +967,10 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 imgBox.addView(BtEqualizer(a).apply { id = android.R.id.progress },
                     FrameLayout.LayoutParams(dp(20), dp(18), Gravity.CENTER))
-                row.addView(imgBox, LinearLayout.LayoutParams(dp(54), dp(54)))
+                val sz = if (embedded) 46 else 54
+                row.addView(imgBox, LinearLayout.LayoutParams(dp(sz), dp(sz)))
                 val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
-                col.addView(BtUi.text(a, "", 15f, bold = true, lines = 2).apply { id = android.R.id.text1; setTextColor(white); ellipsize = TextUtils.TruncateAt.END })
+                col.addView(BtUi.text(a, "", if (embedded) 14f else 15f, bold = true, lines = if (embedded) 1 else 2).apply { id = android.R.id.text1; setTextColor(white); ellipsize = TextUtils.TruncateAt.END })
                 col.addView(BtUi.text(a, "", 13f, lines = 1).apply { id = android.R.id.text2; setTextColor(dim); ellipsize = TextUtils.TruncateAt.END })
                 row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 // 오른쪽: 지금 곡이면 재생/일시정지, 아니면 ≡ (잡고 끌어서 순서 바꾸기)
@@ -907,6 +1103,17 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         helper.attachToRecyclerView(rv)
         touchHelper = helper
         q?.let { (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it.index, 0) }
+        if (embedded) {
+            // 오른쪽 칸: 재생목록을 손으로 내리면 큰 그림을 접어 목록을 넓게, 맨 위로 올리면 다시 펼침
+            rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
+                    if (r.scrollState == RecyclerView.SCROLL_STATE_DRAGGING && dy > dp(4)) animateArt(0f)
+                }
+                override fun onScrollStateChanged(r: RecyclerView, st: Int) {
+                    if (st == RecyclerView.SCROLL_STATE_IDLE && !r.canScrollVertically(-1)) animateArt(1f)
+                }
+            })
+        }
         queueList = rv
         wrap.addView(rv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -919,7 +1126,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 background = BtUi.rounded(0x26FFFFFF, dp(22).toFloat()); setPadding(dp(18), dp(11), dp(18), dp(11))
                 BtUi.clickable(this) { go() }
             }
-            bar.addView(pill("✕") { editMode = false; picked.clear(); showTab(0) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+            bar.addView(pill("✕") { editMode = false; picked.clear(); refreshQueue() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
             bar.addView(pill("위로 이동") {
                 val qq = q ?: return@pill
                 if (picked.isEmpty()) { Toast.makeText(a, "옮길 곡을 골라 주세요", Toast.LENGTH_SHORT).show(); return@pill }
@@ -933,7 +1140,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 }
                 Toast.makeText(a, "${picked.size}곡을 다음 순서로 옮겼어요", Toast.LENGTH_SHORT).show()
                 queueEdited()
-                picked.clear(); editMode = false; showTab(0)
+                picked.clear(); editMode = false; refreshQueue()
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
             bar.addView(pill("삭제") {
                 val qq = q ?: return@pill
@@ -942,7 +1149,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
                 picked.forEach { item -> val i = qq.indexOf(item); if (i >= 0 && i != qq.index) qq.remove(i) }
                 Toast.makeText(a, "${n}곡을 뺐어요", Toast.LENGTH_SHORT).show()
                 queueEdited()
-                picked.clear(); editMode = false; showTab(0)
+                picked.clear(); editMode = false; refreshQueue()
             })
         } else {
             val mx = box(R.drawable.ic_radio, "믹스")
@@ -952,7 +1159,7 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             val tm = box(R.drawable.ic_bt_timer, "타이머")
             BtUi.clickable(sh) {
                 player()?.toggleShuffleModeEnabled()
-                main.postDelayed({ shownKey = null; tick(); showTab(0) }, 200)
+                main.postDelayed({ shownKey = null; tick(); refreshQueue() }, 200)
             }
             BtUi.clickable(rp) { player()?.cycleNextRepeatMode(); main.postDelayed({ paintQueueBar() }, 100) }
             BtUi.clickable(tm) { BtAudio.showSleepSheet(a) { paintQueueBar() } }
@@ -963,6 +1170,11 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
             paintQueueBar()
         }
         wrap.addView(bar)
+        if (embedded && !editMode) {
+            barRef = bar
+            bar.setPadding(dp(10), dp(6), dp(10), dp(10))
+            bar.visibility = if (queueBarOpen) View.VISIBLE else View.GONE
+        }
         return wrap
     }
 
@@ -1075,6 +1287,8 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
     }
 
     fun close() {
+        // 오른쪽 칸은 닫지 않음 (앨범·채널로 갈 때 등): 열린 창만 닫음
+        if (embedded) { closeSheet(); return }
         BtLikes.removeListener(likesListener)
         running = false
         main.removeCallbacksAndMessages(null)
@@ -1087,6 +1301,11 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
 
     companion object {
         private var cur: WeakReference<MusicNowPlaying>? = null
+        private var embeddedCur: WeakReference<MusicNowPlaying>? = null
+
+        /** 태블릿 음악 탭 오른쪽 칸용 (전체 화면과 같은 모양 + 재생목록). 보일 때 start(), 숨을 때 stop() */
+        @JvmStatic
+        fun embedded(a: FragmentActivity) = MusicNowPlaying(a, embedded = true)
 
         /** 음악 화면을 닫을 때 (음악 탭의 '이어 듣기/듣는 중' 카드 새로 그리기) */
         @JvmStatic
@@ -1153,7 +1372,12 @@ class MusicNowPlaying private constructor(private val a: FragmentActivity) {
         /** 뒤로 가기: 아래 창 → 화면 순서로 닫기 */
         @JvmStatic
         fun closeOpen(): Boolean {
-            val v = cur?.get() ?: return false
+            val v = cur?.get()
+            if (v == null) {
+                // 오른쪽 칸에 띄운 가사 창
+                val e = embeddedCur?.get() ?: return false
+                return e.running && e.closeSheet()
+            }
             if (!v.closeSheet()) v.close()
             return true
         }

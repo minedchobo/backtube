@@ -213,6 +213,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val q = p?.playQueue
         val holder = a.findViewById<View>(R.id.fragment_player_holder)
         val behavior = holder?.let { runCatching { BottomSheetBehavior.from(it) }.getOrNull() }
+        runCatching { dock(holder, behavior) }
         val show = p != null && q is MusicPlayQueue && q.item != null && behavior != null &&
             behavior.state == BottomSheetBehavior.STATE_COLLAPSED && holder.visibility == View.VISIBLE &&
             !MusicNowPlaying.isOpen()
@@ -237,6 +238,45 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         bar.scaleX = if (d > 0) ((exo?.currentPosition ?: 0L).toFloat() / d).coerceIn(0f, 1f) else 0f
+    }
+
+    // ---------------- 태블릿 음악 탭: 아래 작은 플레이어가 오른쪽 '재생 중' 칸을 가리지 않게 ----------------
+
+    /** 지금 오른쪽을 비워 둔 폭 (px, 0 = 전체 폭) */
+    private var dockedRight = 0
+    private var dockCbFor: BottomSheetBehavior<View>? = null
+
+    /** 음악 탭 오른쪽 칸이 보이고 작은 플레이어가 접혀 있으면, 작은 플레이어를 칸 왼쪽에서 끊음 */
+    private fun dock(holder: View?, behavior: BottomSheetBehavior<View>?) {
+        if (holder == null || behavior == null) return
+        if (dockCbFor !== behavior) {
+            dockCbFor = behavior
+            // 펼치거나 끌기 시작하면 바로 원래 폭으로 (펼친 영상 화면은 전체 폭)
+            behavior.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
+                override fun onStateChanged(v: View, st: Int) {
+                    if (st != BottomSheetBehavior.STATE_COLLAPSED && dockedRight != 0) setDock(holder, behavior, 0)
+                }
+                override fun onSlide(v: View, off: Float) {}
+            })
+        }
+        val left = NowPlayingPanel.sidePanelLeft()
+        val pw = (holder.parent as? View)?.width ?: 0
+        val want = if (left != null && pw > 0 && behavior.state == BottomSheetBehavior.STATE_COLLAPSED &&
+            holder.visibility == View.VISIBLE) (pw - left).coerceIn(0, pw / 2) else 0
+        // (영상 화면이 접힐 때 아래 여백을 다시 넣는 경우가 있어 비워 둔 동안엔 여백도 확인)
+        val padBack = want > 0 && (a.findViewById<ViewGroup>(R.id.fragment_holder)?.paddingBottom ?: 0) != 0
+        if (want != dockedRight || padBack) setDock(holder, behavior, want)
+    }
+
+    private fun setDock(holder: View, behavior: BottomSheetBehavior<View>, right: Int) {
+        dockedRight = right
+        (holder.layoutParams as? ViewGroup.MarginLayoutParams)?.let { it.rightMargin = right; holder.layoutParams = it }
+        (layoutParams as? FrameLayout.LayoutParams)?.let { it.rightMargin = right; layoutParams = it }
+        // 오른쪽 칸이 화면 아래 끝까지 내려오게 (왼쪽 목록은 음악 탭이 스스로 아래 여백을 둠)
+        val fh = a.findViewById<ViewGroup>(R.id.fragment_holder) ?: return
+        val pb = if (right > 0 || behavior.state == BottomSheetBehavior.STATE_HIDDEN) 0
+            else a.resources.getDimensionPixelSize(R.dimen.mini_player_height)
+        if (fh.paddingBottom != pb) fh.setPadding(fh.paddingLeft, fh.paddingTop, fh.paddingRight, pb)
     }
 
     private fun loop() {

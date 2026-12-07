@@ -93,7 +93,17 @@ public class MainFragment extends BaseFragment
         youtubeRestrictedModeEnabledKey = getString(R.string.youtube_restricted_mode_enabled);
         youtubeRestrictedModeEnabled = prefs.getBoolean(youtubeRestrictedModeEnabledKey, false);
         mainTabsPositionKey = getString(R.string.main_tabs_position_key);
-        mainTabsPositionBottom = prefs.getBoolean(mainTabsPositionKey, true);
+        mainTabsPositionBottom = prefs.getBoolean(mainTabsPositionKey, true) && !wideTopTabs();
+    }
+
+    /**
+     * 귤튜브: 태블릿 가로는 탭 줄을 위로 (아래는 탭 줄 + 작은 플레이어 + 시스템 버튼이 겹쳐 화면이 좁았음).
+     * 아이콘·글자를 한 줄로 낮게.
+     */
+    private boolean wideTopTabs() {
+        final android.content.res.Configuration cfg = getResources().getConfiguration();
+        return cfg.smallestScreenWidthDp >= 600
+                && cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
     }
 
     @Override
@@ -114,6 +124,89 @@ public class MainFragment extends BaseFragment
 
         setupTabs();
         updateTabLayoutPosition();
+        addWideSearchButton(rootView);
+    }
+
+    /** 귤튜브: 태블릿 가로 — 위 제목 줄 대신 탭 줄 오른쪽 끝에 검색 단추 */
+    private View wideSearchBtn;
+
+    private void addWideSearchButton(final View rootView) {
+        if (!(rootView instanceof RelativeLayout)) {
+            return;
+        }
+        final android.widget.ImageView b = new android.widget.ImageView(requireContext());
+        b.setImageResource(R.drawable.ic_search);
+        b.setImageTintList(ColorStateList.valueOf(android.graphics.Color.WHITE));
+        final int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        b.setPadding(pad, pad, pad, pad);
+        b.setContentDescription(getString(R.string.search));
+        final android.util.TypedValue tv = new android.util.TypedValue();
+        requireContext().getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        b.setBackgroundResource(tv.resourceId);
+        b.setOnClickListener(v -> {
+            try {
+                NavigationHelper.openSearchFragment(getFM(),
+                        ServiceHelper.getSelectedServiceId(activity), "");
+            } catch (final Exception e) {
+                ErrorUtil.showUiErrorSnackbar(this, "Opening search fragment", e);
+            }
+        });
+        final int sz = (int) (48 * getResources().getDisplayMetrics().density);
+        final RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(sz, sz);
+        lp.addRule(RelativeLayout.ALIGN_PARENT_END);
+        lp.addRule(RelativeLayout.ALIGN_TOP, R.id.main_tab_layout);
+        lp.setMarginEnd(pad / 2);
+        b.setElevation(binding.mainTabLayout.getElevation() + 1f);
+        ((RelativeLayout) rootView).addView(b, lp);
+        wideSearchBtn = b;
+        b.setVisibility(View.GONE);
+    }
+
+    /**
+     * 귤튜브: 태블릿 가로는 탭 줄이 위에 있으니 그 위 제목 줄('음악' + 검색)은 숨겨 화면을 넓게.
+     * 다른 화면(채널·검색 등)으로 가면 제목 줄을 다시 보임.
+     */
+    private void applyCompactTop(final boolean on) {
+        if (activity == null) {
+            return;
+        }
+        final View bar = activity.findViewById(R.id.toolbar_layout);
+        final View holder = activity.findViewById(R.id.fragment_holder);
+        if (bar == null || holder == null) {
+            return;
+        }
+        bar.setVisibility(on ? View.GONE : View.VISIBLE);
+        final android.util.TypedValue tv = new android.util.TypedValue();
+        int abs = 0;
+        if (activity.getTheme().resolveAttribute(androidx.appcompat.R.attr.actionBarSize, tv, true)) {
+            abs = android.util.TypedValue.complexToDimensionPixelSize(tv.data,
+                    getResources().getDisplayMetrics());
+        }
+        final ViewGroup.MarginLayoutParams lp =
+                (ViewGroup.MarginLayoutParams) holder.getLayoutParams();
+        final int top = on ? 0 : abs;
+        if (lp.topMargin != top) {
+            lp.topMargin = top;
+            holder.setLayoutParams(lp);
+        }
+        if (wideSearchBtn != null) {
+            wideSearchBtn.setVisibility(on ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        applyCompactTop(false);
+        super.onPause();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull final android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (isResumed()) {
+            applyCompactTop(wideTopTabs());
+        }
     }
 
     @Override
@@ -127,7 +220,9 @@ public class MainFragment extends BaseFragment
             setupTabs();
         }
 
-        final boolean newMainTabsPosition = prefs.getBoolean(mainTabsPositionKey, false);
+        applyCompactTop(wideTopTabs());
+        final boolean newMainTabsPosition = prefs.getBoolean(mainTabsPositionKey, true)
+                && !wideTopTabs();
         if (mainTabsPositionBottom != newMainTabsPosition) {
             mainTabsPositionBottom = newMainTabsPosition;
             updateTabLayoutPosition();
@@ -271,7 +366,9 @@ public class MainFragment extends BaseFragment
         tabLayout.setLayoutParams(tabParams);
         viewPager.setLayoutParams(pagerParams);
         // 귤튜브: 아래 탭이면 밀어서 탭 넘기기 끔 (눌러서만)
-        binding.pager.setSwipeEnabled(!bottom);
+        binding.pager.setSwipeEnabled(!bottom && !wideTopTabs());
+        // 위쪽 탭(태블릿 가로): 아이콘 옆에 글자 (한 줄이라 낮음)
+        tabLayout.setInlineLabel(!bottom);
 
         // change the background and icon color of the tab layout:
         // service-colored at the top, app-background-colored at the bottom
@@ -305,7 +402,7 @@ public class MainFragment extends BaseFragment
         updateTitleForTab(selectedTab.getPosition());
         tabHistory.remove(selectedTab.getPosition());
         // 귤튜브: 탭을 누르면 중간 탭들을 미끄러져 지나가지 않고 바로, 살짝 페이드로 (아이폰처럼)
-        if (binding != null && mainTabsPositionBottom
+        if (binding != null && (mainTabsPositionBottom || wideTopTabs())
                 && binding.pager.getCurrentItem() != selectedTab.getPosition()) {
             binding.pager.setCurrentItem(selectedTab.getPosition(), false);
             binding.pager.setAlpha(0.55f);

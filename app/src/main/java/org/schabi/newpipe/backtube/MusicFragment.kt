@@ -132,6 +132,9 @@ class MusicFragment : BaseFragment() {
             return scroll
         }
         // 넓은 화면: [음악 목록 | 지금 재생 중]
+        // 아래 작은 플레이어가 목록 쪽에만 걸치므로(오른쪽 칸은 아래 끝까지) 목록 끝에 그만큼 여백
+        scroll.clipToPadding = false
+        scroll.setPadding(0, 0, 0, resources.getDimensionPixelSize(org.schabi.newpipe.R.dimen.mini_player_height))
         val np = NowPlayingPanel(requireActivity())
         np.onSongChanged = { if (isAdded && view != null) view?.postDelayed({ if (isAdded) showResume() }, 600) }
         nowPlaying = np
