@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="backtube_home_container" type="id" />
+    <item name="bt_subs_feed" type="id" />
 </resources>

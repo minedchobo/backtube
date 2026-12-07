@@ -45,7 +45,9 @@ class SubsFragment : BaseFragment() {
     private var importing = false
     private var subCount = -1
     private var sub: Disposable? = null
-    private val feedId = View.generateViewId()
+    // 고정 id: 화면을 다시 만들 때(태블릿 돌리기·앱 복원) 예전 피드 화면이 제자리를 찾게.
+    // (매번 새 id 였을 땐 예전 피드가 자리를 못 찾은 채 살아 있고 새 피드가 또 생겨, 눈·물음표 단추가 두 개씩 보였음)
+    private val feedId = R.id.bt_subs_feed
 
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
@@ -127,6 +129,11 @@ class SubsFragment : BaseFragment() {
 
     override fun onViewCreated(rootView: View, savedInstanceState: Bundle?) {
         super.onViewCreated(rootView, savedInstanceState)
+        // 예전 버전이 남긴, 자리 없는 피드 화면은 치움
+        val stray = childFragmentManager.fragments.filter { it is FeedFragment && it.id != feedId }
+        if (stray.isNotEmpty()) {
+            childFragmentManager.beginTransaction().apply { stray.forEach { remove(it) } }.commitNowAllowingStateLoss()
+        }
         if (childFragmentManager.findFragmentById(feedId) == null) {
             val feed = FeedFragment().also { it.setMenuVisibility(isMenuVisible) }
             childFragmentManager.beginTransaction().replace(feedId, feed).commitAllowingStateLoss()

@@ -110,6 +110,9 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                 MotionEvent.ACTION_DOWN -> {
                     downY = e.rawY; downX = e.rawX; axis = 0; pastSkip = false
                     card.animate().cancel()
+                    // 넘어가는 중에 또 밀면: 애니메이션을 멈추며 곡 바꾸기가 빠져 버렸음 → 바로 바꾸고 이어서
+                    pendingSkip?.let { pendingSkip = null; it.run() }
+                    card.translationX = 0f; card.translationY = 0f; card.alpha = 1f
                     vt?.recycle(); vt = android.view.VelocityTracker.obtain()
                     track(e)
                     true
@@ -160,6 +163,9 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         }
     }
 
+    /** 카드가 빠지는 중이라 아직 안 바꾼 곡 넘기기 */
+    private var pendingSkip: Runnable? = null
+
     /** dir = +1 다음 곡, -1 이전 곡. 카드가 밀린 쪽으로 빠지고 새 곡이 반대쪽에서 들어옴. */
     private fun skip(dir: Int) {
         val p = PlayerHolder.getInstance().playerOrNull
@@ -172,11 +178,17 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                 .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
             return
         }
+        val change = Runnable {
+            // 음악은 곡을 넘기면 늘 처음부터
+            q!!.offsetIndex(dir)
+            main.postDelayed({ tick() }, 30)
+        }
+        pendingSkip = change
         card.animate().translationX(-dir * w).alpha(0f).setDuration(110)
             .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
-                // 음악은 곡을 넘기면 늘 처음부터
-                q!!.offsetIndex(dir)
-                main.postDelayed({ tick() }, 30)
+                if (pendingSkip !== change) return@withEndAction
+                pendingSkip = null
+                change.run()
                 card.translationX = dir * w * 0.35f
                 card.animate().translationX(0f).alpha(1f).setDuration(220)
                     .setInterpolator(android.view.animation.DecelerateInterpolator()).start()

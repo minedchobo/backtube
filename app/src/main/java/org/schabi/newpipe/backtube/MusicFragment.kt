@@ -632,16 +632,22 @@ class MusicFragment : BaseFragment() {
         val app = c.applicationContext
         val cacheKey = "$account:${YtMusic.country(c)}"
         val persisted = DriveMusicSync.recommendationCache(app, cacheKey)
+        // 지금 화면에 그려 둔 선반 제목들 (새로 받은 것과 같으면 다시 그리지 않아 화면이 튀지 않게)
+        var drawn: List<String>? = null
         if (persisted != null) {
             val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) })
             mixSeedCache = account to clean
             if (clean.isNotEmpty()) showMixCards(mixBox, clean)
+            // 앱을 켜고 바로 와도 '~들었으니' 선반이 보이게: 오래된 저장본이라도 먼저 그림
+            if (persisted.sections.isNotEmpty()) {
+                persisted.sections.forEach { s -> runCatching { box.addView(shelf(s)) } }
+                drawn = persisted.sections.map { it.title }
+            }
             // 믹스가 하나도 없으면 저장본으로 끝내지 않고 새로 만듦 (인기 곡 믹스라도)
             if (clean.isNotEmpty() && persisted.sections.isNotEmpty() && System.currentTimeMillis() - persisted.updatedAt < 10 * 60_000) {
                 recCache = persisted.sections
                 recCacheKey = cacheKey
                 recCacheAt = persisted.updatedAt
-                persisted.sections.forEach { s -> runCatching { box.addView(shelf(s)) } }
                 return
             }
         }
@@ -650,16 +656,16 @@ class MusicFragment : BaseFragment() {
         if (persisted?.seeds.isNullOrEmpty() && !cachedSeeds.isNullOrEmpty()) showMixCards(mixBox, cachedSeeds)
         // Cache is account + region scoped so changing account never shows the previous user's cards.
         recCache?.takeIf { recCacheKey == cacheKey && System.currentTimeMillis() - recCacheAt < 10 * 60_000 && mixBox.childCount > 0 }?.let { cached ->
-            cached.forEach { s -> runCatching { box.addView(shelf(s)) } }
+            if (drawn == null) cached.forEach { s -> runCatching { box.addView(shelf(s)) } }
             return
         }
         Thread {
             val api = runCatching { YtApi(YtAccount.tokenBlocking(app) ?: error("로그인이 풀렸어요.")) }.getOrNull()
             val candidates = api?.let { ytApi ->
                 val liked = runCatching { ytApi.likedVideos(100) }.getOrDefault(emptyList())
-                val fromLists = playlists.sortedBy { it.id }.take(20).flatMap { playlist ->
+                val fromLists = pmap(playlists.sortedBy { it.id }.take(20)) { playlist ->
                     runCatching { ytApi.playlistFirst(playlist.id, 8) }.getOrDefault(emptyList())
-                }
+                }.flatten()
                 // 최근에 들은 곡(이어 듣기·좋아요 표시한 곡)도 믹스 시작 곡 후보로
                 val recent = MusicResume.load(app)?.let { r -> r.songs.take(r.index + 1).reversed() }.orEmpty() + BtLikes.songs(app)
                 // 이 기기·다른 기기(Drive로 합친)에서 최근 본 영상 중 노래인 것도
@@ -721,11 +727,11 @@ class MusicFragment : BaseFragment() {
             val secs = (home as? YtMusic.Result.Ok)?.sections?.takeIf { it.isNotEmpty() }?.plus(more)
                 ?: run {
                     val seen = HashSet<String>()
-                    visibleSeeds.take(3).flatMap { v ->
+                    pmap(visibleSeeds.take(3)) { v ->
                         runCatching { YtMusic.related(app, v.id) }.getOrNull().orEmpty().map { s ->
                             s.copy(strapline = "'${YtLyricsTitle(v.title)}' 들었으니")
                         }
-                    }.filter { seen.add(it.title) }
+                    }.flatten().filter { seen.add(it.title) }
                 }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 if (!isAdded || view == null) return@post
@@ -744,12 +750,27 @@ class MusicFragment : BaseFragment() {
                     showMixCards(mixBox, popular, "인기 곡 믹스")
                 }
                 if (secs.isNotEmpty()) recCacheKey = cacheKey
-                secs.forEach { s -> runCatching { box.addView(shelf(s)) } }
+                // 먼저 그려 둔 저장본과 다를 때만 바꿔 끼움
+                if (secs.isNotEmpty() && secs.map { it.title } != drawn) {
+                    box.removeAllViews()
+                    secs.forEach { s -> runCatching { box.addView(shelf(s)) } }
+                }
             }
         }.start()
     }
 
     private fun YtLyricsTitle(t: String) = BtLyrics.cleanTitle(t).take(24)
+
+    /** 네트워크 요청 여러 개를 동시에 (순서 유지) */
+    private fun <T, R> pmap(list: List<T>, f: (T) -> R): List<R> {
+        if (list.size <= 1) return list.map(f)
+        val ex = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, list.size))
+        try {
+            return list.map { ex.submit(java.util.concurrent.Callable { f(it) }) }.map { it.get() }
+        } finally {
+            ex.shutdown()
+        }
+    }
 
     /** 빠른 선곡 한 칸: [작은 그림 | 이름] */
     private fun quickRow(id: String, title: String, p: YtApi.Playlist?): View {

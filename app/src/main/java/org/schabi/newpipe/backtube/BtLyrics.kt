@@ -14,7 +14,17 @@ import java.util.concurrent.TimeUnit
  * 뮤직비디오 제목은 「곡명」, (Official MV) 같은 걸 떼어 내고 찾음.
  */
 object BtLyrics {
-    class Line(val ms: Long, val text: String)
+    /** 글자마다 붙은 시각(<00:01.539>)은 지움 — 화면에 그대로 보였음 */
+    class Line(val ms: Long, text: String) {
+        val text: String = stripWordTimes(text).ifBlank { if (text.isBlank()) text else "♪" }
+    }
+
+    private val wordTime = Regex("""\s*<\d+:\d+(?:[.:]\d+)?>\s*""")
+    private val leadTime = Regex("""^\s*\[(\d+):(\d+)(?:[.:](\d+))?]""")
+
+    /** "恋に<00:07.910>なって" → "恋になって" (앞뒤에 띄어쓰기가 있었으면 하나만 남김) */
+    fun stripWordTimes(t: String): String =
+        t.replace(wordTime) { m -> if (m.value.first().isWhitespace() || m.value.last().isWhitespace()) " " else "" }.trim()
     class Lyrics(val lines: List<Line>, val synced: Boolean, val source: String)
 
     private val http = OkHttpClient.Builder()
@@ -111,12 +121,20 @@ object BtLyrics {
         if (bestScore < 0) return null
         val synced = o.optString("syncedLyrics")
         if (synced.isNotBlank()) {
-            val lines = synced.lines().mapNotNull { l ->
-                val m = Regex("^\\[(\\d+):(\\d+)(?:[.:](\\d+))?]\\s*(.*)$").find(l) ?: return@mapNotNull null
-                val (mm, ss, frac, text) = m.destructured
-                val f = if (frac.isEmpty()) 0 else (frac + "00").take(3).toInt()
-                Line(mm.toLong() * 60_000 + ss.toLong() * 1000 + f, text.ifBlank { "♪" })
-            }
+            // 한 줄 앞에 시각이 여러 개([00:01.00][00:20.00]가사)면 그 시각마다 같은 가사 한 줄씩
+            val lines = synced.lines().flatMap { raw ->
+                var l = raw
+                val times = ArrayList<Long>()
+                while (true) {
+                    val m = leadTime.find(l) ?: break
+                    val (mm, ss, frac) = m.destructured
+                    val f = if (frac.isEmpty()) 0 else (frac + "00").take(3).toInt()
+                    times += mm.toLong() * 60_000 + ss.toLong() * 1000 + f
+                    l = l.substring(m.range.last + 1)
+                }
+                val text = l.trim()
+                times.map { Line(it, text.ifBlank { "♪" }) }
+            }.sortedBy { it.ms }
             if (lines.isNotEmpty()) return Lyrics(lines, true, "LRCLIB")
         }
         val plain = o.optString("plainLyrics")
