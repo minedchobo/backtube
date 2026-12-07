@@ -178,6 +178,15 @@ class QueuePanel(
     private var swDownY = 0f
     private var swStartX = 0f
     private var swStartTx = 0f
+    /** 휙 튕기기(속도)로도 넘기게 — 화면 기준 좌표로 잰다 */
+    private var swVt: android.view.VelocityTracker? = null
+
+    private fun swTrack(e: MotionEvent) {
+        val ev = MotionEvent.obtain(e)
+        ev.setLocation(e.rawX, e.rawY)
+        swVt?.addMovement(ev)
+        ev.recycle()
+    }
 
     private fun setSlide(p: View, tx: Float) {
         p.translationX = tx
@@ -203,9 +212,11 @@ class QueuePanel(
                 val x = e.rawX - r[0]; val y = e.rawY - r[1]
                 swTracking = s != null && x >= s[0] && x < s[0] + s[2] && y >= s[1] && y < s[1] + s[3]
                 swDownX = e.rawX; swDownY = e.rawY
+                swVt?.recycle(); swVt = android.view.VelocityTracker.obtain(); swTrack(e)
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
+                swTrack(e)
                 if (swSwallow) return true
                 if (!swTracking) return false
                 val dx = e.rawX - swDownX; val dy = e.rawY - swDownY
@@ -233,17 +244,24 @@ class QueuePanel(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                swTrack(e)
+                swVt?.computeCurrentVelocity(1000)
+                val vx = if (e.actionMasked == MotionEvent.ACTION_UP) swVt?.xVelocity ?: 0f else 0f
+                swVt?.recycle(); swVt = null
                 if (swSwallow) { swSwallow = false; swTracking = false; return true }
                 val was = swActive
                 swTracking = false; swActive = false
                 if (!was) return false
                 val p = panel ?: return true
                 val w = p.width.toFloat()
-                // 처음 위치에서 1/4 넘게 밀었으면 넘김
+                // 예전엔 1/4 넘게 밀어야 넘어가서 뻑뻑했음 → 12% 만 밀거나, 그 방향으로 휙 튕기면 넘김
                 val moved = p.translationX - swStartTx
-                val toList = if (swStartTx == 0f) moved > -w / 4 else moved > w / 4
+                val fling = dp(450).toFloat()
+                val toList = if (swStartTx == 0f) !(moved < -w * 0.12f || (vx < -fling && moved < 0))
+                    else (moved > w * 0.12f || (vx > fling && moved > 0))
                 val target = if (toList) 0f else -w
-                val anim = android.animation.ValueAnimator.ofFloat(p.translationX, target).setDuration(180)
+                val anim = android.animation.ValueAnimator.ofFloat(p.translationX, target).setDuration(200)
+                anim.interpolator = android.view.animation.DecelerateInterpolator()
                 anim.addUpdateListener { setSlide(p, it.animatedValue as Float) }
                 anim.addListener(object : android.animation.AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: android.animation.Animator) {

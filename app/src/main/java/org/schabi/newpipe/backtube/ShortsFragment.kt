@@ -519,6 +519,7 @@ class ShortsFragment : BaseFragment() {
             override fun onRenderedFirstFrame() {
                 // 첫 화면이 나오면 썸네일 숨김 (미리 준비한 다음 쇼츠도)
                 if (p === player) {
+                    tex.alpha = 1f
                     holderAt(current)?.thumb?.visibility = View.INVISIBLE
                 } else {
                     pre?.takeIf { it.player === p }?.let {
@@ -554,7 +555,8 @@ class ShortsFragment : BaseFragment() {
         val h = holderAt(pr.pos) ?: return
         if (pr.tex.parent === h.videoBox) return
         (pr.tex.parent as? ViewGroup)?.removeView(pr.tex)
-        h.videoBox.addView(pr.tex, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        // 처음부터 영상 비율대로 붙임 (태블릿처럼 넓은 화면에서 가로로 늘어났다가 돌아오며 깜빡였음)
+        h.videoBox.addView(pr.tex, fitParams(pr.tex, h.videoBox))
         h.videoBox.post { fitTexture(pr.tex) }
         if (pr.rendered) h.thumb.visibility = View.INVISIBLE
     }
@@ -731,12 +733,23 @@ class ShortsFragment : BaseFragment() {
 
     /** 영상 비율 그대로 화면 안에 맞춤 (늘어나지 않게). */
     private fun fitTexture(tex: TextureView) {
-        val size = tex.tag as? IntArray ?: return
-        val (vw, vh) = size[0] to size[1]
         val box = tex.parent as? View ?: return
-        if (vw <= 0 || vh <= 0 || box.width == 0) return
-        val scale = minOf(box.width / vw.toFloat(), box.height / vh.toFloat())
-        tex.layoutParams = FrameLayout.LayoutParams((vw * scale).toInt(), (vh * scale).toInt(), Gravity.CENTER)
+        val lp = fitParams(tex, box)
+        val old = tex.layoutParams as? FrameLayout.LayoutParams
+        if (old == null || old.width != lp.width || old.height != lp.height) tex.layoutParams = lp
+    }
+
+    /** 영상 크기를 알고 칸 크기도 알면 그 비율대로, 아니면 칸 가득 (아직 그려진 게 없을 때) */
+    private fun fitParams(tex: TextureView, box: View): FrameLayout.LayoutParams {
+        val size = tex.tag as? IntArray
+        // 칸이 아직 안 그려졌으면 화면(쇼츠 화면) 크기로 계산
+        val bw = box.width.takeIf { it > 0 } ?: pager.width
+        val bh = box.height.takeIf { it > 0 } ?: pager.height
+        if (size == null || size[0] <= 0 || size[1] <= 0 || bw <= 0 || bh <= 0) {
+            return FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER)
+        }
+        val scale = minOf(bw / size[0].toFloat(), bh / size[1].toFloat())
+        return FrameLayout.LayoutParams((size[0] * scale).toInt(), (size[1] * scale).toInt(), Gravity.CENTER)
     }
 
     private fun showPaused(paused: Boolean) {
@@ -753,8 +766,10 @@ class ShortsFragment : BaseFragment() {
         }
         if (texture.parent === holder.videoBox) return
         (texture.parent as? ViewGroup)?.removeView(texture)
-        // 영상은 썸네일 위에, 글자·버튼 아래에
-        holder.videoBox.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        // 영상은 썸네일 위에, 글자·버튼 아래에.
+        // 앞 쇼츠의 마지막 화면이 남아 있으므로 새 영상 첫 화면이 나올 때까지 숨김 (썸네일만 보이게)
+        texture.alpha = 0f
+        holder.videoBox.addView(texture, fitParams(texture, holder.videoBox))
         holder.thumb.visibility = View.VISIBLE
         holder.videoBox.post { fitTexture(texture) }
     }
@@ -840,7 +855,15 @@ class ShortsFragment : BaseFragment() {
     }
 
     private inner class PageHolder(val root: FrameLayout) : RecyclerView.ViewHolder(root) {
-        val videoBox = FrameLayout(root.context)
+        val videoBox = FrameLayout(root.context).apply {
+            // 칸 크기가 바뀌면(화면 돌리기·댓글 창) 영상도 다시 비율대로
+            addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+                if (r - l != or - ol || b - t != ob - ot) {
+                    val box = v as ViewGroup
+                    for (i in 0 until box.childCount) (box.getChildAt(i) as? TextureView)?.let { tv -> box.post { fitTexture(tv) } }
+                }
+            }
+        }
         val thumb = ImageView(root.context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         val title = BtUi.text(root.context, "", 15f, lines = 2).apply { setTextColor(Color.WHITE) }
         val avatar = ImageView(root.context).apply {
