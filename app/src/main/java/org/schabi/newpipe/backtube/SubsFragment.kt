@@ -138,7 +138,16 @@ class SubsFragment : BaseFragment() {
             val feed = FeedFragment().also { it.setMenuVisibility(isMenuVisible) }
             childFragmentManager.beginTransaction().replace(feedId, feed).commitAllowingStateLoss()
         }
+        // 귤튜브: 피드를 받는 동안 구독 표가 자주 바뀜 → 정렬은 뒤에서, 보이는 내용(이름·사진)이 같으면 다시 그리지 않음,
+        // 몰려 오면 잠깐 모았다가 한 번만 (예전엔 매번 채널 칸 수백 개를 지우고 새로 만들어 다른 탭까지 버벅였음)
         sub = SubscriptionManager(requireContext()).subscriptionTable().getAll()
+            .debounce(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .map { l -> l.sortedBy { it.name?.lowercase() ?: "" } }
+            .distinctUntilChanged { a, b ->
+                a.size == b.size && a.indices.all { i ->
+                    a[i].url == b[i].url && a[i].name == b[i].name && a[i].avatarUrl == b[i].avatarUrl
+                }
+            }
             .observeOn(AndroidSchedulers.mainThread())
             .subscribe({ fill(it) }, { })
     }
@@ -229,7 +238,7 @@ class SubsFragment : BaseFragment() {
             if (first && org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) importNow(quiet = true)
             return
         }
-        for (s in list.sortedBy { it.name?.lowercase() ?: "" }) row.addView(chip(s))
+        for (s in list) row.addView(chip(s))   // 이미 이름순
     }
 
     private fun chip(s: SubscriptionEntity): View {

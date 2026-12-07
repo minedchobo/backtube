@@ -97,6 +97,8 @@ class SubscriptionManager(context: Context) {
 
     fun updateFromInfo(info: FeedUpdateInfo) {
         val subscriptionEntity = subscriptionTable.getSubscription(info.uid)
+        // 귤튜브: 바뀐 게 없으면 쓰지 않음 — 피드 새로 고침 때 채널마다 쓰면 구독 표를 보는 화면이 매번 다시 그려져 앱 전체가 버벅였음
+        val before = subscriptionEntity.copy()
 
         subscriptionEntity.name = info.name
 
@@ -107,6 +109,12 @@ class SubscriptionManager(context: Context) {
         info.description?.let { subscriptionEntity.description = it }
         info.subscriberCount?.let { subscriptionEntity.subscriberCount = it }
 
+        if (subscriptionEntity.name == before.name && subscriptionEntity.avatarUrl == before.avatarUrl &&
+            subscriptionEntity.description == before.description &&
+            subscriptionEntity.subscriberCount == before.subscriberCount
+        ) {
+            return
+        }
         subscriptionTable.update(subscriptionEntity)
     }
 

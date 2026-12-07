@@ -134,7 +134,15 @@ class FeedLoadManager(private val context: Context) {
             .runOn(Schedulers.io(), parallel * 2)
             .filter { !cancelSignal.get() }
             .map { subscriptionEntity ->
-                loadStreams(subscriptionEntity, useFeedExtractor, defaultSharedPreferences)
+                // 귤튜브: 받는 일은 화면보다 뒤로 (여러 채널을 한꺼번에 받아도 화면·음악이 버벅이지 않게)
+                val tid = android.os.Process.myTid()
+                val prio = runCatching { android.os.Process.getThreadPriority(tid) }.getOrDefault(android.os.Process.THREAD_PRIORITY_DEFAULT)
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                try {
+                    loadStreams(subscriptionEntity, useFeedExtractor, defaultSharedPreferences)
+                } finally {
+                    runCatching { android.os.Process.setThreadPriority(prio) }
+                }
             }
             .sequential()
             .observeOn(AndroidSchedulers.mainThread())
