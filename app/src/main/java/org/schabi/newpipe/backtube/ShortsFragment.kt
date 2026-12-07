@@ -573,7 +573,8 @@ class ShortsFragment : BaseFragment() {
         // 다른 탭을 보는 중(쇼츠 목록이 뒤에서 다 모임 등)이면 소리 내지 않음 — 쇼츠 탭에 오면 그때 재생
         if (!isResumed || view?.isShown != true) {
             current = -1
-            prefetchAround(pos - 1)
+            // 쇼츠 탭을 아직 안 열었으면: 와이파이(또는 데이터 미리 받기 허용)일 때만 미리 받아 둠
+            if (BtPrefetch.allowed(requireContext())) prefetchAround(pos - 1)
             return
         }
         current = pos

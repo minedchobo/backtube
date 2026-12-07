@@ -28,6 +28,21 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
     public final TextView itemUploaderView;
     public final TextView itemDurationView;
     private final AnimatedProgressBar itemProgressView;
+    /** 귤튜브: 지금 이 칸에 그려진 영상 (뒤에서 읽어 온 값이 다른 칸 것이면 버림) */
+    private String boundItemUrl;
+    private io.reactivex.rxjava3.disposables.Disposable stateLoad;
+    private Runnable pendingPrefetch;
+
+    /** 귤튜브: 화면에 보이는 영상 미리 받기용 */
+    public String getBoundItemUrl() {
+        return boundItemUrl;
+    }
+
+    private int boundServiceId = -1;
+
+    public int getBoundServiceId() {
+        return boundServiceId;
+    }
 
     StreamMiniInfoItemHolder(final InfoItemBuilder infoItemBuilder, final int layoutId,
                              final ViewGroup parent) {
@@ -61,19 +76,29 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
                     R.color.duration_background_color));
             itemDurationView.setVisibility(View.VISIBLE);
 
-            StreamStateEntity state2 = null;
+            // 귤튜브: 본 위치(빨간 막대)를 DB 에서 읽는 걸 화면 그리는 중에 기다리면(blockingGet)
+            // 목록을 넘길 때마다 끊겼음 → 뒤에서 읽고 오면 표시
+            itemProgressView.setVisibility(View.GONE);
+            if (stateLoad != null) {
+                stateLoad.dispose();
+                stateLoad = null;
+            }
             if (DependentPreferenceHelper
                     .getPositionsInListsEnabled(itemProgressView.getContext())) {
-                state2 = historyRecordManager.loadStreamState(infoItem)
-                        .blockingGet();
-            }
-            if (state2 != null) {
-                itemProgressView.setVisibility(View.VISIBLE);
-                itemProgressView.setMax((int) item.getDuration());
-                itemProgressView.setProgress((int) TimeUnit.MILLISECONDS
-                        .toSeconds(state2.getProgressMillis()));
-            } else {
-                itemProgressView.setVisibility(View.GONE);
+                final String boundUrl = item.getUrl();
+                boundItemUrl = boundUrl;
+                stateLoad = historyRecordManager.loadStreamState(infoItem)
+                        .observeOn(io.reactivex.rxjava3.android.schedulers.AndroidSchedulers
+                                .mainThread())
+                        .subscribe(st -> {
+                            if (!boundUrl.equals(boundItemUrl)) {
+                                return;
+                            }
+                            itemProgressView.setMax((int) item.getDuration());
+                            itemProgressView.setProgress((int) TimeUnit.MILLISECONDS
+                                    .toSeconds(st.getProgressMillis()));
+                            itemProgressView.setVisibility(View.VISIBLE);
+                        }, e -> { });
             }
         } else if (StreamTypeUtil.isLiveStream(item.getStreamType())) {
             itemDurationView.setText(R.string.duration_live);
@@ -93,6 +118,35 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
             if (itemBuilder.getOnStreamSelectedListener() != null) {
                 itemBuilder.getOnStreamSelectedListener().selected(item);
             }
+        });
+        // 귤튜브: 손가락이 닿는 순간부터 영상 정보를 받기 시작 (손을 뗄 때쯤엔 이미 와 있게)
+        boundItemUrl = item.getUrl();
+        boundServiceId = item.getServiceId();
+        // (목록을 넘기려고 닿은 거면 받지 않음: 잠깐 기다렸다가, 넘기기로 바뀌면 취소)
+        final Runnable prefetch = () -> org.schabi.newpipe.util.ExtractorHelper
+                .prefetchStreamInfo(item.getServiceId(), item.getUrl());
+        itemView.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    v.removeCallbacks(pendingPrefetch);
+                    pendingPrefetch = prefetch;
+                    v.postDelayed(prefetch, 90);
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                    if (pendingPrefetch == prefetch) {
+                        v.removeCallbacks(prefetch);
+                        pendingPrefetch = null;
+                        prefetch.run();
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(pendingPrefetch);
+                    pendingPrefetch = null;
+                    break;
+                default:
+                    break;
+            }
+            return false;
         });
 
         switch (item.getStreamType()) {

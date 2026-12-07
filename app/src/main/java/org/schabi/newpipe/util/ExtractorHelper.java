@@ -115,7 +115,38 @@ public final class ExtractorHelper {
                                                    final boolean forceLoad) {
         checkServiceId(serviceId);
         return checkCache(forceLoad, serviceId, url, InfoCache.Type.STREAM,
-                Single.fromCallable(() -> StreamInfo.getInfo(NewPipe.getService(serviceId), url)));
+                sharedStreamLoad(serviceId, url));
+    }
+
+    /** 귤튜브: 같은 영상 정보를 동시에 여러 번 받지 않게 (미리 받기 중이면 그걸 같이 씀). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Single<StreamInfo>>
+            STREAM_INFLIGHT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static Single<StreamInfo> sharedStreamLoad(final int serviceId, final String url) {
+        final String key = serviceId + ":" + url;
+        return Single.defer(() -> STREAM_INFLIGHT.computeIfAbsent(key, k ->
+                Single.fromCallable(() -> StreamInfo.getInfo(NewPipe.getService(serviceId), url))
+                        .subscribeOn(io.reactivex.rxjava3.schedulers.Schedulers.io())
+                        .doOnSuccess(info ->
+                                CACHE.putInfo(serviceId, url, info, InfoCache.Type.STREAM))
+                        .doFinally(() -> STREAM_INFLIGHT.remove(k))
+                        .cache()));
+    }
+
+    /**
+     * 귤튜브: 영상을 누르기 직전(손가락이 닿음)·화면에 멈춰 보일 때 정보를 미리 받아 둠
+     * → 눌렀을 때 '불러오는 중'이 거의 안 보이게. 이미 받아 둔 건 다시 받지 않음.
+     */
+    public static void prefetchStreamInfo(final int serviceId, final String url) {
+        if (isNullOrEmpty(url) || serviceId < 0) {
+            return;
+        }
+        if (STREAM_INFLIGHT.containsKey(serviceId + ":" + url)) {
+            return;
+        }
+        getStreamInfo(serviceId, url, false)
+                .subscribeOn(io.reactivex.rxjava3.schedulers.Schedulers.io())
+                .subscribe(info -> { }, e -> { });
     }
 
     public static Single<ChannelInfo> getChannelInfo(final int serviceId, final String url,

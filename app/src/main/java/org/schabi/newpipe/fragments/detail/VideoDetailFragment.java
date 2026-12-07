@@ -1652,6 +1652,13 @@ public final class VideoDetailFragment
         CoilUtils.dispose(binding.detailUploaderThumbnailView);
         binding.detailThumbnailImageView.setImageBitmap(null);
         binding.detailSubChannelThumbnailView.setImageBitmap(null);
+        // 귤튜브: 불러오는 동안 검은 화면 대신 목록에서 보던 그림을 바로 (메모리에 있어 즉시 뜸)
+        if (playQueue != null && playQueue.getItem() != null && url != null
+                && url.equals(playQueue.getItem().getUrl())
+                && !playQueue.getItem().getThumbnails().isEmpty()) {
+            CoilHelper.INSTANCE.loadThumbnail(binding.detailThumbnailImageView,
+                    playQueue.getItem().getThumbnails());
+        }
     }
 
     @Override

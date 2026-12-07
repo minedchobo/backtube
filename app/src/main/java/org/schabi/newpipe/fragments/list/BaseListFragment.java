@@ -300,6 +300,78 @@ public abstract class BaseListFragment<I, N> extends BaseStateFragment<I>
         }
         itemsList.clearOnScrollListeners();
         itemsList.addOnScrollListener(new DefaultItemListOnScrolledDownListener());
+        addIdlePrefetch();
+    }
+
+    /*//////////////////////////////////////////////////////////////////////////
+    // 귤튜브: 목록이 멈춰 있으면 맨 위에 보이는 영상 두 개의 정보를 미리 받아 둠 (와이파이, 또는 설정에서 데이터도 허용)
+    // → 눌렀을 때 '불러오는 중' 없이 바로 열리게
+    //////////////////////////////////////////////////////////////////////////*/
+
+    private final RecyclerView.OnScrollListener idlePrefetchListener =
+            new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrollStateChanged(@NonNull final RecyclerView rv,
+                                                 final int newState) {
+                    rv.removeCallbacks(prefetchVisible);
+                    if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                        rv.postDelayed(prefetchVisible, 600);
+                    }
+                }
+            };
+
+    private final Runnable prefetchVisible = () -> {
+        final RecyclerView rv = itemsList;
+        if (rv == null || !isResumed() || getContext() == null) {
+            return;
+        }
+        if (!org.schabi.newpipe.backtube.BtPrefetch.allowed(getContext())) {
+            return;
+        }
+        int n = 0;
+        for (int i = 0; i < rv.getChildCount() && n < 2; i++) {
+            final View child = rv.getChildAt(i);
+            if (child.getTop() < 0 || child.getBottom() > rv.getHeight()) {
+                continue;
+            }
+            final RecyclerView.ViewHolder h = rv.getChildViewHolder(child);
+            if (h instanceof org.schabi.newpipe.info_list.holder.StreamMiniInfoItemHolder) {
+                final org.schabi.newpipe.info_list.holder.StreamMiniInfoItemHolder sh =
+                        (org.schabi.newpipe.info_list.holder.StreamMiniInfoItemHolder) h;
+                if (sh.getBoundItemUrl() != null) {
+                    org.schabi.newpipe.util.ExtractorHelper.prefetchStreamInfo(
+                            sh.getBoundServiceId(), sh.getBoundItemUrl());
+                    n++;
+                }
+            }
+        }
+    };
+
+    private boolean prefetchObserverAdded = false;
+
+    private void addIdlePrefetch() {
+        // 목록이 (처음·더) 채워졌을 때도 미리 받기
+        if (!prefetchObserverAdded && infoListAdapter != null) {
+            prefetchObserverAdded = true;
+            infoListAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+                @Override
+                public void onItemRangeInserted(final int positionStart, final int itemCount) {
+                    if (itemsList != null) {
+                        itemsList.removeCallbacks(prefetchVisible);
+                        itemsList.postDelayed(prefetchVisible, 800);
+                    }
+                }
+
+                @Override
+                public void onChanged() {
+                    onItemRangeInserted(0, 0);
+                }
+            });
+        }
+        itemsList.removeOnScrollListener(idlePrefetchListener);
+        itemsList.addOnScrollListener(idlePrefetchListener);
+        itemsList.removeCallbacks(prefetchVisible);
+        itemsList.postDelayed(prefetchVisible, 1200);
     }
 
     /**
@@ -324,6 +396,7 @@ public abstract class BaseListFragment<I, N> extends BaseStateFragment<I>
             Log.d(TAG, "useInitialItemListLoadScrollListener called");
         }
         itemsList.clearOnScrollListeners();
+        addIdlePrefetch();
         itemsList.addOnScrollListener(new DefaultItemListOnScrolledDownListener() {
             @Override
             public void onScrolled(@NonNull final RecyclerView recyclerView,

@@ -10,6 +10,7 @@ import coil3.imageLoader
 import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.error
+import coil3.request.crossfade
 import coil3.request.placeholder
 import coil3.request.target
 import coil3.request.transformations
@@ -176,6 +177,8 @@ object CoilHelper {
             .error(placeholderResId)
             .memoryCacheKey(takenUrl)
             .diskCacheKey(takenUrl)
+            // 귤튜브: 그림이 '툭' 나타나지 않고 살짝 스며들게 (메모리에 있던 그림은 바로)
+            .crossfade(160)
             .apply {
                 if (takenUrl != null || showPlaceholderWhileLoading) {
                     placeholder(placeholderResId)

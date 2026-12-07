@@ -61,7 +61,12 @@ class MusicFragment : BaseFragment() {
         listOf(700L, 1500L).forEach { d -> view?.postDelayed({ if (isAdded) NowPlayingPanel.collapsePlayer(act) }, d) }
     }
 
+    /** 믹스·재생목록 화면에 갔다 뒤로 오면 화면이 새로 만들어져 맨 위로 튀었음 → 보던 자리 기억 */
+    private var scrollView: ScrollView? = null
+
     override fun onDestroyView() {
+        scrollView?.let { savedScrollY = it.scrollY }
+        scrollView = null
         super.onDestroyView()
         // 화면이 새로 만들어지면 재생목록도 다시 그려야 함 (예전엔 빈 칸으로 남았음)
         shownFor = null
@@ -120,6 +125,8 @@ class MusicFragment : BaseFragment() {
 
         selectPage(page)
         val scroll = ScrollView(c).apply { addView(BtUi.centered(c, outer, maxDp = 1100, wrapHeight = true)) }
+        scrollView = scroll
+        restoreScroll(scroll)
         if (!wide()) {
             nowPlaying = null
             return scroll
@@ -136,6 +143,26 @@ class MusicFragment : BaseFragment() {
     }
 
     private var pills: List<TextView> = emptyList()
+
+    /** 내용이 뒤늦게 채워지므로(추천 선반 등) 높이가 늘 때마다 그 자리로 — 손대면 그만 */
+    private fun restoreScroll(scroll: ScrollView) {
+        val target = savedScrollY
+        if (target <= 0) return
+        var done = false
+        val started = System.currentTimeMillis()
+        val content = scroll.getChildAt(0) ?: return
+        val l = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, a: Int, b: Int, cc: Int, d: Int, e: Int, f: Int, g: Int, h: Int) {
+                if (done || System.currentTimeMillis() - started > 4000) {
+                    content.removeOnLayoutChangeListener(this); return
+                }
+                scroll.scrollTo(0, target)
+                if (scroll.scrollY >= target) { done = true; content.removeOnLayoutChangeListener(this) }
+            }
+        }
+        content.addOnLayoutChangeListener(l)
+        scroll.setOnTouchListener { _, _ -> done = true; false }
+    }
 
     private fun selectPage(i: Int) {
         page = i
@@ -1052,6 +1079,7 @@ class MusicFragment : BaseFragment() {
     }
 
     companion object {
+        private var savedScrollY = 0
         private const val LIKED = "__liked__"
         private const val MIX_MAX = 16
         private var popularCache: List<YtApi.Video>? = null
