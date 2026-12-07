@@ -665,9 +665,23 @@ class MusicFragment : BaseFragment() {
         // 지금 화면에 그려 둔 선반 제목들 (새로 받은 것과 같으면 다시 그리지 않아 화면이 튀지 않게)
         var drawn: List<String>? = null
         if (persisted != null) {
-            val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) || it.title.contains("#shorts", true) })
+            val clean = dedupeSongs(persisted.seeds.filterNot {
+                isJunk(it) || it.title.contains("#shorts", true) || BtShorts.knownShort(app, it.id)
+            })
             mixSeedCache = account to clean
             if (clean.isNotEmpty()) showMixCards(mixBox, clean)
+            // 예전에 저장된 믹스에 쇼츠가 섞여 있었으면 뒤에서 확인해 빼고 다시 그림
+            if (clean.isNotEmpty()) Thread {
+                val shorts = BtShorts.shortIds(app, clean.map { it.id })
+                if (shorts.isEmpty()) return@Thread
+                val kept = clean.filterNot { it.id in shorts }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (!isAdded || view == null || mixBox.parent == null) return@post
+                    mixSeedCache = account to kept
+                    mixBox.removeAllViews()
+                    if (kept.isNotEmpty()) showMixCards(mixBox, kept)
+                }
+            }.start()
             // 앱을 켜고 바로 와도 '~들었으니' 선반이 보이게: 오래된 저장본이라도 먼저 그림
             if (persisted.sections.isNotEmpty()) {
                 persisted.sections.forEach { s -> runCatching { box.addView(shelf(s)) } }
@@ -710,10 +724,13 @@ class MusicFragment : BaseFragment() {
             val musicIds = api?.let { ytApi ->
                 runCatching { ytApi.musicVideoIds(candidates.map { it.id }, songsOnly = true) }.getOrNull()
             }
-            val seeds = candidates.filter { v ->
+            val musicLike = candidates.filter { v ->
                 !v.title.contains("#shorts", true) &&
                     (if (musicIds != null) v.id in musicIds else BtMix.looksLikeMusic(v.title, v.channel))
             }
+            // 쇼츠는 믹스에 절대 넣지 않음 (1분 넘고 #shorts 없는 쇼츠도 있어 유튜브에 직접 확인)
+            val shortIds = BtShorts.shortIds(app, musicLike.map { it.id })
+            val seeds = musicLike.filterNot { it.id in shortIds }
                 .distinctBy { (BtLyrics.cleanArtist(it.channel) ?: it.id).lowercase() }
                 // 같은 노래를 다른 채널이 올린 것(커버·가사 영상)도 한 번만 ('APT. 믹스'가 여러 개 뜨던 것)
                 .filterNot { isJunk(it) }
@@ -748,7 +765,9 @@ class MusicFragment : BaseFragment() {
             val cachedAccountSeeds = mixSeedCache?.takeIf { it.first == account }?.second
             val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
             // 아직 들은 노래가 없으면(앱 처음 켬 등) 믹스가 하나도 안 떴음 → 인기 곡에서 시작하는 믹스
-            val popular = if (seeds.isEmpty() && cachedAccountSeeds.isNullOrEmpty()) popularSeeds(app, home) else emptyList()
+            val popular = if (seeds.isEmpty() && cachedAccountSeeds.isNullOrEmpty()) {
+                popularSeeds(app, home).let { p -> val s = BtShorts.shortIds(app, p.map { it.id }); p.filterNot { it.id in s } }
+            } else emptyList()
             val visibleSeeds = seeds.ifEmpty { cachedAccountSeeds.orEmpty() }.ifEmpty { popular }
             // 유튜브 뮤직이 열리는 곳: 홈 + 새 릴리스 + 차트를 한 줄로 이어서 (유튜브 뮤직 알고리즘 그대로)
             val more = if (home is YtMusic.Result.Ok && home.sections.isNotEmpty()) {

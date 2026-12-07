@@ -153,9 +153,12 @@ public class MainFragment extends BaseFragment
             }
         });
         final int sz = (int) (48 * getResources().getDisplayMetrics().density);
-        final RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(sz, sz);
+        // 탭 줄 높이에 맞춰 세로 가운데 (폰은 아이콘 아래 글자라 탭 줄이 더 높음)
+        final RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(sz,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.addRule(RelativeLayout.ALIGN_PARENT_END);
         lp.addRule(RelativeLayout.ALIGN_TOP, R.id.main_tab_layout);
+        lp.addRule(RelativeLayout.ALIGN_BOTTOM, R.id.main_tab_layout);
         lp.setMarginEnd(pad / 2);
         b.setElevation(binding.mainTabLayout.getElevation() + 1f);
         ((RelativeLayout) rootView).addView(b, lp);
@@ -167,6 +170,11 @@ public class MainFragment extends BaseFragment
      * 귤튜브: 태블릿 가로는 탭 줄이 위에 있으니 그 위 제목 줄('음악' + 검색)은 숨겨 화면을 넓게.
      * 다른 화면(채널·검색 등)으로 가면 제목 줄을 다시 보임.
      */
+    /** 탭 줄이 위에 있는지 (태블릿 가로는 늘 위, 폰은 설정) */
+    private boolean tabsOnTop() {
+        return wideTopTabs() || !prefs.getBoolean(mainTabsPositionKey, true);
+    }
+
     private void applyCompactTop(final boolean on) {
         if (activity == null) {
             return;
@@ -193,6 +201,26 @@ public class MainFragment extends BaseFragment
         if (wideSearchBtn != null) {
             wideSearchBtn.setVisibility(on ? View.VISIBLE : View.GONE);
         }
+        // 폰은 탭이 폭을 꽉 채우므로 오른쪽에 검색 단추 자리를 비움 (태블릿은 탭이 가운데라 필요 없음)
+        if (binding != null) {
+            final var tp = (RelativeLayout.LayoutParams) binding.mainTabLayout.getLayoutParams();
+            final int me = on && !wideTopTabs()
+                    ? (int) (46 * getResources().getDisplayMetrics().density) : 0;
+            if (tp.getMarginEnd() != me) {
+                tp.setMarginEnd(me);
+                binding.mainTabLayout.setLayoutParams(tp);
+            }
+            // 폰: 검색 단추 자리만큼 좁아져 '보관함'이 '보관…'으로 잘렸음 → 탭 안 좌우 여백을 줄임
+            final int side = (int) ((on && !wideTopTabs() ? 2 : 12)
+                    * getResources().getDisplayMetrics().density);
+            for (int i = 0; i < binding.mainTabLayout.getTabCount(); i++) {
+                final TabLayout.Tab t = binding.mainTabLayout.getTabAt(i);
+                if (t != null) {
+                    t.view.setPaddingRelative(side, t.view.getPaddingTop(), side,
+                            t.view.getPaddingBottom());
+                }
+            }
+        }
     }
 
     @Override
@@ -205,7 +233,7 @@ public class MainFragment extends BaseFragment
     public void onConfigurationChanged(@NonNull final android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         if (isResumed()) {
-            applyCompactTop(wideTopTabs());
+            applyCompactTop(tabsOnTop());
         }
     }
 
@@ -220,7 +248,7 @@ public class MainFragment extends BaseFragment
             setupTabs();
         }
 
-        applyCompactTop(wideTopTabs());
+        applyCompactTop(tabsOnTop());
         final boolean newMainTabsPosition = prefs.getBoolean(mainTabsPositionKey, true)
                 && !wideTopTabs();
         if (mainTabsPositionBottom != newMainTabsPosition) {
@@ -367,8 +395,8 @@ public class MainFragment extends BaseFragment
         viewPager.setLayoutParams(pagerParams);
         // 귤튜브: 아래 탭이면 밀어서 탭 넘기기 끔 (눌러서만)
         binding.pager.setSwipeEnabled(!bottom && !wideTopTabs());
-        // 위쪽 탭(태블릿 가로): 아이콘 옆에 글자 (한 줄이라 낮음)
-        tabLayout.setInlineLabel(!bottom);
+        // 태블릿 가로만 아이콘 옆에 글자 (폰은 칸이 좁아 글자가 '…' 로 잘렸음 → 아이콘 아래 글자)
+        tabLayout.setInlineLabel(!bottom && wideTopTabs());
 
         // change the background and icon color of the tab layout:
         // service-colored at the top, app-background-colored at the bottom

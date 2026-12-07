@@ -33,6 +33,7 @@ object BtMix {
         val app = a.applicationContext
         Thread {
             val list = runCatching { build(app, seedId, title, artist, thumb) }.getOrDefault(emptyList())
+
             Handler(Looper.getMainLooper()).post {
                 if (a.isFinishing) return@post
                 if (list.size < 2) {
@@ -48,8 +49,14 @@ object BtMix {
         }.start()
     }
 
-    /** 백그라운드에서. 첫 곡 = 시작 곡 */
+    /** 백그라운드에서. 첫 곡 = 시작 곡. 쇼츠는 넣지 않음 (시작 곡은 그대로) */
     fun build(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
+        val l = buildRaw(c, seedId, title, artist, thumb)
+        val s = runCatching { BtShorts.shortIds(c, l.drop(1).map { it.id }) }.getOrDefault(emptySet())
+        return if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
+    }
+
+    private fun buildRaw(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
         val seed = YtApi.Video(seedId, title, artist, thumb)
         // 1) 공식 믹스
         val official = runCatching { YtMusic.automix(c, seedId) }.getOrDefault(emptyList())
