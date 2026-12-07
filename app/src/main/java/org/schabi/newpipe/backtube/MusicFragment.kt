@@ -428,6 +428,48 @@ class MusicFragment : BaseFragment() {
                 setMargins(dp(18), 0, dp(18), 0)
             }
         )
+        // 로그인 안 해도 바로 들을 수 있게: 인기 곡에서 시작하는 믹스
+        val mixBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(mixBox)
+        val app = c.applicationContext
+        popularCache?.let { showMixCards(mixBox, it, "인기 곡 믹스"); return }
+        Thread {
+            val list = popularSeeds(app, null)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (!isAdded || view == null || list.isEmpty() || mixBox.parent == null) return@post
+                popularCache = list
+                mixBox.removeAllViews()
+                showMixCards(mixBox, list, "인기 곡 믹스")
+            }
+        }.start()
+    }
+
+    /** 유튜브 뮤직 홈·차트에 나온 노래 (가수 안 겹치게). 백그라운드 스레드. */
+    private fun popularSeeds(app: android.content.Context, home: YtMusic.Result?): List<YtApi.Video> {
+        val secs = ArrayList<YtMusic.Section>()
+        (home as? YtMusic.Result.Ok)?.sections?.let { secs += it }
+        for (id in listOf(YtMusic.CHARTS, YtMusic.HOME)) {
+            if (secs.sumOf { it.items.count { i -> i.videoId != null } } >= MIX_MAX * 2) break
+            if (id == YtMusic.HOME && home != null) continue
+            (runCatching { YtMusic.browse(app, id) }.getOrNull() as? YtMusic.Result.Ok)?.sections?.let { secs += it }
+        }
+        val artists = HashSet<String>()
+        val songs = HashSet<String>()
+        val out = ArrayList<YtApi.Video>()
+        for (it in secs.flatMap { s -> s.items }) {
+            if (out.size >= MIX_MAX) break
+            val vid = it.videoId ?: continue
+            if (it.kind != YtMusic.Kind.SONG && it.kind != YtMusic.Kind.VIDEO) continue
+            if (JUNK.containsMatchIn(it.title)) continue
+            val artist = it.subtitle.split(" • ").firstOrNull { p -> p.isNotBlank() && !p.contains("조회수") && !p.contains("views") }
+                ?.trim()
+            val key = songKey(it.title)
+            if (songs.any { k -> sameSongKey(k, key) }) continue
+            if (!artists.add((BtLyrics.cleanArtist(artist) ?: vid).lowercase())) continue
+            songs.add(key)
+            out += YtApi.Video(vid, it.title, artist, it.thumb)
+        }
+        return out
     }
 
     private fun loadPlaylists() {
@@ -594,7 +636,8 @@ class MusicFragment : BaseFragment() {
             val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) })
             mixSeedCache = account to clean
             if (clean.isNotEmpty()) showMixCards(mixBox, clean)
-            if (persisted.sections.isNotEmpty() && System.currentTimeMillis() - persisted.updatedAt < 10 * 60_000) {
+            // 믹스가 하나도 없으면 저장본으로 끝내지 않고 새로 만듦 (인기 곡 믹스라도)
+            if (clean.isNotEmpty() && persisted.sections.isNotEmpty() && System.currentTimeMillis() - persisted.updatedAt < 10 * 60_000) {
                 recCache = persisted.sections
                 recCacheKey = cacheKey
                 recCacheAt = persisted.updatedAt
@@ -606,7 +649,7 @@ class MusicFragment : BaseFragment() {
         // 저장해 둔 걸 이미 그렸으면 또 그리지 않음 ('나만의 믹스'가 잠깐 두 번 보였음)
         if (persisted?.seeds.isNullOrEmpty() && !cachedSeeds.isNullOrEmpty()) showMixCards(mixBox, cachedSeeds)
         // Cache is account + region scoped so changing account never shows the previous user's cards.
-        recCache?.takeIf { recCacheKey == cacheKey && System.currentTimeMillis() - recCacheAt < 10 * 60_000 }?.let { cached ->
+        recCache?.takeIf { recCacheKey == cacheKey && System.currentTimeMillis() - recCacheAt < 10 * 60_000 && mixBox.childCount > 0 }?.let { cached ->
             cached.forEach { s -> runCatching { box.addView(shelf(s)) } }
             return
         }
@@ -663,8 +706,10 @@ class MusicFragment : BaseFragment() {
                     }
                 }
             val cachedAccountSeeds = mixSeedCache?.takeIf { it.first == account }?.second
-            val visibleSeeds = seeds.ifEmpty { cachedAccountSeeds.orEmpty() }
             val home = runCatching { YtMusic.browse(app, YtMusic.HOME) }.getOrNull()
+            // 아직 들은 노래가 없으면(앱 처음 켬 등) 믹스가 하나도 안 떴음 → 인기 곡에서 시작하는 믹스
+            val popular = if (seeds.isEmpty() && cachedAccountSeeds.isNullOrEmpty()) popularSeeds(app, home) else emptyList()
+            val visibleSeeds = seeds.ifEmpty { cachedAccountSeeds.orEmpty() }.ifEmpty { popular }
             // 유튜브 뮤직이 열리는 곳: 홈 + 새 릴리스 + 차트를 한 줄로 이어서 (유튜브 뮤직 알고리즘 그대로)
             val more = if (home is YtMusic.Result.Ok && home.sections.isNotEmpty()) {
                 listOf(YtMusic.NEW_RELEASES, YtMusic.CHARTS).flatMap { id ->
@@ -695,6 +740,8 @@ class MusicFragment : BaseFragment() {
                     mixSeedCache = account to seeds
                     mixBox.removeAllViews()
                     showMixCards(mixBox, seeds)
+                } else if (popular.isNotEmpty() && mixBox.childCount == 0) {
+                    showMixCards(mixBox, popular, "인기 곡 믹스")
                 }
                 if (secs.isNotEmpty()) recCacheKey = cacheKey
                 secs.forEach { s -> runCatching { box.addView(shelf(s)) } }
@@ -779,9 +826,9 @@ class MusicFragment : BaseFragment() {
         }
     }
 
-    private fun showMixCards(box: LinearLayout, seeds: List<YtApi.Video>) {
+    private fun showMixCards(box: LinearLayout, seeds: List<YtApi.Video>, title: String = "나만의 믹스") {
         val c = requireContext()
-        box.addView(BtUi.section(c, "나만의 믹스"))
+        box.addView(BtUi.section(c, title))
         val strip = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(10), 0, dp(10), 0)
@@ -986,6 +1033,7 @@ class MusicFragment : BaseFragment() {
     companion object {
         private const val LIKED = "__liked__"
         private const val MIX_MAX = 16
+        private var popularCache: List<YtApi.Video>? = null
         // 내가 들은 곡 중에선 노래방·속도 바꾼 영상만 뺌 (커버·가사 영상은 실제로 즐겨 듣는 경우가 많음)
         private val JUNK_HARD = Regex("(?i)karaoke|노래방|sped ?up|slowed|nightcore|1 ?hour|1시간")
         private val JUNK = Regex("(?i)karaoke|노래방|instrumental|inst\\.|lyrics?|가사|cover|커버|sped ?up|slowed|reverb|nightcore|1 ?hour|1시간|loop|반복")

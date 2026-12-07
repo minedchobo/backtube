@@ -104,7 +104,7 @@ object BtDrivePrompt {
         )
         val d = android.app.Dialog(a)
         card.addView(
-            BtUi.text(c, "켜기", 18f, bold = true).apply {
+            BtUi.text(c, "켜기 (권장)", 18f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setTextColor(android.graphics.Color.BLACK)
                 background = BtUi.rounded(BtUi.ACCENT, dp(26).toFloat())

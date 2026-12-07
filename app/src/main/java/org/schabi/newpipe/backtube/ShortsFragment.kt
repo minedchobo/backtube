@@ -57,6 +57,7 @@ class ShortsFragment : BaseFragment() {
         private const val A_THUMB = "bt_list_thumb"
         private const val A_AVATAR = "bt_list_avatar"
         private const val A_START = "bt_list_start"
+        private const val FEED_PREFS = "bt_shorts_feed"
 
         /** 채널 '쇼츠' 칸·검색 결과에서 쇼츠를 누르면: 그 목록을 쇼츠 화면처럼 세로로 넘기며 봄 */
         @JvmStatic
@@ -180,6 +181,59 @@ class ShortsFragment : BaseFragment() {
         return root
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (listMode || items.isNotEmpty() || loaded || restoreItem != null) return
+        val app = requireContext().applicationContext
+        Thread {
+            val cached = runCatching { loadFeedCache(app) }.getOrDefault(emptyList())
+            view.post {
+                if (!isAdded || items.isNotEmpty() || cached.isEmpty()) return@post
+                append(cached)
+            }
+        }.start()
+    }
+
+    /** 지난번에 모았지만 아직 안 본 쇼츠 (다음에 쇼츠 탭을 열면 기다리지 않고 바로 보여 줌) */
+    private fun saveFeedCache() {
+        if (listMode || items.isEmpty() || !isAdded) return
+        val app = requireContext().applicationContext
+        val from = maxOf(current, lastPlayed, 0) + 1
+        val seen = SeenShorts.load(app)
+        val left = items.drop(from).filter { SeenShorts.id(it.url) !in seen }.take(20)
+        val arr = org.json.JSONArray()
+        left.forEach {
+            arr.put(
+                org.json.JSONObject()
+                    .put("u", it.url).put("n", it.name ?: "")
+                    .put("up", it.uploaderName ?: "").put("uu", it.uploaderUrl ?: "")
+                    .put("t", it.thumbnails.maxByOrNull { i -> i.height }?.url ?: "")
+                    .put("a", it.uploaderAvatars.maxByOrNull { i -> i.height }?.url ?: "")
+            )
+        }
+        app.getSharedPreferences(FEED_PREFS, 0).edit().putString("items", arr.toString()).apply()
+    }
+
+    private fun loadFeedCache(app: android.content.Context): List<StreamInfoItem> {
+        val raw = app.getSharedPreferences(FEED_PREFS, 0).getString("items", null) ?: return emptyList()
+        val arr = org.json.JSONArray(raw)
+        val seen = SeenShorts.load(app)
+        fun img(u: String) = if (u.isEmpty()) emptyList()
+            else listOf(org.schabi.newpipe.extractor.Image(u, -1, -1, org.schabi.newpipe.extractor.Image.ResolutionLevel.UNKNOWN))
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val u = o.optString("u").ifEmpty { return@mapNotNull null }
+            if (SeenShorts.id(u) in seen) return@mapNotNull null
+            StreamInfoItem(YtAccount.youtubeServiceId, u, o.optString("n"),
+                org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM).apply {
+                uploaderName = o.optString("up").ifEmpty { null }
+                uploaderUrl = o.optString("uu").ifEmpty { null }
+                thumbnails = img(o.optString("t"))
+                uploaderAvatars = img(o.optString("a"))
+            }
+        }
+    }
+
     /** 탭 화면이 다시 만들어질 때 잠깐 '재생 중' 상태가 됐다가 바로 내려가는 경우가 있어
      *  (음악 화면에서 뒤로 올 때 쇼츠 소리가 갑자기 나던 원인) → 잠깐 기다렸다 진짜 보이는 탭일 때만 재생 */
     private val resumeRun = Runnable { if (isResumed && view?.isShown == true) doResume() }
@@ -187,7 +241,7 @@ class ShortsFragment : BaseFragment() {
     override fun onResume() {
         super.onResume()
         view?.removeCallbacks(resumeRun)
-        view?.postDelayed(resumeRun, 300)
+        view?.postDelayed(resumeRun, 200)
     }
 
     private fun doResume() {
@@ -195,6 +249,8 @@ class ShortsFragment : BaseFragment() {
         if (!loaded) {
             loaded = true
             loadFeed()
+            // 미리 꺼내 둔 쇼츠가 있으면 모으기를 기다리지 않고 바로 재생
+            if (items.isNotEmpty() && current == -1) pager.post { if (current == -1) playAt(pager.currentItem) }
         } else if (player == null || current !in items.indices) {
             if (items.isNotEmpty()) pager.post { playAt(pager.currentItem) }
         } else {
@@ -207,6 +263,7 @@ class ShortsFragment : BaseFragment() {
         super.onPause()
         view?.removeCallbacks(resumeRun)
         player?.pause()
+        saveFeedCache()
         // 앱은 그대로인데 이 탭만 멈춤 = 다른 탭으로 감 (앱을 나간 거면 돌아와서 같은 쇼츠)
         leftTab = activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
     }
@@ -302,6 +359,7 @@ class ShortsFragment : BaseFragment() {
                 .onFailure { android.util.Log.w("BtShorts", "collect failed", it) }
             view?.post {
                 if (!isAdded) return@post
+                saveFeedCache()
                 if (items.isEmpty()) {
                     status.visibility = View.VISIBLE
                     status.text = "쇼츠를 찾지 못했어요. 인터넷 연결을 확인해 주세요."
@@ -434,7 +492,7 @@ class ShortsFragment : BaseFragment() {
 
     private fun buildPlayer(tex: TextureView): ExoPlayer {
         val load = com.google.android.exoplayer2.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_500, 20_000, 300, 800)
+            .setBufferDurationsMs(1_000, 20_000, 250, 600)
             .build()
         // 오디오 포커스를 받아야 음악·영상(메인 플레이어)이 쇼츠를 틀 때 멈추고, 음악을 다시 틀면 쇼츠가 멈춤
         // (예전엔 둘이 같이 소리 났음)
@@ -515,6 +573,7 @@ class ShortsFragment : BaseFragment() {
         // 다른 탭을 보는 중(쇼츠 목록이 뒤에서 다 모임 등)이면 소리 내지 않음 — 쇼츠 탭에 오면 그때 재생
         if (!isResumed || view?.isShown != true) {
             current = -1
+            prefetchAround(pos - 1)
             return
         }
         current = pos
@@ -601,8 +660,8 @@ class ShortsFragment : BaseFragment() {
 
     /** 다음 3개·이전 1개를 미리 받아 두어 넘기자마자 재생되게. */
     private fun prefetchAround(pos: Int) {
-        if (pos < 0) return
-        for (i in listOf(pos + 1, pos + 2, pos + 3, pos - 1)) {
+        if (pos < -1) return
+        for (i in listOf(pos + 1, pos + 2, pos + 3, pos + 4, pos - 1)) {
             if (i !in items.indices) continue
             val u = items[i].url
             if (urlCache.containsKey(u) || !inFlight.add(u)) continue

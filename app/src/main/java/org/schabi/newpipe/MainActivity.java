@@ -1034,7 +1034,7 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage("유튜브에서 구독한 채널을 여기서도 그대로 볼 수 있어요.\n"
                         + "지금 구글 계정을 연결할까요?\n\n"
                         + "(나중에 보관함 → 맨 위 '로그인'에서도 할 수 있어요)")
-                .setPositiveButton("연결하기", (d, w) ->
+                .setPositiveButton("연결하기 (권장)", (d, w) ->
                         org.schabi.newpipe.ytaccount.AccountActivity.Companion.open(this))
                 .setNegativeButton("나중에", null)
                 .show();

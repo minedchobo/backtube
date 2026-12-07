@@ -88,6 +88,21 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         var axis = 0 // 0 = 아직 모름, 1 = 가로, 2 = 세로
         var pastSkip = false
         val slop = dp(8)
+        // 넘기기가 너무 뻑뻑했음: 카드 폭의 28% → 16% 만 밀거나, 살짝 휙 튕기기만 해도 넘어감
+        var vt: android.view.VelocityTracker? = null
+        val flingMin = dp(450).toFloat() // 초당
+        fun skipBy(dx: Float, vx: Float): Int = when {
+            Math.abs(dx) > card.width * 0.16f -> if (dx < 0) +1 else -1
+            Math.abs(vx) > flingMin && Math.abs(dx) > dp(16) && Math.signum(vx) == Math.signum(dx) -> if (dx < 0) +1 else -1
+            else -> 0
+        }
+        // 카드가 손가락을 따라 움직이므로 카드 기준 좌표로는 속도가 0 → 화면 기준 좌표로 잰다
+        fun track(e: MotionEvent) {
+            val ev = MotionEvent.obtain(e)
+            ev.setLocation(e.rawX, e.rawY)
+            vt?.addMovement(ev)
+            ev.recycle()
+        }
         card.setOnTouchListener { _, e ->
             val dx = e.rawX - downX
             val dy = e.rawY - downY
@@ -95,27 +110,35 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                 MotionEvent.ACTION_DOWN -> {
                     downY = e.rawY; downX = e.rawX; axis = 0; pastSkip = false
                     card.animate().cancel()
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain()
+                    track(e)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    track(e)
                     if (axis == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
                         axis = if (Math.abs(dx) > Math.abs(dy)) 1 else 2
                         card.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     if (axis == 1) {
                         // 손을 떼면 넘어가는 지점을 지날 때 '톡' (아이폰처럼 어디서 넘어가는지 손으로 알게)
-                        val over = Math.abs(dx) > card.width * 0.28f
+                        val over = Math.abs(dx) > card.width * 0.16f
                         if (over != pastSkip) { pastSkip = over; if (over) BtUi.haptic(card) }
                         card.translationX = dx
-                        card.alpha = 1f - (Math.abs(dx) / card.width.coerceAtLeast(1)).coerceIn(0f, 0.6f)
+                        card.alpha = 1f - (Math.abs(dx) / card.width.coerceAtLeast(1)).coerceIn(0f, 0.5f)
                     } else if (axis == 2) {
                         card.translationY = dy.coerceIn(-dp(30).toFloat(), dp(60).toFloat())
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    track(e)
+                    vt?.computeCurrentVelocity(1000)
+                    val vx = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    val dir = if (axis == 1) skipBy(dx, vx) else 0
                     when {
-                        axis == 1 && Math.abs(dx) > card.width * 0.28f -> skip(if (dx < 0) +1 else -1)
+                        dir != 0 -> skip(dir)
                         axis == 1 -> card.animate().translationX(0f).alpha(1f).setDuration(180)
                             .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                         else -> {
@@ -129,6 +152,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    vt?.recycle(); vt = null
                     card.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(150).start(); true
                 }
                 else -> true
@@ -148,7 +172,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                 .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
             return
         }
-        card.animate().translationX(-dir * w).alpha(0f).setDuration(140)
+        card.animate().translationX(-dir * w).alpha(0f).setDuration(110)
             .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
                 // 음악은 곡을 넘기면 늘 처음부터
                 q!!.offsetIndex(dir)

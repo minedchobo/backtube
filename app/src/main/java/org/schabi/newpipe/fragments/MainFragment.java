@@ -48,8 +48,13 @@ import org.schabi.newpipe.views.ScrollableTabLayout;
 import java.util.ArrayList;
 import java.util.List;
 
-public class MainFragment extends BaseFragment implements TabLayout.OnTabSelectedListener {
+public class MainFragment extends BaseFragment
+        implements TabLayout.OnTabSelectedListener, BackPressable {
     private FragmentMainBinding binding;
+
+    /** 귤튜브: 다녀온 탭 순서 (홈→쇼츠→보관함에서 뒤로 = 쇼츠 → 홈 → 앱 끝). */
+    private final java.util.ArrayDeque<Integer> tabHistory = new java.util.ArrayDeque<>();
+    private boolean goingBack = false;
     private SelectedTabsPagerAdapter pagerAdapter;
 
     private final List<Tab> tabsList = new ArrayList<>();
@@ -194,10 +199,20 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
 
         binding.pager.setAdapter(null);
         binding.pager.setAdapter(pagerAdapter);
+        // 귤튜브: 탭을 오갈 때마다 화면을 새로 만들어 다시 불러오던 것 → 한 번 만든 탭은 그대로 둠
+        // (앱이 뜨는 속도는 그대로이게, 첫 화면이 그려진 뒤에 나머지 탭을 만듦)
+        final int keep = Math.max(1, tabsList.size() - 1);
+        binding.pager.postDelayed(() -> {
+            if (binding != null && binding.pager.getOffscreenPageLimit() < keep) {
+                binding.pager.setOffscreenPageLimit(keep);
+            }
+        }, 1500);
 
         updateTabsIconAndDescription();
         updateTitleForTab(binding.pager.getCurrentItem());
 
+        // 탭을 다시 만들 때 생긴 선택 변화는 '다녀온 탭'이 아님
+        tabHistory.clear();
         hasTabsChanged = false;
     }
 
@@ -288,6 +303,7 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
             Log.d(TAG, "onTabSelected() called with: selectedTab = [" + selectedTab + "]");
         }
         updateTitleForTab(selectedTab.getPosition());
+        tabHistory.remove(selectedTab.getPosition());
         // 귤튜브: 탭을 누르면 중간 탭들을 미끄러져 지나가지 않고 바로, 살짝 페이드로 (아이폰처럼)
         if (binding != null && mainTabsPositionBottom
                 && binding.pager.getCurrentItem() != selectedTab.getPosition()) {
@@ -298,7 +314,13 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
     }
 
     @Override
-    public void onTabUnselected(final TabLayout.Tab tab) { }
+    public void onTabUnselected(final TabLayout.Tab tab) {
+        // 떠나는 탭을 기록 (뒤로 가기로 돌아올 곳)
+        if (!goingBack) {
+            tabHistory.remove(tab.getPosition());
+            tabHistory.push(tab.getPosition());
+        }
+    }
 
     @Override
     public void onTabReselected(final TabLayout.Tab tab) {
@@ -386,5 +408,27 @@ public class MainFragment extends BaseFragment implements TabLayout.OnTabSelecte
         public boolean sameTabs(final List<Tab> tabsToCompare) {
             return internalTabsList.equals(tabsToCompare);
         }
+    }
+
+    /** 귤튜브: 뒤로 가기 = 바로 전에 보던 탭으로. 더 없으면 false (앱 닫힘). */
+    @Override
+    public boolean onBackPressed() {
+        if (binding == null) {
+            return false;
+        }
+        while (!tabHistory.isEmpty()) {
+            final int prev = tabHistory.pop();
+            final TabLayout.Tab t = binding.mainTabLayout.getTabAt(prev);
+            if (t != null && prev != binding.pager.getCurrentItem()) {
+                goingBack = true;
+                try {
+                    t.select();
+                } finally {
+                    goingBack = false;
+                }
+                return true;
+            }
+        }
+        return false;
     }
 }
