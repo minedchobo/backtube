@@ -1854,6 +1854,11 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     public void playPrevious() {
+        // 귤튜브: 음악이면 짧게 작아졌다가 넘어감
+        org.schabi.newpipe.backtube.BtAudio.fadeThen(this::playPreviousNow);
+    }
+
+    private void playPreviousNow() {
         if (DEBUG) {
             Log.d(TAG, "onPlayPrevious() called");
         }
@@ -1876,6 +1881,10 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     public void playNext() {
+        org.schabi.newpipe.backtube.BtAudio.fadeThen(this::playNextNow);
+    }
+
+    private void playNextNow() {
         if (DEBUG) {
             Log.d(TAG, "onPlayNext() called");
         }
@@ -2054,6 +2063,10 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     public void selectQueueItem(final PlayQueueItem item) {
+        org.schabi.newpipe.backtube.BtAudio.fadeThen(() -> selectQueueItemNow(item));
+    }
+
+    private void selectQueueItemNow(final PlayQueueItem item) {
         if (playQueue == null || exoPlayerIsNull()) {
             return;
         }

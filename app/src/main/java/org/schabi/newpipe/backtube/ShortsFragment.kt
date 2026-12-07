@@ -245,6 +245,7 @@ class ShortsFragment : BaseFragment() {
     }
 
     private fun doResume() {
+        BtAudio.shortsTakingOver()
         refreshSubscribed()
         if (!loaded) {
             loaded = true
@@ -266,6 +267,8 @@ class ShortsFragment : BaseFragment() {
         saveFeedCache()
         // 앱은 그대로인데 이 탭만 멈춤 = 다른 탭으로 감 (앱을 나간 거면 돌아와서 같은 쇼츠)
         leftTab = activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+        // 다른 탭으로 옮겼으면 쇼츠 때문에 멈췄던 음악·영상을 이어서 (앱을 나간 거면 그대로)
+        if (leftTab) context?.let { BtAudio.shortsLeft(it) }
     }
 
     override fun onDestroyView() {

@@ -115,6 +115,45 @@ object MusicResume {
         }
     }
 
+    /** 뒤에서 다 만들어진 곡들을 지금 재생 중인 같은 목록 뒤에 붙임 (믹스). 붙였으면 true */
+    fun appendToPlaying(c: Context, key: String, more: List<YtApi.Video>): Boolean {
+        val q = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue as? MusicPlayQueue ?: return false
+        if (q.key != key) return false
+        val have = q.streams.mapNotNull { YtApi.videoIdFromUrl(it.url) }.toHashSet()
+        val add = more.filter { have.add(it.id) }.take((MAX_QUEUE - q.size()).coerceAtLeast(0))
+        if (add.isEmpty()) return false
+        q.append(org.schabi.newpipe.player.playqueue.SinglePlayQueue(add.map { it.toStreamInfoItem() }, 0).streams)
+        onQueueEdited(c, q)
+        return true
+    }
+
+    /** 믹스가 안 만들어져 한 곡뿐이면 이어 듣기에서 뺌 (강의·뉴스가 음악 탭에 남지 않게) */
+    fun forgetIfOnly(c: Context, key: String) {
+        val p = prefs(c)
+        if (p.getString("key", null) != key) return
+        val n = runCatching { JSONArray(p.getString("songs", "[]")).length() }.getOrDefault(0)
+        if (n <= 1) p.edit().putString("key", SINGLE_PREFIX + key).apply()
+    }
+
+    /**
+     * 영상 화면의 '음악으로 듣기': 이미 음악 재생목록에서 이 곡을 듣는 중이면 새로 만들지 않고 음악 화면으로 돌아감.
+     * 돌아갔으면 true
+     */
+    @JvmStatic
+    fun backToMusic(a: Activity, videoId: String): Boolean {
+        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull ?: return false
+        val q = p.playQueue as? MusicPlayQueue ?: return false
+        if (p.isStopped || q.item?.url?.let { YtApi.videoIdFromUrl(it) } != videoId) return false
+        if (!p.isPlaying) p.play()
+        if (a.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()) {
+            NowPlayingPanel.collapsePlayer(a)
+        } else {
+            MusicNowPlaying.open(a)
+            NowPlayingPanel.collapsePlayer(a)
+        }
+        return true
+    }
+
     /** 재생목록을 고친 뒤 (빼기·옮기기·다음에 재생·되돌리기) 부른다. */
     fun onQueueEdited(c: Context, queue: MusicPlayQueue) {
         if (prefs(c).getString("key", null) != queue.key) return

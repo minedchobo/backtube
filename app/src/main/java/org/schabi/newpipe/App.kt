@@ -85,6 +85,14 @@ open class App :
             return
         }
 
+        // 귤튜브: 피드 '빠르게 불러오기'를 예전에 끈 사람도 한 번은 켜 줌 (느린 모드가 너무 느림)
+        PreferenceManager.getDefaultSharedPreferences(this).let { sp ->
+            if (!sp.getBoolean("bt_feed_fast_v2", false)) {
+                sp.edit().putBoolean(getString(R.string.feed_use_dedicated_fetch_method_key), true)
+                    .putBoolean("bt_feed_fast_v2", true).apply()
+            }
+        }
+
         // check if the last used preference version is set
         // to determine whether this is the first app run
         val lastUsedPrefVersion =

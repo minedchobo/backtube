@@ -2457,6 +2457,10 @@ public final class VideoDetailFragment
             if (id == null) {
                 return;
             }
+            // 이미 음악 재생목록에서 이 곡을 듣다가 영상으로 온 거면 → 새 믹스 없이 음악 화면으로 돌아감
+            if (org.schabi.newpipe.backtube.MusicResume.INSTANCE.backToMusic(activity, id)) {
+                return;
+            }
             final String thumb = info.getThumbnails().isEmpty() ? null
                     : info.getThumbnails().get(info.getThumbnails().size() - 1).getUrl();
             // 이 곡에서 시작하는 믹스로 음악 화면에서 이어 듣기 (영상에서 보던 곳부터)

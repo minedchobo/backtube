@@ -70,6 +70,9 @@ class FeedLoadManager(private val context: Context) {
             true
         )
 
+        // 귤튜브: 빠른 모드는 한 번에 10채널씩 (일반 모드는 원래대로 3)
+        val parallel = if (useFeedExtractor) FAST_PARALLEL_EXTRACTIONS else PARALLEL_EXTRACTIONS
+
         val outdatedThreshold = if (ignoreOutdatedThreshold) {
             OffsetDateTime.now(ZoneOffset.UTC)
         } else {
@@ -118,15 +121,17 @@ class FeedLoadManager(private val context: Context) {
             .takeWhile { !cancelSignal.get() }
             .doOnNext { subscriptionEntity ->
                 // throttle YouTube extractions once every BATCH_SIZE to avoid being rate limited
+                // 귤튜브: 빠른 모드(RSS)는 가벼워서 거의 쉬지 않음 (예전엔 50개마다 6~12초씩 멈춰 아주 느렸음)
                 if (subscriptionEntity.serviceId == ServiceList.YouTube.serviceId) {
                     val previousCount = youtubeExtractionCount.getAndIncrement()
-                    if (previousCount != 0 && previousCount % BATCH_SIZE == 0) {
-                        Thread.sleep(DELAY_BETWEEN_BATCHES_MILLIS.random())
+                    val batch = if (useFeedExtractor) FAST_BATCH_SIZE else BATCH_SIZE
+                    if (previousCount != 0 && previousCount % batch == 0) {
+                        Thread.sleep(if (useFeedExtractor) FAST_DELAY_MILLIS.random() else DELAY_BETWEEN_BATCHES_MILLIS.random())
                     }
                 }
             }
-            .parallel(PARALLEL_EXTRACTIONS, PARALLEL_EXTRACTIONS * 2)
-            .runOn(Schedulers.io(), PARALLEL_EXTRACTIONS * 2)
+            .parallel(parallel, parallel * 2)
+            .runOn(Schedulers.io(), parallel * 2)
             .filter { !cancelSignal.get() }
             .map { subscriptionEntity ->
                 loadStreams(subscriptionEntity, useFeedExtractor, defaultSharedPreferences)
@@ -175,15 +180,18 @@ class FeedLoadManager(private val context: Context) {
             val errors = ArrayList<Throwable>()
 
             if (useFeedExtractor) {
-                NewPipe.getService(subscriptionEntity.serviceId)
-                    .getFeedExtractor(subscriptionEntity.url)
-                    ?.also { feedExtractor ->
-                        // the user wants to use a feed extractor and there is one, use it
-                        val feedInfo = FeedInfo.getInfo(feedExtractor)
-                        errors.addAll(feedInfo.errors)
-                        originalInfo = feedInfo
-                        streams = feedInfo.relatedItems
-                    }
+                // 귤튜브: 빠른 길(RSS)이 이 채널만 안 되면(가끔 404) 오류로 끝내지 않고 이 채널만 보통 길로
+                runCatching {
+                    NewPipe.getService(subscriptionEntity.serviceId)
+                        .getFeedExtractor(subscriptionEntity.url)
+                        ?.also { feedExtractor ->
+                            // the user wants to use a feed extractor and there is one, use it
+                            val feedInfo = FeedInfo.getInfo(feedExtractor)
+                            errors.addAll(feedInfo.errors)
+                            originalInfo = feedInfo
+                            streams = feedInfo.relatedItems
+                        }
+                }
             }
 
             if (originalInfo == null) {
@@ -354,6 +362,9 @@ class FeedLoadManager(private val context: Context) {
          * How many extractions will be running in parallel.
          */
         private const val PARALLEL_EXTRACTIONS = 3
+        private const val FAST_PARALLEL_EXTRACTIONS = 10
+        private const val FAST_BATCH_SIZE = 150
+        private val FAST_DELAY_MILLIS = (500L..1500L)
 
         /**
          * How many YouTube extractions to perform before waiting [DELAY_BETWEEN_BATCHES_MILLIS]

@@ -63,6 +63,27 @@ class ErrorInfo private constructor(
     val openInBrowserUrl: String?
 ) : Parcelable {
 
+    /**
+     * 귤튜브: 화면 사이로 넘길 수 있는 크기로 줄임. 구독 수백 개 피드 오류처럼 오류가 아주 많으면
+     * 수 MB 가 되어 '신고' 를 누르는 순간 앱이 꺼졌음(TransactionTooLargeException).
+     * 오류는 최대 30개, 하나당 16KB, 합쳐 200KB 까지.
+     */
+    fun trimmedForIntent(): ErrorInfo {
+        var budget = 200_000
+        val st = ArrayList<String>()
+        for (t in stackTraces.take(30)) {
+            if (budget <= 0) break
+            val cut = t.take(minOf(16_000, budget))
+            budget -= cut.length
+            st += cut
+        }
+        if (stackTraces.size > st.size) st += "… 오류 ${stackTraces.size - st.size}개 더 (생략)"
+        return ErrorInfo(
+            st.toTypedArray(), userAction, request.take(4000), serviceId, message,
+            isReportable, isRetryable, recaptchaUrl, openInBrowserUrl
+        )
+    }
+
     @JvmOverloads
     constructor(
         throwable: Throwable,

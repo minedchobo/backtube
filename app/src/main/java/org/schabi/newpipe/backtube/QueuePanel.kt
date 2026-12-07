@@ -139,15 +139,33 @@ class QueuePanel(
         p.layoutParams = lp
     }
 
-    /** 손을 떼면 가장 가까운 단계로 착 붙음: 막대(닫힘) · 영상 바로 아래 · 화면 꽉 */
-    private fun dragEnd() {
+    /**
+     * 손을 떼면 단계로 착 붙음: 막대(닫힘) · 영상 바로 아래 · 화면 꽉.
+     * 예전엔 '가장 가까운 단계'라 꽤 내려도 절반을 못 넘으면 다시 올라갔음(저항이 셈) →
+     * 끌던 방향으로 72dp(또는 다음 단계까지 1/4)만 가도, 또는 살짝 튕기기만 해도 그쪽으로.
+     * @param h0 끌기 시작할 때 높이, vy 손 뗄 때 속도(아래로 +, px/초)
+     */
+    private fun dragEnd(h0: Int, vy: Float) {
         val p = panel ?: return
         if (panelSide) return
         val total = root.height.takeIf { it > 0 } ?: return
         val h = p.layoutParams.height
         val half = (total - topOf()).coerceIn(dp(160), total)
         val stops = listOf(0, half, total)
-        val target = stops.minByOrNull { kotlin.math.abs(it - h) } ?: half
+        val fling = dp(350).toFloat()
+        val target = when {
+            vy > fling -> stops.filter { it < h - dp(8) }.maxOrNull() ?: 0
+            vy < -fling -> stops.filter { it > h + dp(8) }.minOrNull() ?: total
+            else -> {
+                val below = stops.filter { it <= h }.maxOrNull() ?: 0
+                val above = stops.filter { it >= h }.minOrNull() ?: total
+                if (above == below) above else {
+                    // 끌던 방향으로 손가락 한 마디(72dp)쯤, 또는 다음 단계까지 1/4 만 가도 넘어감
+                    val need = minOf((above - below) / 4, dp(72))
+                    if (h < h0) (if (above - h >= need) below else above) else (if (h - below >= need) above else below)
+                }
+            }
+        }
         val anim = android.animation.ValueAnimator.ofInt(h, maxOf(target, 1)).setDuration(180)
         anim.addUpdateListener {
             if (panel !== p) return@addUpdateListener
@@ -281,6 +299,17 @@ class QueuePanel(
         private var downY = 0f
         private var lastY = 0f
         private var dragging = false
+        private var startH = 0
+        private var vt: android.view.VelocityTracker? = null
+
+        private fun track(e: MotionEvent) {
+            val c = MotionEvent.obtain(e); c.setLocation(e.rawX, e.rawY); vt?.addMovement(c); c.recycle()
+        }
+
+        private fun beginDrag() {
+            startH = panel?.layoutParams?.height ?: 0
+            vt?.recycle(); vt = android.view.VelocityTracker.obtain()
+        }
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
@@ -290,7 +319,7 @@ class QueuePanel(
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 MotionEvent.ACTION_MOVE -> if (!dragging && kotlin.math.abs(e.rawY - downY) > slop) {
-                    dragging = true; lastY = e.rawY
+                    dragging = true; lastY = e.rawY; beginDrag(); track(e)
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
             }
@@ -306,15 +335,18 @@ class QueuePanel(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!dragging && kotlin.math.abs(e.rawY - downY) > slop) {
-                        dragging = true; lastY = e.rawY
+                        dragging = true; lastY = e.rawY; beginDrag()
                         parent?.requestDisallowInterceptTouchEvent(true)
                     }
-                    if (dragging) { resizing = true; dragBy(e.rawY - lastY); lastY = e.rawY }
+                    if (dragging) { track(e); resizing = true; dragBy(e.rawY - lastY); lastY = e.rawY }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val was = dragging
                     dragging = false; resizing = false
-                    if (was) dragEnd()
+                    var vy = 0f
+                    if (e.actionMasked == MotionEvent.ACTION_UP) { track(e); vt?.computeCurrentVelocity(1000); vy = vt?.yVelocity ?: 0f }
+                    vt?.recycle(); vt = null
+                    if (was) dragEnd(startH, vy)
                 }
             }
             return true
@@ -561,7 +593,7 @@ class QueuePanel(
             val cur = position == q.index
             h.v.setBackgroundColor(if (cur) (if (dark) 0xFF2A2A2A.toInt() else 0xFFEDEDED.toInt()) else 0)
             h.title.setTextColor(if (cur) BtUi.ACCENT else BtUi.textColor(a))
-            h.v.setOnClickListener { q.setIndex(position) }
+            h.v.setOnClickListener { BtAudio.fadeThen { q.setIndex(position) } }
         }
     }
 

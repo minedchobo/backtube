@@ -12,9 +12,12 @@ import org.schabi.newpipe.player.playqueue.MusicPlayQueue
 
 /**
  * 귤튜브 소리 다듬기.
- *  1) 노래 넘어갈 때 페이드 — 끝 2.5초는 서서히 작아지고, 새 곡 첫 1.5초는 서서히 커짐 (음악 재생목록일 때)
+ *  1) 노래 넘어갈 때 페이드 — 끝 2.5초는 서서히 작아지고, 새 곡 첫 0.7초는 서서히 커짐 (음악 재생목록일 때)
+ *     직접 곡을 바꿀 때(다음·이전·목록에서 고르기)도 0.25초 작아졌다가 넘어가고 새 곡은 서서히 커짐
  *  2) 수면 타이머 — 정한 시간이 되기 30초 전부터 아주 조금씩 작아지다가 사아악 멈춤.
  *     '트랙의 끝' 은 지금 곡의 마지막 20초 동안 작아지다 멈춤.
+ *  3) 끊긴 뒤 이어서 재생 (설정, 기본 켜짐) — 전화(벨·통화·보이스톡)가 오면 멈추고, 끝나면 다시 재생.
+ *     단 그사이 소리 나는 기기(이어폰·블루투스)가 바뀌었으면 멈춘 채로. 쇼츠 탭에서 다른 탭으로 와도 이어서.
  * 플레이어 소리 크기(exoPlayer.volume)만 바꾸고, 휴대폰 볼륨은 건드리지 않음.
  */
 object BtAudio {
@@ -22,11 +25,52 @@ object BtAudio {
     private const val FADE_OUT_MS = 2500f
     private const val SLEEP_FADE_MS = 30_000f
     private const val TRACK_END_FADE_MS = 20_000f
+    private const val SKIP_FADE_MS = 250L
 
     private val main = Handler(Looper.getMainLooper())
     private var started = false
     private var applied = false
     private var app: Context? = null
+    /** 곡을 직접 바꾸기 전 작아지는 중 (그동안 tick 은 소리 크기를 건드리지 않음) */
+    private var skipFading = false
+    /** 직접 바꾼 시각 — 새 곡 첫머리는 길이를 몰라도 서서히 커지게 */
+    private var skipAt = 0L
+
+    /**
+     * 음악 재생목록에서 곡을 직접 바꿀 때: 지금 소리를 짧게 줄인 다음 [action] (새 곡은 서서히 커짐).
+     * 음악이 아니거나 멈춰 있거나 페이드를 꺼 두었으면 바로 [action].
+     */
+    @JvmStatic
+    fun fadeThen(action: Runnable) {
+        val p = PlayerHolder.getInstance().playerOrNull
+        val exo = p?.exoPlayer
+        val c = app
+        if (p == null || exo == null || skipFading || c == null || p.playQueue !is MusicPlayQueue
+            || !p.isPlaying || p.isMuted || !crossfadeOn(c)) {
+            action.run()
+            if (p?.playQueue is MusicPlayQueue && c != null && crossfadeOn(c)) skipAt = System.currentTimeMillis()
+            return
+        }
+        skipFading = true
+        val from = exo.volume
+        val t0 = System.currentTimeMillis()
+        val step = object : Runnable {
+            override fun run() {
+                val x = (System.currentTimeMillis() - t0) / SKIP_FADE_MS.toFloat()
+                if (x < 1f) {
+                    runCatching { exo.volume = from * (1f - ease(x)) }
+                    main.postDelayed(this, 16L)
+                    return
+                }
+                runCatching { exo.volume = 0f }
+                applied = true
+                skipAt = System.currentTimeMillis()
+                skipFading = false
+                runCatching { action.run() }
+            }
+        }
+        main.post(step)
+    }
 
     /** 수면 타이머: 멈출 시각 (0 = 꺼짐) */
     var sleepAt = 0L; private set
@@ -45,7 +89,83 @@ object BtAudio {
     fun crossfadeOn(c: Context) = PreferenceManager.getDefaultSharedPreferences(c).getBoolean("bt_crossfade", true)
     fun setCrossfade(c: Context, on: Boolean) = PreferenceManager.getDefaultSharedPreferences(c).edit().putBoolean("bt_crossfade", on).apply()
 
+    const val RESUME_KEY = "bt_resume_after_interrupt"
+    @JvmStatic
+    fun resumeAfterOn(c: Context) = PreferenceManager.getDefaultSharedPreferences(c).getBoolean(RESUME_KEY, true)
+
+    // ---- 전화 ----
+    private var lastPlayingAt = 0L
+    private var callPaused = false
+    private var callDevices: Set<String> = emptySet()
+    private var callEndedAt = 0L
+
+    /** 지금 연결된 '내 귀에 대는' 출력 기기들 (유선·블루투스·USB 이어폰). 스피커뿐이면 빈 모음 */
+    private fun personalOutputs(c: Context): Set<String> = runCatching {
+        val am = c.getSystemService(android.media.AudioManager::class.java)
+        val types = setOf(
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+            26 /* BLE_HEADSET */, 27 /* BLE_SPEAKER */
+        )
+        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type in types }
+            .map { "${it.type}|${it.productName}|${it.address}" }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun checkCall() {
+        val c = app ?: return
+        val am = c.getSystemService(android.media.AudioManager::class.java) ?: return
+        val mode = am.mode
+        val inCall = mode == android.media.AudioManager.MODE_RINGTONE || mode == android.media.AudioManager.MODE_IN_CALL ||
+            mode == android.media.AudioManager.MODE_IN_COMMUNICATION || mode == 4 /* CALL_SCREENING */
+        val p = PlayerHolder.getInstance().playerOrNull
+        val now = System.currentTimeMillis()
+        if (p != null && p.isPlaying) lastPlayingAt = now
+        if (inCall) {
+            callEndedAt = 0L
+            if (!callPaused && p != null && !p.isStopped &&
+                (p.isPlaying || p.exoPlayer?.playWhenReady == true || now - lastPlayingAt < 1500)) {
+                callPaused = true
+                callDevices = personalOutputs(c)
+                runCatching { p.pause() }
+            }
+            return
+        }
+        if (!callPaused) return
+        if (callEndedAt == 0L) { callEndedAt = now; return }
+        // 통화가 끝나고 소리 길이 제자리로 돌아올 때까지 잠깐 기다림
+        if (now - callEndedAt < 1500) return
+        callPaused = false
+        callEndedAt = 0L
+        if (!resumeAfterOn(c) || p == null || p.isStopped || p.isPlaying) return
+        if (personalOutputs(c) != callDevices) return  // 이어폰을 빼거나 블루투스가 끊겼으면 멈춘 채로
+        runCatching { p.play() }
+    }
+
+    // ---- 쇼츠 ----
+    private var resumeAfterShorts = false
+
+    /** 쇼츠 탭이 재생을 시작하기 직전 (쇼츠가 소리를 가져가 듣던 게 멈춤) */
+    @JvmStatic
+    fun shortsTakingOver() {
+        val p = PlayerHolder.getInstance().playerOrNull
+        if (p != null && !p.isStopped && (p.isPlaying || p.exoPlayer?.playWhenReady == true)) resumeAfterShorts = true
+    }
+
+    /** 쇼츠 탭에서 다른 탭(음악·홈 등)으로 옴 → 듣던 것 이어서 */
+    @JvmStatic
+    fun shortsLeft(c: Context) {
+        if (!resumeAfterShorts) return
+        resumeAfterShorts = false
+        if (!resumeAfterOn(c)) return
+        main.postDelayed({
+            val p = PlayerHolder.getInstance().playerOrNull ?: return@postDelayed
+            if (!p.isStopped && !p.isPlaying) runCatching { p.play() }
+        }, 250)
+    }
+
     private fun loop() {
+        runCatching { checkCall() }
         val playing = runCatching { tick() }.getOrDefault(false)
         main.postDelayed({ loop() }, if (playing) 80L else 600L)
     }
@@ -58,6 +178,7 @@ object BtAudio {
         val p = PlayerHolder.getInstance().playerOrNull ?: return false
         val exo = p.exoPlayer ?: return false
         if (p.isMuted) return false
+        if (skipFading) return true
         val q = p.playQueue
         val dur = exo.duration.takeIf { it > 0 } ?: 0L
         val pos = exo.currentPosition
@@ -71,6 +192,11 @@ object BtAudio {
             val fin = ease(pos / FADE_IN_MS)
             val fout = if (hasNext && rep != com.google.android.exoplayer2.Player.REPEAT_MODE_ONE) ease((dur - pos) / FADE_OUT_MS) else 1f
             g = minOf(fin, fout)
+        }
+        // 직접 곡을 바꾼 직후: 새 곡 길이를 아직 몰라도 첫머리는 조용히 시작해 서서히 커짐
+        if (skipAt > 0) {
+            if (System.currentTimeMillis() - skipAt > 4000 || (p.isPlaying && pos >= FADE_IN_MS)) skipAt = 0
+            else if (q is MusicPlayQueue) g = minOf(g, if (p.isPlaying) ease(pos / FADE_IN_MS) else 0f)
         }
         // 수면 타이머
         if (sleepAt > 0) {

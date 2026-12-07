@@ -180,8 +180,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         }
         val change = Runnable {
             // 음악은 곡을 넘기면 늘 처음부터
-            q!!.offsetIndex(dir)
-            main.postDelayed({ tick() }, 30)
+            BtAudio.fadeThen { q!!.offsetIndex(dir); main.postDelayed({ tick() }, 30) }
         }
         pendingSkip = change
         card.animate().translationX(-dir * w).alpha(0f).setDuration(110)

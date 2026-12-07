@@ -380,7 +380,8 @@ class MusicNowPlaying private constructor(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     pullFrom = -1f
                     if (root.translationY > 0f) {
-                        if (root.translationY > dp(120)) close() else root.animate().translationY(0f).setDuration(160).start()
+                        // 조금만(80dp 또는 화면 1/8) 끌어내려도 닫힘
+                        if (root.translationY > minOf(dp(80), root.height / 8)) close() else root.animate().translationY(0f).setDuration(160).start()
                         true
                     } else false
                 }
@@ -497,8 +498,9 @@ class MusicNowPlaying private constructor(
                     val vel = vt?.xVelocity ?: 0f
                     vt?.recycle(); vt = null
                     // 빠르게 튕긴 것: 초당 2000dp 이상 + 100dp 이상 움직임 (살짝 스친 건 안 넘어감)
-                    val fling = abs(vel) > dp(2000) && abs(dx) > dp(100) && (vel < 0) == (dx < 0)
-                    val commit = horizontal && e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > maxOf(v.width * 0.35f, dp(120).toFloat()) || fling)
+                    // 살짝 스친 건 안 넘어가되, 너무 뻑뻑하지 않게 (예전 35%·초당 2000dp → 25%·1200dp)
+                    val fling = abs(vel) > dp(1200) && abs(dx) > dp(60) && (vel < 0) == (dx < 0)
+                    val commit = horizontal && e.actionMasked == MotionEvent.ACTION_UP && (abs(dx) > maxOf(v.width * 0.25f, dp(80).toFloat()) || fling)
                     val q = player()?.playQueue
                     val next = dx < 0
                     val target = q?.let { if (next) it.index + 1 else it.index - 1 }
@@ -794,7 +796,7 @@ class MusicNowPlaying private constructor(
                 MotionEvent.ACTION_DOWN -> { downY = e.rawY; true }
                 MotionEvent.ACTION_MOVE -> { s.translationY = (e.rawY - downY).coerceAtLeast(0f); true }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (s.translationY > dp(90)) closeSheet() else s.animate().translationY(0f).setDuration(150).start(); true
+                    if (s.translationY > dp(64)) closeSheet() else s.animate().translationY(0f).setDuration(150).start(); true
                 }
                 else -> true
             }
@@ -1028,7 +1030,7 @@ class MusicNowPlaying private constructor(
                         notifyItemChanged(p)
                     } else if (p == qq.index) {
                         player()?.playPause(); main.postDelayed({ notifyItemChanged(p) }, 250)
-                    } else qq.setIndex(p)
+                    } else BtAudio.fadeThen { qq.setIndex(p) }
                 }
             }
         }
@@ -1216,8 +1218,10 @@ class MusicNowPlaying private constructor(
         col.addView(BtUi.text(a, "가사 찾는 중…", 16f).apply { setTextColor(dim); setPadding(0, dp(30), 0, 0) })
         val app = a.applicationContext
         val durS = (player()?.exoPlayer?.duration ?: 0L).let { if (it > 0) it / 1000 else it.coerceAtLeast(0) }.takeIf { it > 0 } ?: it.duration
+        // 목록의 제목이 번역된 제목(영어 등)일 수 있어 실제 영상 제목도 함께 (일본 노래에 영어 가사가 붙던 것)
+        val realTitle = player()?.currentStreamInfo?.orElse(null)?.takeIf { YtApi.videoIdFromUrl(it.url) == vid }?.name
         Thread {
-            val l = BtLyrics.get(app, vid, it.title, it.uploader, durS)
+            val l = BtLyrics.get(app, vid, it.title, it.uploader, durS, realTitle)
             main.post {
                 if (videoId() != vid || lyricScroll !== sv) return@post
                 lyricFor = vid; lyric = l; lastLyricIdx = -1
@@ -1314,9 +1318,12 @@ class MusicNowPlaying private constructor(
         /** 지금 곡으로 믹스 시작 */
         @JvmStatic
         fun mixFromCurrent(a: Activity) {
-            val it = PlayerHolder.getInstance().playerOrNull?.playQueue?.item ?: return
+            val p = PlayerHolder.getInstance().playerOrNull
+            val it = p?.playQueue?.item ?: return
             val vid = YtApi.videoIdFromUrl(it.url) ?: return
-            BtMix.start(a, vid, it.title, it.uploader, it.thumbnails.lastOrNull()?.url)
+            // 듣던 곳에서 끊김 없이 이어서
+            val at = runCatching { p.exoPlayer?.currentPosition ?: 0L }.getOrDefault(0L)
+            BtMix.start(a, vid, it.title, it.uploader, it.thumbnails.lastOrNull()?.url, at)
         }
 
         /** 오프라인 저장 = 원래 있던 내려받기 창 ('오디오'를 먼저 골라 둠) */
