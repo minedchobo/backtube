@@ -444,6 +444,16 @@ public abstract class BaseListFragment<I, N> extends BaseStateFragment<I>
         public void onScrolledDown(final RecyclerView recyclerView) {
             onScrollToBottom();
         }
+
+        /** 귤튜브: 끝에 닿기 전에 미리 (태블릿 여러 칸이면 그만큼 더 일찍) — 끝이 금방 보이지 않게 */
+        @Override
+        protected int itemsAhead(final RecyclerView recyclerView) {
+            final RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+            if (lm instanceof androidx.recyclerview.widget.GridLayoutManager) {
+                return ((androidx.recyclerview.widget.GridLayoutManager) lm).getSpanCount() * 8;
+            }
+            return 10;
+        }
     }
 
     private void onStreamSelected(final StreamInfoItem selectedItem) {

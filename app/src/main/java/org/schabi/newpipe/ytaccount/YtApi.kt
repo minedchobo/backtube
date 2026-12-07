@@ -216,17 +216,36 @@ class YtApi(private var token: String) {
     }
 
     /** 이 중 유튜브가 '음악'(카테고리 10)으로 분류한 영상 id */
-    fun musicVideoIds(ids: List<String>): Set<String> {
+    /**
+     * 음악 분류(10)인 영상. songsOnly = 노래 한 곡 길이만 (믹스 시작 곡용):
+     * 쇼츠(75초 미만)·모음 영상(20분 이상)은 뺌 — 음악 분류 쇼츠가 '믹스'로 떴음.
+     */
+    fun musicVideoIds(ids: List<String>, songsOnly: Boolean = false): Set<String> {
         val out = HashSet<String>()
+        val part = if (songsOnly) "snippet,contentDetails" else "snippet"
+        val fields = if (songsOnly) "items(id,snippet/categoryId,snippet/title,contentDetails/duration)" else "items(id,snippet/categoryId)"
         ids.distinct().chunked(50).forEach { chunk ->
-            val json = call("GET", "videos?part=snippet&fields=items(id,snippet/categoryId)&id=" + enc(chunk.joinToString(",")))
+            val json = call("GET", "videos?part=$part&fields=$fields&id=" + enc(chunk.joinToString(",")))
             val items = json.optJSONArray("items") ?: return@forEach
             for (i in 0 until items.length()) {
                 val o = items.getJSONObject(i)
-                if (o.optJSONObject("snippet")?.optString("categoryId") == "10") out += o.getString("id")
+                if (o.optJSONObject("snippet")?.optString("categoryId") != "10") continue
+                if (songsOnly) {
+                    val sec = isoSeconds(o.optJSONObject("contentDetails")?.optString("duration"))
+                    if (sec in 0 until 75 || sec >= 20 * 60) continue
+                    if (o.optJSONObject("snippet")?.optString("title")?.contains("#shorts", true) == true) continue
+                }
+                out += o.getString("id")
             }
         }
         return out
+    }
+
+    /** "PT3M21S" → 201 (모르면 -1) */
+    private fun isoSeconds(d: String?): Int {
+        val m = Regex("""^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$""").find(d ?: return -1) ?: return -1
+        val (dd, h, mi, se) = m.destructured
+        return (dd.toIntOrNull() ?: 0) * 86400 + (h.toIntOrNull() ?: 0) * 3600 + (mi.toIntOrNull() ?: 0) * 60 + (se.toIntOrNull() ?: 0)
     }
 
     fun likedVideos(limit: Int = 1000): List<Video> {

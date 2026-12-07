@@ -32,10 +32,21 @@ public abstract class OnScrollBelowItemsListener extends RecyclerView.OnScrollLi
                 }
             }
 
-            if ((visibleItemCount + pastVisibleItems) >= totalItemCount) {
+            if ((visibleItemCount + pastVisibleItems + itemsAhead(recyclerView))
+                    >= totalItemCount) {
                 onScrolledDown(recyclerView);
             }
         }
+    }
+
+    /**
+     * 귤튜브: 끝에서 이만큼 남았을 때 미리 다음을 부름 (기본 0 = 끝에 닿아야).
+     *
+     * @param recyclerView the recycler view
+     * @return how many items before the end to start loading
+     */
+    protected int itemsAhead(final RecyclerView recyclerView) {
+        return 0;
     }
 
     /**

@@ -662,7 +662,7 @@ class MusicFragment : BaseFragment() {
         // 지금 화면에 그려 둔 선반 제목들 (새로 받은 것과 같으면 다시 그리지 않아 화면이 튀지 않게)
         var drawn: List<String>? = null
         if (persisted != null) {
-            val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) })
+            val clean = dedupeSongs(persisted.seeds.filterNot { isJunk(it) || it.title.contains("#shorts", true) })
             mixSeedCache = account to clean
             if (clean.isNotEmpty()) showMixCards(mixBox, clean)
             // 앱을 켜고 바로 와도 '~들었으니' 선반이 보이게: 오래된 저장본이라도 먼저 그림
@@ -703,10 +703,14 @@ class MusicFragment : BaseFragment() {
                 }.getOrDefault(emptyList())
                 (recent + liked + fromLists + watched).distinctBy { it.id }.take(200)
             }.orEmpty()
+            // 노래 길이인 음악 영상만 (쇼츠·모음 영상 빼고). 유튜브에 물어볼 수 없을 때만 제목으로 짐작
             val musicIds = api?.let { ytApi ->
-                runCatching { ytApi.musicVideoIds(candidates.map { it.id }) }.getOrDefault(emptySet())
-            }.orEmpty()
-            val seeds = candidates.filter { it.id in musicIds || BtMix.looksLikeMusic(it.title, it.channel) }
+                runCatching { ytApi.musicVideoIds(candidates.map { it.id }, songsOnly = true) }.getOrNull()
+            }
+            val seeds = candidates.filter { v ->
+                !v.title.contains("#shorts", true) &&
+                    (if (musicIds != null) v.id in musicIds else BtMix.looksLikeMusic(v.title, v.channel))
+            }
                 .distinctBy { (BtLyrics.cleanArtist(it.channel) ?: it.id).lowercase() }
                 // 같은 노래를 다른 채널이 올린 것(커버·가사 영상)도 한 번만 ('APT. 믹스'가 여러 개 뜨던 것)
                 .filterNot { isJunk(it) }

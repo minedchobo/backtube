@@ -88,8 +88,7 @@ class BtFeedFragment : Fragment() {
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0) return
-                val lm = r.layoutManager as? LinearLayoutManager ?: return
-                if (lm.findLastVisibleItemPosition() >= (r.adapter?.itemCount ?: 0) - 8) loadMore()
+                maybeLoadMore()
             }
         })
         ad.setOnStreamSelectedListener(object : OnClickGesture<StreamInfoItem> {
@@ -186,6 +185,19 @@ class BtFeedFragment : Fragment() {
     private var list: RecyclerView? = null
     private fun atTop() = list?.canScrollVertically(-1) != true
 
+    /**
+     * 끝에 닿기 한참 전부터 미리 더 받음. 예전엔 끝에서 8개 전이었는데, 태블릿은 한 줄에 3개라
+     * 3줄도 안 남았을 때 받기 시작해 금방 끝이 보였음 → 화면 줄 수로 넉넉히 (폰 15개·태블릿 10줄).
+     */
+    private fun maybeLoadMore() {
+        val r = list ?: return
+        val lm = r.layoutManager as? LinearLayoutManager ?: return
+        val span = (lm as? GridLayoutManager)?.spanCount ?: 1
+        val ahead = if (span > 1) span * 10 else 15
+        val last = lm.findLastVisibleItemPosition()
+        if (last >= 0 && last >= (r.adapter?.itemCount ?: 0) - ahead) loadMore()
+    }
+
     private var lastItems: List<InfoItem>? = null
     private var loadingMore = false
     private val usedSeeds = HashSet<String>()
@@ -201,21 +213,25 @@ class BtFeedFragment : Fragment() {
         val seeds = ArrayList<String>()
         if (kind == KIND_BASIC) seeds += recentUrls(app, 30)
         seeds += shown.filterIsInstance<StreamInfoItem>().map { it.url }
-        val pick = seeds.filter { usedSeeds.add(it) }.take(4)
+        val span = ((list?.layoutManager as? GridLayoutManager)?.spanCount ?: 1)
+        val pick = seeds.filter { usedSeeds.add(it) }.take(if (span > 1) 6 else 4)
         if (pick.isEmpty()) { loadingMore = false; return }
         Thread {
             val lists = pick.map { u -> pool.submit<List<StreamInfoItem>?> { runCatching { related(u) }.getOrNull() } }
                 .mapNotNull { runCatching { it.get(20, TimeUnit.SECONDS) }.getOrNull() }
                 .map { l -> l.filter { it.url !in shownUrls }.shuffled() }.filter { it.isNotEmpty() }
-            val more = interleave(lists, limit = 60)
+            val more = interleave(lists, limit = if (span > 1) 90 else 60)
             main.post {
                 loadingMore = false
                 val ad = adapter ?: return@post
                 val c = context ?: return@post
-                if (more.isEmpty()) return@post
+                // 못 받았으면(시작 영상이 막힘 등) 다른 시작 영상으로 바로 다시 — 예전엔 거기서 끝났음
+                if (more.isEmpty()) { list?.postDelayed({ maybeLoadMore() }, 500); return@post }
                 val visible = more.filter { it !is StreamInfoItem || !BtHide.isHidden(c, it) }
                 lastItems = shown + more
                 ad.addInfoItemList(visible)
+                // 아직도 끝이 가까우면(빨리 내리는 중) 한 번 더
+                list?.post { maybeLoadMore() }
             }
         }.start()
     }
@@ -239,6 +255,8 @@ class BtFeedFragment : Fragment() {
         items += wait
         ad.clearStreamItemList()
         ad.addInfoItemList(items)
+        // 첫 목록이 짧으면(태블릿은 몇 줄 안 됨) 내리기 전에 미리 더 받아 둠
+        list?.post { maybeLoadMore() }
         skel?.visibility = View.GONE
         msg?.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         if (items.isEmpty()) msg?.text = "보여 줄 영상이 없어요. 아래로 당겨 새로고침해 보세요."
