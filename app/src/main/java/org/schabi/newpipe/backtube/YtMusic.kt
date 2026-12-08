@@ -99,27 +99,156 @@ object YtMusic {
         "HU", "RO", "GR", "TR", "IL", "AE", "SA", "EG", "ZA", "NG", "KE", "BR", "MX", "AR", "CL", "CO", "PE", "UA"
     )
 
-    private fun ctx(c: Context) = JSONObject().put(
+    private fun ctx(c: Context, gl: String? = null) = JSONObject().put(
         "client",
         JSONObject()
             .put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
-            .put("hl", lang(c)).put("gl", country(c))
+            .put("hl", lang(c)).put("gl", gl ?: country(c))
     )
 
-    private fun post(c: Context, endpoint: String, body: JSONObject): JSONObject {
-        body.put("context", ctx(c))
-        val req = Request.Builder()
+    /**
+     * YouTube Music(Premium) 계정을 연결했으면([YtmAuth]) 그 계정으로 요청 → Premium 이면 한국에서도 유튜브 뮤직 홈·차트가 그대로 열림.
+     * 연결이 풀렸으면(쿠키 만료) 로그인 없이 다시 요청.
+     */
+    private fun post(c: Context, endpoint: String, body: JSONObject, gl: String? = null, anonymous: Boolean = false): JSONObject {
+        body.put("context", ctx(c, gl))
+        val auth = if (anonymous) null else YtmAuth.headers(c)
+        val b = Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
             .header("Accept-Language", lang(c) + "," + lang(c).substringBefore('-') + ";q=0.9")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
+        auth?.forEach { (k, v) -> b.header(k, v) }
+        val json = http.newCall(b.build()).execute().use {
+            if (auth != null && (it.code == 401 || it.code == 403)) null
+            else if (!it.isSuccessful) throw IllegalStateException("유튜브 뮤직 응답 오류 (${it.code})")
+            else JSONObject(it.body.string())
+        }
+        if (auth != null && (json == null || YtmAuth.loggedIn(json) == false)) {
+            YtmAuth.expire(c)
+            return post(c, endpoint, body, gl, anonymous = true)
+        }
+        return json!!
+    }
+
+    /** 연결한 계정으로 '유튜브 뮤직이 Premium 전용인 나라(대한민국)'의 홈이 열리는지 → Premium 여부 (모르면 null) */
+    fun probePremium(c: Context): Boolean? = runCatching {
+        if (YtmAuth.headers(c) == null) return null
+        val json = post(c, "browse", JSONObject().put("browseId", HOME), gl = "KR")
+        if (YtmAuth.loggedIn(json) != true) return null
+        unavailableMessage(json) == null
+    }.getOrNull()
+
+    private fun unavailableMessage(json: JSONObject): String? {
+        val m = findFirst(json, "messageRenderer") ?: return null
+        val text = runs(m.optJSONObject("text"))
+        return if (m.optJSONObject("icon")?.optString("iconType") == "MUSIC_UNAVAILABLE" || text.contains("Premium")) text else null
+    }
+
+    // ---------- Premium 없이: 유튜브 '음악' 채널 홈 (youtube.com — 어느 나라에서나 무료) ----------
+
+    /** 유튜브 공식 '음악' 채널 (youtube.com/music) */
+    private const val YT_MUSIC_CHANNEL = "UC-9-kyTW8ZkZNDHQJ6FgpwQ"
+
+    @Volatile private var ytHomeCache: Pair<Long, List<Section>>? = null
+
+    /**
+     * 유튜브 뮤직이 Premium 전용인 나라(대한민국 등)에서 Premium 이 없을 때 둘러보기·새 릴리스·차트 대신 보여 줄 칸들.
+     * 유튜브(youtube.com)의 '음악' 채널 홈: 오늘의 최고 인기곡 · 인기 차트 · 신규 및 인기 급상승 · 분위기별 재생목록…
+     * 재생목록은 유튜브 재생목록이라 Premium 없이 그대로 열리고 재생된다.
+     */
+    fun youtubeMusicHome(c: Context): List<Section> {
+        ytHomeCache?.let { (t, v) -> if (System.currentTimeMillis() - t < 30 * 60_000L && v.isNotEmpty()) return v }
+        val json = ytBrowse(c, YT_MUSIC_CHANNEL)
+        val out = ArrayList<Section>()
+        walk(json) { key, obj ->
+            if (key != "richShelfRenderer") return@walk false
+            val title = runs(obj.optJSONObject("title")).ifEmpty { obj.optJSONObject("title")?.optString("simpleText").orEmpty() }
+            val items = ArrayList<Item>()
+            val arr = obj.optJSONArray("contents")
+            for (i in 0 until (arr?.length() ?: 0)) {
+                val l = arr!!.optJSONObject(i)?.optJSONObject("richItemRenderer")?.optJSONObject("content")
+                    ?.optJSONObject("lockupViewModel") ?: continue
+                lockupItem(l)?.let { items += it }
+            }
+            if (title.isNotEmpty() && items.isNotEmpty()) out += Section(title, items)
+            true
+        }
+        ytHomeCache = System.currentTimeMillis() to out
+        return out
+    }
+
+    /**
+     * 유튜브(youtube.com) 재생목록의 곡들 (앞 100곡) → (제목, 곡).
+     * 유튜브 뮤직 재생목록(RDCLAK…)은 NewPipe 가 '믹스'로 보고 못 열고, 한국에선 유튜브 뮤직으로도 Premium 없이 안 열려서 이걸로 연다.
+     */
+    fun youtubePlaylist(c: Context, playlistId: String): Pair<String, List<Item>> {
+        val json = ytBrowse(c, "VL$playlistId")
+        val items = ArrayList<Item>()
+        walk(json.optJSONObject("contents")) { key, obj ->
+            if (key != "lockupViewModel") return@walk false
+            lockupItem(obj)?.takeIf { it.videoId != null }?.let { items += it.copy(kind = Kind.SONG) }
+            true
+        }
+        val title = json.optJSONObject("microformat")?.optJSONObject("microformatDataRenderer")?.optString("title").orEmpty()
+        return title to items.distinctBy { it.videoId }
+    }
+
+    private fun ytBrowse(c: Context, browseId: String): JSONObject {
+        val body = JSONObject().put("browseId", browseId).put(
+            "context",
+            JSONObject().put(
+                "client",
+                JSONObject().put("clientName", "WEB").put("clientVersion", "2.20251124.01.00").put("hl", lang(c)).put("gl", country(c))
+            )
+        )
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .header("Origin", "https://www.youtube.com")
+            .header("Accept-Language", lang(c) + "," + lang(c).substringBefore('-') + ";q=0.9")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         return http.newCall(req).execute().use {
-            if (!it.isSuccessful) throw IllegalStateException("유튜브 뮤직 응답 오류 (${it.code})")
+            if (!it.isSuccessful) throw IllegalStateException("유튜브 응답 오류 (${it.code})")
             JSONObject(it.body.string())
         }
+    }
+
+    private fun lockupItem(l: JSONObject): Item? {
+        val id = l.optString("contentId").ifEmpty { return null }
+        val meta = l.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+        val title = meta?.optJSONObject("title")?.optString("content").orEmpty().ifEmpty { return null }
+        var thumb: String? = null
+        var badge: String? = null
+        walk(l.optJSONObject("contentImage")) { key, obj ->
+            if (thumb == null && key == "image") {
+                val src = obj.optJSONArray("sources")
+                if (src != null && src.length() > 0) thumb = src.optJSONObject(src.length() - 1)?.optString("url")?.ifEmpty { null }
+            }
+            if (badge == null && key == "thumbnailBadgeViewModel") badge = obj.optString("text").ifEmpty { null }
+            false
+        }
+        val firstPart = meta?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")
+            ?.optJSONObject(0)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content")
+        return when (l.optString("contentType")) {
+            "LOCKUP_CONTENT_TYPE_VIDEO" -> Item(title, firstPart.orEmpty(), thumb, id, null, null, Kind.VIDEO)
+            "LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_STATION", "LOCKUP_CONTENT_TYPE_ALBUM" ->
+                Item(title, listOfNotNull(badge, firstPart).joinToString(" · "), thumb, null, id, null, Kind.PLAYLIST)
+            else -> null
+        }
+    }
+
+    /** 새 릴리스·차트 화면에 맞는 칸만 (못 고르면 전부) */
+    private fun fallbackFor(browseId: String, all: List<Section>): List<Section> {
+        val re = when (browseId) {
+            NEW_RELEASES -> Regex("(?i)신규|새|최신|급상승|new|latest|rising|新")
+            CHARTS -> Regex("(?i)차트|인기|순위|top|chart|hit|ランキング|チャート|排行")
+            else -> return all
+        }
+        return all.filter { re.containsMatchIn(it.title) }.ifEmpty { all }
     }
 
     /** 백그라운드 스레드에서 호출. */
@@ -128,12 +257,13 @@ object YtMusic {
         // 차트는 유튜브 뮤직 자체에 '나라 고르기'가 있음 → 고른 나라의 차트를 그대로 요청
         if (browseId == CHARTS) body.put("formData", JSONObject().put("selectedValues", JSONArray().put(country(c))))
         val json = post(c, "browse", body)
-        // 'Premium 전용' 같은 안내
-        findFirst(json, "messageRenderer")?.let { m ->
-            val text = runs(m.optJSONObject("text"))
-            if (m.optJSONObject("icon")?.optString("iconType") == "MUSIC_UNAVAILABLE" || text.contains("Premium")) {
-                return Result.Unavailable(text)
+        // 'Premium 전용' (대한민국 등): Premium 없이도 똑같이 쓰게 유튜브 '음악' 채널의 인기곡·차트·재생목록으로 채움
+        unavailableMessage(json)?.let { text ->
+            if (browseId == HOME || browseId == NEW_RELEASES || browseId == CHARTS) {
+                val alt = runCatching { fallbackFor(browseId, youtubeMusicHome(c)) }.getOrDefault(emptyList())
+                if (alt.isNotEmpty()) return Result.Ok(alt)
             }
+            return Result.Unavailable(text)
         }
         return Result.Ok(sections(json, skipTracks = false))
     }

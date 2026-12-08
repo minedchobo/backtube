@@ -337,13 +337,19 @@ class YtmUi(
         Toast.makeText(c, "'$title' 불러오는 중…", Toast.LENGTH_SHORT).show()
         Thread {
             val r = runCatching {
-                val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(
-                    org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId),
-                    "https://www.youtube.com/playlist?list=$playlistId"
-                )
-                info.relatedItems.mapNotNull { s ->
-                    val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1) ?: return@mapNotNull null
-                    YtApi.Video(id, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
+                // 유튜브 뮤직 재생목록(RDCLAK…)은 NewPipe 가 믹스로 보고 못 염 → 유튜브 재생목록 페이지에서 곡을 받음
+                val viaNewPipe = if (playlistId.startsWith("RDCLAK")) emptyList() else runCatching {
+                    val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(
+                        org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId),
+                        "https://www.youtube.com/playlist?list=$playlistId"
+                    )
+                    info.relatedItems.mapNotNull { s ->
+                        val id = Regex("[?&]v=([\\w-]{11})").find(s.url)?.groupValues?.get(1) ?: return@mapNotNull null
+                        YtApi.Video(id, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
+                    }
+                }.getOrDefault(emptyList())
+                viaNewPipe.ifEmpty {
+                    YtMusic.youtubePlaylist(c, playlistId).second.map { YtApi.Video(it.videoId!!, it.title, it.subtitle.ifBlank { null }, it.thumb) }
                 }
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {

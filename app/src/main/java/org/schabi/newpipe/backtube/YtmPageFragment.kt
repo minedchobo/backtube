@@ -101,13 +101,9 @@ class YtmPageFragment : BaseFragment() {
                 val p = YtMusic.page(app, id)
                 // 유튜브 뮤직이 곡 목록을 안 줄 때가 있음(일부 재생목록) → 유튜브 재생목록에서 곡을 받아 채움
                 if (!p.header.isArtist && p.tracks.isEmpty() && id.startsWith("VL")) {
-                    val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(
-                        org.schabi.newpipe.extractor.NewPipe.getService(0), "https://www.youtube.com/playlist?list=" + id.removePrefix("VL"))
-                    val tr = info.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>().mapNotNull { s ->
-                        val vid = org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(s.url) ?: return@mapNotNull null
-                        YtMusic.Item(s.name, s.uploaderName ?: "", s.thumbnails.lastOrNull()?.url, vid, null, null, YtMusic.Kind.SONG)
-                    }
-                    p.copy(header = p.header.copy(thumb = p.header.thumb ?: tr.firstOrNull()?.thumb,
+                    // (한국 등 Premium 전용 지역에선 유튜브 뮤직이 재생목록도 안 줌) → 유튜브 재생목록 페이지에서
+                    val (name, tr) = YtMusic.youtubePlaylist(app, id.removePrefix("VL"))
+                    p.copy(header = p.header.copy(title = p.header.title.ifBlank { name }, thumb = p.header.thumb ?: tr.firstOrNull()?.thumb,
                         subtitle = p.header.subtitle.ifBlank { "${tr.size}곡" }), tracks = tr)
                 } else p
             }

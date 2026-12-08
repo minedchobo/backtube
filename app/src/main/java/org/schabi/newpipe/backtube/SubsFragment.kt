@@ -203,6 +203,8 @@ class SubsFragment : BaseFragment() {
                 importing = false
                 if (!isAdded || view == null) return@post
                 val n = added.getOrNull() ?: -1
+                // 여러 계정의 구독이 섞여 있으면 한 번 물어봄
+                if (added.isSuccess) activity?.let { SubsCleanup.check(it, auto = true) }
                 if (n > 0) {
                     (childFragmentManager.findFragmentById(feedId) as? FeedFragment)?.reloadContent()
                     if (!quiet || subCount <= 0) android.widget.Toast.makeText(app, "구독 채널 ${n}개를 가져왔어요", android.widget.Toast.LENGTH_SHORT).show()

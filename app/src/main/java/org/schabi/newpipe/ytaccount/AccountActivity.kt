@@ -36,6 +36,7 @@ class AccountActivity : AppCompatActivity() {
     private lateinit var quickBtn: TextView
     private lateinit var accountRows: LinearLayout
     private var busy = false
+    private var ytmRow: View? = null
 
     private val authLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -144,6 +145,11 @@ class AccountActivity : AppCompatActivity() {
                 if (!busy) importSubs()
             }
         )
+        accountRows.addView(
+            BtUi.navRow(c, R.drawable.ic_people, "구독 목록 정리", "다른 계정에서 들어온 구독 빼기") {
+                if (!busy) org.schabi.newpipe.backtube.SubsCleanup.check(this, auto = false)
+            }
+        )
         accountRows.addView(BtUi.section(c, "계정"))
         accountRows.addView(
             BtUi.navRow(c, R.drawable.ic_person, "다른 채널로 바꾸기", "구글 계정 하나에 채널이 여러 개일 때") {
@@ -156,11 +162,15 @@ class AccountActivity : AppCompatActivity() {
             }
         )
         root.addView(accountRows)
+        // YouTube Music(Premium) 연결은 유튜브 로그인과 따로 (로그인 안 해도 보임)
+        root.addView(BtUi.section(c, "유튜브 뮤직"))
+        ytmRow = buildYtmRow().also { root.addView(it) }
 
         root.addView(
             BtUi.text(
                 c,
-                "· 로그인하면 유튜브 구독 채널이 '구독' 탭에 들어와요.\n" +
+                "· 로그인하면 그 계정의 구독 채널이 '구독' 탭에 들어와요. 다른 계정으로 바꾸면 구독 목록도 그 계정 것으로 바뀌어요.\n" +
+                    "· YouTube Premium이 없어도 귤튜브 기능은 모두 똑같이 쓸 수 있어요. Premium이 있으면 위의 'Premium 계정 연결'로 유튜브 뮤직을 더 좋게 쓸 수 있어요.\n" +
                     "· 앱에서 구독·구독 취소하면 유튜브 계정에도 똑같이 반영돼요.\n" +
                     "· 유튜브 홈 추천과 시청 기록은 유튜브가 다른 앱에 주지 않아 가져올 수 없어요.\n" +
                     "· 학교·회사 계정이나 보호자가 관리하는 계정은 구글이 막을 수 있어요. 개인 Gmail 계정으로 해 보세요.",
@@ -199,12 +209,26 @@ class AccountActivity : AppCompatActivity() {
         } else {
             "로그인하면 내 구독·좋아요·재생목록을 볼 수 있어요"
         }
+        ytmRow?.let { old ->
+            val parent = old.parent as? android.view.ViewGroup ?: return@let
+            val i = parent.indexOfChild(old)
+            val n = buildYtmRow()
+            parent.removeViewAt(i)
+            parent.addView(n, i)
+            ytmRow = n
+        }
         loginBtn.visibility = if (loggedIn) View.GONE else View.VISIBLE
         quickBtn.visibility = loginBtn.visibility
         accountRows.visibility = if (loggedIn) View.VISIBLE else View.GONE
         progress.visibility = if (busy) View.VISIBLE else View.GONE
         accountRows.alpha = if (busy) 0.5f else 1f
     }
+
+    /** YouTube Music(Premium) 연결 줄: 상태를 부제목으로 */
+    private fun buildYtmRow(): View = BtUi.navRow(
+        this, R.drawable.ic_music_note, "Premium 계정 연결",
+        org.schabi.newpipe.backtube.YtmAuth.summary(this)
+    ) { if (!busy) org.schabi.newpipe.backtube.YtmLoginActivity.open(this) }
 
     private fun setBusy(b: Boolean, message: String? = null) {
         busy = b
@@ -313,6 +337,8 @@ class AccountActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 유튜브에서 채널을 새로 만들었으면 바로 반영
+        if (!busy) YtAccount.refreshChannel(this, force = true) { if (!isDestroyed && !busy) refresh() }
         // 로그인 탭을 그냥 닫고 돌아온 경우 '여는 중' 상태 풀기
         if (busy && !finishing) {
             window.decorView.postDelayed({ if (busy && !finishing) setBusy(false, "로그인을 끝내지 않았어요.") }, 1500)
@@ -389,6 +415,8 @@ class AccountActivity : AppCompatActivity() {
                 YtAccount.saveLogin(applicationContext, title, pic)
                 YtAccount.saveChannelId(applicationContext, api.lastChannelId)
                 YtAccount.saveChannelCountry(applicationContext, api.lastChannelCountry)
+                // 다른 계정으로 바뀌었으면 구독 목록도 그 계정 것으로 (계정끼리 섞이지 않게)
+                val switched = AccountSubs.switchToCurrent(applicationContext)
                 val added = YtAccount.importSubscriptions(applicationContext, api)
                 org.schabi.newpipe.backtube.DriveMusicSync.sync(applicationContext) {
                     val app = applicationContext
@@ -403,7 +431,13 @@ class AccountActivity : AppCompatActivity() {
                     if (message != null) Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                     if (!isDestroyed) refreshDriveRow()
                 }
-                runOnUiThread { setBusy(false, "로그인했어요. 구독 채널 ${added}개를 가져왔어요.") }
+                runOnUiThread {
+                    setBusy(
+                        false,
+                        if (switched) "로그인했어요. 구독 목록을 이 계정 것으로 바꿨어요. (유튜브에서 ${added}개)"
+                        else "로그인했어요. 구독 채널 ${added}개를 가져왔어요."
+                    )
+                }
             } catch (e: Exception) {
                 runOnUiThread { setBusy(false, errorText(e)) }
             }
@@ -463,7 +497,7 @@ class AccountActivity : AppCompatActivity() {
         Thread { runCatching { WebLogin.revokeAndClear(app) } }.start()
         WebLogin.clearDrive(app)
         YtAccount.logout(this)
-        Toast.makeText(this, "로그아웃했어요. 앱 구독 목록은 그대로 남아요.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "로그아웃했어요. 앱 구독 목록은 그대로 남아요. 다른 계정으로 로그인하면 그 계정 목록으로 바뀌어요.", Toast.LENGTH_LONG).show()
         refresh()
     }
 

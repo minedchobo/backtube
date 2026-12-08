@@ -110,6 +110,10 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".backtube.ChannelListActivity" android:exported="false" />
         <activity
+            android:name=".backtube.YtmLoginActivity"
+            android:exported="false"
+            android:label="YouTube Music 연결" />
+        <activity
             android:name=".ytaccount.OAuthRedirectActivity"
             android:exported="true"
             android:excludeFromRecents="true"

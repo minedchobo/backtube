@@ -36,6 +36,42 @@ object YtAccount {
     /** 유튜브 채널이 없는 구글 계정 (재생목록·좋아요는 이 기기에 저장) */
     fun noChannel(c: Context) = isLoggedIn(c) && channelTitle(c) == YtApi.NO_CHANNEL_TITLE
 
+    @Volatile private var checkingChannel = false
+
+    /**
+     * 채널 이름·사진·채널 유무를 다시 확인 (로그인 때 한 번만 읽어서, 유튜브에서 채널을 새로 만들어도 '(채널 없음)'이 남았음).
+     * 채널 없는 계정은 30초, 그 밖엔 6시간에 한 번. 바뀌었으면 [onChanged] (메인 스레드).
+     */
+    fun refreshChannel(c: Context, force: Boolean = false, onChanged: (() -> Unit)? = null) {
+        val app = c.applicationContext
+        if (!isLoggedIn(app) || checkingChannel) return
+        val p = prefs(app)
+        val gap = if (noChannel(app)) 30_000L else 6 * 3600_000L
+        if (!force && System.currentTimeMillis() - p.getLong("channel_checked", 0) < gap) return
+        checkingChannel = true
+        Thread {
+            try {
+                val api = YtApi(tokenBlocking(app) ?: return@Thread)
+                val (title, pic) = api.myChannel()
+                p.edit().putLong("channel_checked", System.currentTimeMillis()).apply()
+                if (title != channelTitle(app) || pic != channelAvatar(app) || api.lastChannelId != channelId(app)) {
+                    val oldKey = AccountSubs.ownerKey(app)
+                    saveLogin(app, title, pic)
+                    saveChannelId(app, api.lastChannelId)
+                    saveChannelCountry(app, api.lastChannelCountry)
+                    // 같은 구글 계정 그대로 (채널만 새로 생김) → 구독 목록은 그대로 이 계정 것
+                    AccountSubs.renameOwner(app, oldKey, AccountSubs.ownerKey(app))
+                    Log.i(TAG, "channel info changed")
+                    Handler(Looper.getMainLooper()).post { onChanged?.invoke() }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "refreshChannel", e)
+            } finally {
+                checkingChannel = false
+            }
+        }.start()
+    }
+
     fun channelId(c: Context): String? = prefs(c).getString("channel_id", null)
     fun saveChannelId(c: Context, id: String?) = prefs(c).edit().putString("channel_id", id).apply()
     fun channelCountry(c: Context): String? = prefs(c).getString("channel_country", null)

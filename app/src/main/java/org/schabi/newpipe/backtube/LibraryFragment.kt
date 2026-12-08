@@ -133,6 +133,8 @@ class LibraryFragment : BaseFragment() {
         }
         loadRecent()
         loadPlaylists(loggedIn)
+        // 유튜브에서 채널을 새로 만들었으면 바로 반영 (채널 이름·사진, '이 기기에 저장' 안내)
+        if (loggedIn) YtAccount.refreshChannel(c) { if (isAdded && view != null) { shownPlaylistsFor = null; onResume() } }
     }
 
     private fun needLogin(action: () -> Unit) {
