@@ -621,7 +621,11 @@ class FeedFragment : BaseStateFragment<FeedState>() {
                                     errors.subList(i + 1, errors.size)
                                 )
                             },
-                            { throwable -> Log.e(TAG, "Unable to process", throwable) }
+                            { throwable ->
+                                // 그 사이 구독에서 빠진 채널이면 나머지 오류만 계속 처리
+                                Log.e(TAG, "Unable to process", throwable)
+                                handleItemsErrors(errors.subList(i + 1, errors.size))
+                            }
                         )
                 )
                 // this will be called on the remaining errors by handleFeedNotAvailable()

@@ -80,6 +80,10 @@ abstract class SubscriptionDAO : BasicDAO<SubscriptionEntity> {
     @Query("SELECT * FROM subscriptions WHERE uid = :subscriptionId")
     abstract fun getSubscription(subscriptionId: Long): SubscriptionEntity
 
+    /** 귤튜브: 없으면 null (피드를 받는 도중 구독에서 빠진 채널) */
+    @Query("SELECT * FROM subscriptions WHERE uid = :subscriptionId")
+    abstract fun getSubscriptionOrNull(subscriptionId: Long): SubscriptionEntity?
+
     @Query("DELETE FROM subscriptions")
     abstract override fun deleteAll(): Int
 

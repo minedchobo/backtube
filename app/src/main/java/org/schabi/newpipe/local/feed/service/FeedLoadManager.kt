@@ -311,6 +311,11 @@ class FeedLoadManager(private val context: Context) {
                         when {
                             notification.isOnNext -> {
                                 val info = notification.value!!
+                                // 귤튜브: 받는 도중 구독에서 빠진 채널(계정 바꿈·구독 정리·구독 취소)은 건너뜀
+                                // (예전엔 'The query result was empty' 오류로 피드 받기가 통째로 멈췄음)
+                                if (subscriptionManager.subscriptionTable().getSubscriptionOrNull(info.uid) == null) {
+                                    continue
+                                }
 
                                 notification.value!!.newStreams = filterNewStreams(info.streams)
 
