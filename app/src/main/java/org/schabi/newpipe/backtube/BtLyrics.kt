@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
  * 귤튜브 가사.
  *  1) LRCLIB(lrclib.net, 무료 공개 가사 모음) — 시간이 붙은 가사면 지금 부르는 줄을 따라감
  *  2) 유튜브 뮤직이 가진 가사 (시간 없음)
+ *  3) 영상 설명란에 적힌 가사 — 지금 영상, 없으면 같은 곡 영상(공식 채널 먼저). 새 곡·인디 곡은 1)·2)에 없고 여기만 있는 경우가 많음
  * 뮤직비디오 제목은 「곡명」, (Official MV) 같은 걸 떼어 내고 찾음.
  */
 object BtLyrics {
@@ -44,13 +45,25 @@ object BtLyrics {
         val meta = listOfNotNull(title, artist, realTitle).joinToString(" ")
         val titles = listOfNotNull(realTitle?.takeIf { it.isNotBlank() }, title).distinct()
         var r: Lyrics? = null
-        for (t in titles) {
+        // 보통 곡: 예전 방식 그대로 먼저 (채널 이름 = 가수)
+        val parsed = titles.map { parseSong(it, artist) }
+        for ((k, t) in titles.withIndex()) {
+            if (parsed[k].cover) continue
             r = runCatching { lrclib(t, artist, durationSec, meta) }.getOrNull()
+            if (r != null) break
+        }
+        // 제목에서 푼 곡 이름 후보들 (커버·AI 커버·가사 영상 → 원곡 이름·원곡 가수, 커버면 길이 차이 크게 안 따짐)
+        val main = parsed.firstOrNull { it.cover } ?: parsed.first()
+        if (r == null) for (sg in main.songs.take(3)) {
+            val a = main.artist
+            if (a != null && norm(a) != norm(sg)) r = runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, needTrack = true) }.getOrNull()
+            if (r == null) r = runCatching { lrclibQuery(sg, null, durationSec, !main.cover, meta) }.getOrNull()
             if (r != null) break
         }
         if (r == null) r = runCatching { YtMusic.lyrics(c, videoId) }.getOrNull()
             ?.takeIf { scriptOk(meta, it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
+        if (r == null) r = runCatching { fromDescriptions(c, videoId, main, meta) }.getOrNull()
         if (r != null) { cache[videoId] = r; misses.remove(videoId) } else misses[videoId] = System.currentTimeMillis()
         return r
     }
@@ -134,9 +147,181 @@ object BtLyrics {
             ?: lrclibQuery(cleanTitle(rawTitle), null, durationSec, true, meta)
     }
 
+    // ---------- 영상 설명란 가사 ----------
+
+    /** '[Lyrics]', '📝 가사 (Lyrics)', '- 가사 -', 'Lyrics / 가사' 같은 머리줄 */
+    private val markStripRx = Regex("""[\s\[\]【】()（）<>〈〉《》\-=*♪♬:：|/·~️]""")
+    private val markWordRx = Regex("""(?i)^(?:lyrics?|가사|歌詞|노랫말)+$""")
+    private fun isMark(l: String): Boolean {
+        val src = markStripRx.replace(l, "")
+        val t = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            val cp = src.codePointAt(i)
+            if (cp < 0x1F000 && cp !in 0x2600..0x27BF) t.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        return markWordRx.matches(t)
+    }
+    private val otherRx = Regex("""(?i)^[\s\[【(<]*(?:english|translation|romani[sz]ation|romaji|해석|번역|발음|credits?|크레딧|info|정보)[\s\]】)>:：]*$""")
+    private val stopRx = Regex("""(?i)https?://|www\.|^\s*#|^\s*@\w|©|℗|copyright|instagram|twitter|tiktok|facebook|구독(?:과|하고|\s*부탁|\s*해\s*주)|좋아요(?:와|\s*부탁|\s*눌러)|알림 ?설정|문의|contact|stream(?:ing)? (?:on|now|link)|listen on|follow (?:me |us )?on|^\s*[─━=_~\-–—·•*]{3,}\s*$""")
+    private val creditRx = Regex("""(?i)^\s*(?:작사|작곡|편곡|노래|보컬|가수|vocal|lyrics? by|written by|composed|composer|arrang|produc|prod\.?|mix|master|music|song|artist|title|feat|released?|발매|기획|제작|영상|mv|director|illust|📀|💿)\s*[:：|by]""")
+    private val parenLineRx = Regex("""^[(\[].{0,40}[)\]]$""")
+    private val proseEndRx = Regex("""(?:[^.]\.|。)$""")
+
+    /** 이모지로 시작하는 줄 (설명란에서 '🎧 다른 노래도…' 같은 머리줄) */
+    private fun emojiStart(s: String): Boolean {
+        if (s.isEmpty()) return false
+        val cp = s.codePointAt(0)
+        return cp >= 0x1F000 || cp in 0x2600..0x27BF
+    }
+
+    /** 설명란 글 → 가사 (못 찾으면 null). 웹 귤튜브 server/yt.js descLyrics 와 같은 규칙 */
+    fun descriptionLyrics(desc: String, song: String): String? {
+        val lines = desc.replace("\r", "").split('\n')
+        fun lyricLike(s: String): Boolean {
+            if (parenLineRx.matches(s)) return true
+            return s.isNotEmpty() && s.length <= 70 && !stopRx.containsMatchIn(s) && !creditRx.containsMatchIn(s) && !proseEndRx.containsMatchIn(s)
+        }
+        fun take(from: Int): List<String> {
+            val out = ArrayList<String>()
+            var blanks = 0
+            for (i in from until lines.size) {
+                val s = lines[i].trim()
+                if (s.isEmpty()) { if (out.isNotEmpty() && ++blanks >= 3) break; if (out.isNotEmpty()) out += ""; continue }
+                blanks = 0
+                if (otherRx.matches(s) || (isMark(s) && out.isNotEmpty())) break
+                if (out.isEmpty() && creditRx.containsMatchIn(s)) continue
+                if (stopRx.containsMatchIn(s) || creditRx.containsMatchIn(s) || s.length > 90 || (emojiStart(s) && out.count { it.isNotEmpty() } >= 4)) {
+                    if (out.count { it.isNotEmpty() } >= 4) break
+                    out.clear(); continue
+                }
+                out += s
+            }
+            while (out.isNotEmpty() && out.last().isEmpty()) out.removeAt(out.size - 1)
+            return out
+        }
+        var best: List<String> = emptyList()
+        val mark = lines.indexOfFirst { isMark(it.trim()) }
+        if (mark >= 0) best = take(mark + 1)
+        if (best.count { it.isNotEmpty() } < 6) {
+            // 표시가 없으면: 짧은 줄이 길게 이어진 덩어리 중 곡 이름이 들어간 것
+            val nt = norm(song)
+            var run = ArrayList<String>()
+            var blanks = 0
+            fun consider() {
+                val body = run.filter { it.isNotEmpty() }
+                if (body.size >= 12 && body.size > best.count { it.isNotEmpty() } && (nt.length < 2 || norm(body.joinToString("")).contains(nt))) best = run.toList()
+            }
+            for (l in lines) {
+                val s = l.trim()
+                if (s.isEmpty()) {
+                    if (run.isNotEmpty() && ++blanks < 2) run += "" else { consider(); run = ArrayList(); blanks = 0 }
+                    continue
+                }
+                blanks = 0
+                if (lyricLike(s)) run += s else { consider(); run = ArrayList() }
+            }
+            consider()
+            best = best.dropLastWhile { it.isEmpty() }
+        }
+        val body = best.filter { it.isNotEmpty() }
+        if (body.size < 6 || body.sumOf { it.length } / body.size > 45) return null
+        return best.joinToString("\n")
+    }
+
+    class Parsed(val songs: List<String>, val artist: String?, val cover: Boolean)
+
+    private val origRx = Regex("""(?i)(?:원곡|original(?:ly)?(?:\s*(?:by|song|artist))?|orig\.?|本家|原曲)\s*[:：]?\s*([^)）\]】|｜]+)""")
+    private val coverWordRx = Regex("""(?i)cover|커버|歌ってみた|弾き語り|\bai\b|불러\s*봤|부름""")
+    private val bracketRx = Regex("""[(\[【（][^)\]】）]*[)\]】）]""")
+    private val junkRx = Regex("""(?i)official|music video|lyric video|lyrics?|\bmv\b|\bm/v\b|\bcover\b|歌ってみた|full ver\.?|audio|가사|커버|\bai\b|\blv\b""")
+    private val quoteRx = Regex("""['‘’"“”]""")
+    private val kpopRx = Regex("""^\s*(?:\[[^\]]*]\s*)?([^'‘’"“”]+?)\s*['‘"“]([^'’"”]+)['’"”]""")
+
+    /**
+     * 영상 제목 → 곡 이름 후보들 + (원곡) 가수. 웹 귤튜브 server/yt.js parseSong 과 같은 규칙.
+     *  '임재범 - 꿈꾸던 어른이 되었나요 (원곡 머무르) | AI Cover' → [꿈꾸던 어른이 되었나요, 임재범], 머무르
+     *  '[LV] 꿈꾸던 어른이 되었나요? - 머무르 (여자 버전 Cover) | Cover by GEENY' → [꿈꾸던 어른이 되었나요?, 머무르], 머무르
+     *  '꿈꾸던 이적이 되었나요 (원곡: 머무르-꿈꾸던 어른이 되었나요)' → [꿈꾸던 어른이 되었나요, …], 머무르
+     */
+    fun parseSong(title: String, uploader: String?): Parsed {
+        var origArtist: String? = null
+        var origSong: String? = null
+        origRx.find(title)?.let { m ->
+            val o = m.groupValues[1].trim()
+            val d = Regex("""^(.+?)\s*[-–]\s*(.+)$""").find(o)
+            if (d != null) { origArtist = d.groupValues[1].trim(); origSong = d.groupValues[2].replace(quoteRx, "").trim() }
+            else origArtist = o.replace(Regex("""\s*(?:님|의)$"""), "").trim().ifEmpty { null }
+        }
+        val cover = origRx.containsMatchIn(title) || coverWordRx.containsMatchIn(title)
+        val songs = ArrayList<String>()
+        coverParts(title)?.let { (song, a) ->
+            if (!Regex("""\s[-–]\s""").containsMatchIn(song)) songs += song
+            if (a != null && origArtist == null) origArtist = a
+        }
+        val head = title.split(" | ", "｜").first()
+        Regex("「([^」]+)」|『([^』]+)』").find(head)?.let { songs += (it.groupValues[1].ifEmpty { it.groupValues[2] }).trim() }
+        var kArtist: String? = null
+        kpopRx.find(head)?.let { m ->
+            if (!Regex("""[-–]\s*$""").containsMatchIn(m.groupValues[1])) {
+                songs += m.groupValues[2].trim()
+                kArtist = m.groupValues[1].replace(Regex("""[(\[（][^)\]）]*[)\]）]"""), "").trim().ifEmpty { null }
+            }
+        }
+        val s = head.replace(bracketRx, " ").replace(junkRx, " ").replace(quoteRx, " ").replace(Regex("\\s+"), " ").trim()
+        var parts: MutableList<String>? = null   // [곡, 가수]
+        if (s.contains(" / ") || s.contains("／")) {
+            val p = s.split(" / ", "／"); parts = mutableListOf(p[0].trim(), p.getOrElse(1) { "" }.trim())
+        } else {
+            val d = Regex("""^(.+?)\s+[-–]\s+(.+)$""").find(s) ?: Regex("""^(\S+)\s*_\s*(.+)$""").find(s)
+            if (d != null) parts = mutableListOf(d.groupValues[2].trim(), d.groupValues[1].trim())
+        }
+        var artist: String? = null
+        if (parts != null && parts[0].isNotEmpty() && parts[1].isNotEmpty()) {
+            val known = listOfNotNull(origArtist, cleanArtist(uploader)).map { norm(it) }.filter { it.length >= 2 }
+            fun hit(x: String) = norm(x).let { n -> known.any { n.contains(it) || it.contains(n) } }
+            // 곡 자리에 아는 가수가 있거나, 커버 제목('곡 - 원곡 가수')에서 곡 자리가 훨씬 짧으면 바꿈
+            if ((hit(parts[0]) && !hit(parts[1])) || (cover && !hit(parts[1]) && parts[0].length * 2 <= parts[1].length)) parts.reverse()
+            songs += parts[0]; songs += parts[1]
+            artist = parts[1]
+        } else if (s.isNotEmpty()) songs += s
+        origSong?.let { songs.add(0, it) }
+        Regex("""【\s*([^】]+?)\s*】""").find(title)?.groupValues?.get(1)
+            ?.takeIf { !Regex("""(?i)^(?:mv|m/v|lyrics?|가사|official|lv|ai|cover|커버|playlist|1\s*시간)""").containsMatchIn(it) }
+            ?.let { songs += it.trim() }
+        val seen = HashSet<String>()
+        val uniq = songs.map { it.trim() }.filter { val k = norm(it); k.isNotEmpty() && seen.add(k) }
+        return Parsed(uniq, origArtist ?: artist ?: kArtist ?: if (cover) null else cleanArtist(uploader), cover)
+    }
+
+    private val skipVideoRx = Regex("""(?i)1\s*시간|반복|1\s*hour|loop|playlist|모음|연주|inst|가사\s*없는""")
+
+    private fun fromDescriptions(c: Context, videoId: String, p: Parsed, meta: String): Lyrics? {
+        fun fromVideo(id: String, song: String): Lyrics? {
+            val d = YtMusic.videoDescription(c, id) ?: return null
+            val t = descriptionLyrics(d, song)?.takeIf { scriptOk(meta, it) } ?: return null
+            return Lyrics(t.lines().map { Line(-1, it) }, false, "영상 설명")
+        }
+        // 1) 지금 트는 영상  2) '가수 곡' 으로 찾은 영상들 (곡 이름이 제목에 있는 것만, 가수 채널·커버 아닌 것 먼저)
+        fromVideo(videoId, p.songs.firstOrNull().orEmpty())?.let { return it }
+        val na = p.artist?.let { norm(it) }.orEmpty()
+        val tried = hashSetOf(videoId)
+        for (song in p.songs.take(2)) {
+            val ns = norm(song)
+            if (ns.length < 2 || (na.isNotEmpty() && ns == na)) continue
+            val cands = runCatching { YtMusic.searchVideos(c, listOfNotNull(p.artist, song).joinToString(" ")) }.getOrNull().orEmpty()
+                .filter { it.id !in tried && norm(it.title).contains(ns) && !skipVideoRx.containsMatchIn(it.title) }
+                .sortedByDescending { (if (na.isNotEmpty() && norm(it.channel).contains(na)) 2 else 0) + (if (coverWordRx.containsMatchIn(it.title)) 0 else 1) }
+                .take(4)
+            for (v in cands) { tried += v.id; fromVideo(v.id, song)?.let { return it } }
+        }
+        return null
+    }
+
     private fun norm(s: String) = s.lowercase().replace(Regex("[\\s\\p{Punct}「」『』（）・]"), "")
 
-    private fun lrclibQuery(title: String, artist: String?, durationSec: Long, strictLength: Boolean, meta: String): Lyrics? {
+    private fun lrclibQuery(title: String, artist: String?, durationSec: Long, strictLength: Boolean, meta: String, needTrack: Boolean = false): Lyrics? {
         val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", listOfNotNull(title, artist).joinToString(" ")).build()
         val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/backtube)").build()
@@ -157,7 +342,7 @@ object BtLyrics {
             if (o.optBoolean("instrumental")) continue
             val track = norm(o.optString("trackName"))
             // 제목만으로 찾았으면 곡 이름이 맞아야 함 (비슷한 다른 노래 가사가 붙지 않게)
-            if (artist == null && nt.isNotEmpty() && !track.contains(nt) && !(track.length >= 2 && nt.contains(track))) continue
+            if ((artist == null || needTrack) && nt.isNotEmpty() && !track.contains(nt) && !(track.length >= 2 && nt.contains(track))) continue
             val text = o.optString("syncedLyrics").ifBlank { o.optString("plainLyrics") }
             if (text.isBlank() || !scriptOk(meta, text)) continue
             val d = o.optDouble("duration", 0.0)

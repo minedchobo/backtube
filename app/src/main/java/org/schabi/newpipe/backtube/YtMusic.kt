@@ -196,8 +196,30 @@ object YtMusic {
         return title to items.distinctBy { it.videoId }
     }
 
-    private fun ytBrowse(c: Context, browseId: String): JSONObject {
-        val body = JSONObject().put("browseId", browseId).put(
+    private fun ytBrowse(c: Context, browseId: String): JSONObject = ytPost(c, "browse", JSONObject().put("browseId", browseId))
+
+    /** 영상 설명란 (가사 찾기용 — 재생이 막힌 영상도 설명은 옴). 없으면 null */
+    fun videoDescription(c: Context, videoId: String): String? = runCatching {
+        ytPost(c, "player", JSONObject().put("videoId", videoId)).optJSONObject("videoDetails")?.optString("shortDescription")
+    }.getOrNull()?.ifBlank { null }
+
+    data class VideoHit(val id: String, val title: String, val channel: String)
+
+    /** 유튜브(youtube.com) 동영상 검색 앞부분 — 가사 찾기용 */
+    fun searchVideos(c: Context, query: String): List<VideoHit> {
+        val json = ytPost(c, "search", JSONObject().put("query", query).put("params", "EgIQAQ=="))
+        val out = ArrayList<VideoHit>()
+        walk(json) { key, v ->
+            if (key != "videoRenderer") return@walk false
+            val id = v.optString("videoId")
+            if (id.isNotEmpty()) out += VideoHit(id, runs(v.optJSONObject("title")), runs(v.optJSONObject("ownerText")))
+            true
+        }
+        return out
+    }
+
+    private fun ytPost(c: Context, endpoint: String, body: JSONObject): JSONObject {
+        body.put(
             "context",
             JSONObject().put(
                 "client",
@@ -205,7 +227,7 @@ object YtMusic {
             )
         )
         val req = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
             .header("Origin", "https://www.youtube.com")
             .header("Accept-Language", lang(c) + "," + lang(c).substringBefore('-') + ";q=0.9")
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
