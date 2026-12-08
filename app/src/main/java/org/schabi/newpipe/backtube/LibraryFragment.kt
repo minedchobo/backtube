@@ -221,6 +221,12 @@ class LibraryFragment : BaseFragment() {
             playlistBox.addView(BtUi.text(c, AccountActivity.errorText(it), 15f, alpha = 0.7f).apply {
                 setPadding(dp(18), dp(4), dp(18), dp(8))
             })
+            // 채널 없는 계정: 계정 화면으로 바로
+            if (it is YtApi.NoChannel) {
+                playlistBox.addView(BtUi.navRow(c, R.drawable.ic_person, "다른 계정으로 로그인", null) {
+                    AccountActivity.open(requireActivity())
+                })
+            }
             return
         }
         if (lists.isEmpty()) {

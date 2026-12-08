@@ -476,6 +476,7 @@ class AccountActivity : AppCompatActivity() {
             if (cause is ApiException && cause.statusCode == 10) {
                 return "구글 로그인 설정이 아직 안 됐어요. (코드 10)"
             }
+            if (cause is YtApi.NoChannel) return cause.message.orEmpty()
             val m = cause.message.orEmpty()
             if (m.contains("HTTP 401") || m.contains("invalid authentication", true)) {
                 return "로그인이 풀렸어요. 보관함 → 계정에서 다시 로그인해 주세요."

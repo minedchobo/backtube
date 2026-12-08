@@ -48,6 +48,9 @@ class YtApi(private var token: String) {
 
     private class Unauthorized(msg: String) : IOException(msg)
 
+    /** 로그인한 구글 계정에 유튜브 채널이 없음 (브랜드 계정 채널 대신 개인 계정을 고른 경우 등) */
+    class NoChannel : IOException(NO_CHANNEL_MSG)
+
     private fun callOnce(method: String, path: String, body: String? = null): JSONObject {
         val b = Request.Builder()
             .url("$BASE/$path")
@@ -65,6 +68,7 @@ class YtApi(private var token: String) {
                     JSONObject(text).getJSONObject("error").getString("message")
                 }.getOrDefault(text.take(200))
                 if (res.code == 401) throw Unauthorized("HTTP 401: $msg")
+                if (res.code == 404 && msg.contains("channel not found", true)) throw NoChannel()
                 throw IOException("HTTP ${res.code}: $msg")
             }
             return if (text.isBlank()) JSONObject() else JSONObject(text)
@@ -325,6 +329,8 @@ class YtApi(private var token: String) {
     }
 
     companion object {
+        const val NO_CHANNEL_MSG = "이 구글 계정에는 유튜브 채널이 없어서 재생목록을 볼 수 없어요. 채널이 있는 계정으로 다시 로그인해 주세요."
+
         private const val BASE = "https://www.googleapis.com/youtube/v3"
         private val http = OkHttpClient.Builder()
             .readTimeout(30, TimeUnit.SECONDS)

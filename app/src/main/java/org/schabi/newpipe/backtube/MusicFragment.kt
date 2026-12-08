@@ -543,7 +543,24 @@ class MusicFragment : BaseFragment() {
         if (!isAdded) return
         val c = requireContext()
         body.removeAllViews()
-        val lists = r.getOrElse {
+        // 귤튜브: 채널 없는 계정이면 재생목록만 빼고 나머지(빠른 선곡·믹스…)는 그대로 + 이유와 '계정 바꾸기' 단추
+        val noChannel = r.exceptionOrNull() is YtApi.NoChannel
+        if (noChannel) {
+            body.addView(BtUi.text(c, YtApi.NO_CHANNEL_MSG, 15f, alpha = 0.75f).apply { setPadding(dp(18), dp(8), dp(18), dp(8)) })
+            body.addView(
+                BtUi.text(c, "다른 계정으로 로그인", 16f, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.BLACK)
+                    background = BtUi.rounded(BtUi.ACCENT, dp(24).toFloat())
+                    minHeight = dp(48)
+                    BtUi.clickable(this) { AccountActivity.open(requireActivity()) }
+                },
+                LinearLayout.LayoutParams(dp(minOf(resources.configuration.screenWidthDp - 36, 360)), WRAP_CONTENT).apply {
+                    setMargins(dp(18), 0, dp(18), dp(6))
+                }
+            )
+        }
+        val lists = if (noChannel) emptyList() else r.getOrElse {
             shownFor = null
             val msg = AccountActivity.errorText(it)
             // 로그인이 풀린 거면 '다시 불러오기'로는 안 됨 → 큰 단추 하나로 바로 다시 로그인
