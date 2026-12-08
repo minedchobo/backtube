@@ -575,6 +575,10 @@ public final class VideoDetailFragment
                     instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue
                     && activity != null) {
                 org.schabi.newpipe.backtube.MusicNowPlaying.open(activity);
+                // 음악 화면이 안 떴으면(아직 곡 정보가 없는 등) 원래처럼 위로 펼침
+                if (!org.schabi.newpipe.backtube.MusicNowPlaying.isOpen()) {
+                    bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                }
             } else {
                 bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
             }

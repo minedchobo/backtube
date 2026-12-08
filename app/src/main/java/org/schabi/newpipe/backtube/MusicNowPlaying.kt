@@ -1601,14 +1601,32 @@ class MusicNowPlaying private constructor(
             }.onFailure { Toast.makeText(a, "내려받기 창을 열지 못했어요", Toast.LENGTH_SHORT).show() }
         }
 
+        /**
+         * 지금 떠 있는 음악 화면. 화면이 다시 만들어져(가로·세로, 창 크기 바뀜 등) 옛 화면에 붙어 있던 창은 정리하고 null.
+         * (예전엔 옛 창이 '열려 있음'으로 남아 음악을 틀어도 음악 화면이 안 뜨고 일반 영상처럼 나왔고, 작은 플레이어를 눌러도 안 열렸음)
+         */
+        private fun live(want: Activity? = null): MusicNowPlaying? {
+            val v = cur?.get() ?: return null
+            val stale = !v.running || v.a.isFinishing || v.a.isDestroyed || v.root.parent == null || (want != null && v.a !== want)
+            if (!stale) return v
+            runCatching {
+                v.running = false
+                v.main.removeCallbacksAndMessages(null)
+                BtLikes.removeListener(v.likesListener)
+                (v.root.parent as? ViewGroup)?.removeView(v.root)
+            }
+            if (cur?.get() === v) cur = null
+            return null
+        }
+
         @JvmStatic
-        fun isOpen() = cur?.get() != null
+        fun isOpen() = live() != null
 
         /** 음악 재생 화면 열기 (이미 열려 있으면 그대로) */
         @JvmStatic
         fun open(a: Activity) {
             val fa = a as? FragmentActivity ?: return
-            if (cur?.get() != null) return
+            if (live(a) != null) return
             if (PlayerHolder.getInstance().playerOrNull?.playQueue == null) return
             val v = MusicNowPlaying(fa)
             cur = WeakReference(v)
@@ -1619,7 +1637,7 @@ class MusicNowPlaying private constructor(
         @JvmStatic
         fun openPending(a: Activity, t: String, who: String?, thumb: String?, id: String) {
             val fa = a as? FragmentActivity ?: return
-            cur?.get()?.let { it.showPending(t, who, thumb, id); return }
+            live(a)?.let { it.showPending(t, who, thumb, id); return }
             val v = MusicNowPlaying(fa)
             cur = WeakReference(v)
             v.showPending(t, who, thumb, id)
@@ -1643,7 +1661,7 @@ class MusicNowPlaying private constructor(
         /** 뒤로 가기: 아래 창 → 화면 순서로 닫기 */
         @JvmStatic
         fun closeOpen(): Boolean {
-            val v = cur?.get()
+            val v = live()
             if (v == null) {
                 // 오른쪽 칸에 띄운 가사 창
                 val e = embeddedCur?.get() ?: return false
