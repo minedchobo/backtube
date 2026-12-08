@@ -35,9 +35,9 @@
 
     <SwitchPreferenceCompat
         android:defaultValue="false"
-        android:key="bt_prefetch_on_mobile"
-        android:summary="무제한 요금제라면 켜 두세요. 모바일 데이터에서도 영상을 누르기 전에 미리 받아 두어 바로 열려요. (와이파이에서는 늘 미리 받아요)"
-        android:title="모바일 데이터에서도 미리 받기"
+        android:key="bt_data_saver"
+        android:summary="켜면 모바일 데이터에서는 영상·곡을 누르기 전에 미리 받아 두지 않아요. 데이터는 덜 쓰지만, 누른 뒤 열리기까지 더 오래 기다리게 돼요. (와이파이에서는 늘 미리 받아요)"
+        android:title="데이터 아끼기"
         app:singleLineTitle="false"
         app:iconSpaceReserved="false" />
 

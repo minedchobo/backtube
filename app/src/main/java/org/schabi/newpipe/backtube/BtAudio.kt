@@ -123,6 +123,37 @@ object BtAudio {
         main.post(step)
     }
 
+    // ---- 재생 단추 모양 ----
+    /**
+     * 재생하려는 중인지 — 받는 중이라 아직 소리가 안 나도 true.
+     * (예전엔 '소리가 나는지'로 단추를 그려, 받는 동안 ▶ 가 보였고 그걸 누르면 오히려 멈춰서 먹통처럼 보였음)
+     */
+    @JvmStatic
+    fun wantsPlay(p: org.schabi.newpipe.player.Player): Boolean =
+        p.isPlaying || gapPending() || (p.exoPlayer?.playWhenReady == true && !p.isStopped &&
+            p.exoPlayer?.playbackState != com.google.android.exoplayer2.Player.STATE_ENDED)
+
+    private var loadingSince = 0L
+
+    /** 틀려는데 아직 받는 중인 시간 (ms, 아니면 0) — 0.6초 넘으면 단추에 도는 표시 */
+    @JvmStatic
+    fun loadingMs(p: org.schabi.newpipe.player.Player?): Long {
+        val exo = p?.exoPlayer
+        val loading = p != null && exo != null && !p.isPlaying && !gapPending() && exo.playWhenReady &&
+            (exo.playbackState == com.google.android.exoplayer2.Player.STATE_BUFFERING || exo.playbackState == com.google.android.exoplayer2.Player.STATE_IDLE)
+        if (!loading) { loadingSince = 0L; return 0L }
+        val now = System.currentTimeMillis()
+        if (loadingSince == 0L) loadingSince = now
+        return now - loadingSince
+    }
+
+    /** 오래 받는 중일 때 보일 말 (모바일 데이터면 '데이터 받는 중…') */
+    @JvmStatic
+    fun loadingText(c: Context): String {
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        return if (cm?.isActiveNetworkMetered == true) "데이터 받는 중…" else "불러오는 중…"
+    }
+
     // ---- 곡 사이 쉬기 ----
     private var gapRun: Runnable? = null
     private var gapIndex = -1

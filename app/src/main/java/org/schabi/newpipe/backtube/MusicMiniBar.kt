@@ -40,6 +40,10 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
     private val artist = BtUi.text(a, "", 12f, lines = 1)
     private val plus = ImageView(a)
     private val play = ImageView(a)
+    private val spin = android.widget.ProgressBar(a).apply {
+        isIndeterminate = true; visibility = GONE
+        indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+    }
     private val bar = View(a)
     private val barBg = View(a)
     private var shownUrl: String? = null
@@ -64,7 +68,11 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         card.addView(plus, LinearLayout.LayoutParams(dp(44), dp(44)))
         play.setPadding(dp(8), dp(8), dp(8), dp(8))
         play.imageTintList = ColorStateList.valueOf(Color.WHITE)
-        card.addView(play, LinearLayout.LayoutParams(dp(44), dp(44)))
+        // 받는 중이면 단추 둘레에 도는 표시 (먹통처럼 보이지 않게)
+        card.addView(FrameLayout(a).apply {
+            addView(spin, LayoutParams(dp(40), dp(40), Gravity.CENTER))
+            addView(play, LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
         addView(card, LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) })
         // 아래 얇은 진행 막대 (카드 안쪽 아래)
         barBg.setBackgroundColor(0x33FFFFFF)
@@ -90,6 +98,8 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val slop = dp(8)
         // 넘기기가 너무 뻑뻑했음: 카드 폭의 28% → 16% 만 밀거나, 살짝 휙 튕기기만 해도 넘어감
         var vt: android.view.VelocityTracker? = null
+        // 위로 끄는 중인 음악 화면 (손가락을 따라 올라옴)
+        var rising: MusicNowPlaying? = null
         val flingMin = dp(450).toFloat() // 초당
         fun skipBy(dx: Float, vx: Float): Int = when {
             Math.abs(dx) > card.width * 0.16f -> if (dx < 0) +1 else -1
@@ -130,7 +140,10 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                         card.translationX = dx
                         card.alpha = 1f - (Math.abs(dx) / card.width.coerceAtLeast(1)).coerceIn(0f, 0.5f)
                     } else if (axis == 2) {
-                        card.translationY = dy.coerceIn(-dp(30).toFloat(), dp(60).toFloat())
+                        if (rising == null && dy < -slop) rising = MusicNowPlaying.dragStart(a)
+                        val r = rising
+                        if (r != null) r.dragBy(dy + slop)
+                        else card.translationY = dy.coerceIn(-dp(30).toFloat(), dp(60).toFloat())
                     }
                     true
                 }
@@ -138,7 +151,14 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                     track(e)
                     vt?.computeCurrentVelocity(1000)
                     val vx = vt?.xVelocity ?: 0f
+                    val vy = vt?.yVelocity ?: 0f
                     vt?.recycle(); vt = null
+                    rising?.let { r ->
+                        rising = null
+                        card.translationY = 0f
+                        r.dragEnd(vy)
+                        return@setOnTouchListener true
+                    }
                     val dir = if (axis == 1) skipBy(dx, vx) else 0
                     when {
                         dir != 0 -> skip(dir)
@@ -156,6 +176,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     vt?.recycle(); vt = null
+                    rising?.let { rising = null; it.dragEnd(0f) }
                     card.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(150).start(); true
                 }
                 else -> true
@@ -233,7 +254,10 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
             CoilHelper.loadThumbnail(art, it.thumbnails)
             paintPlus(YtApi.videoIdFromUrl(it.url))
         }
-        play.setImageResource(if (p!!.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        play.setImageResource(if (BtAudio.wantsPlay(p!!)) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        val lm = BtAudio.loadingMs(p)
+        spin.visibility = if (lm > 600) VISIBLE else GONE
+        artist.text = if (lm > 1500) BtAudio.loadingText(a) else it.uploader
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         bar.scaleX = if (d > 0) ((exo?.currentPosition ?: 0L).toFloat() / d).coerceIn(0f, 1f) else 0f

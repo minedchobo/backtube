@@ -114,6 +114,11 @@ class MusicNowPlaying private constructor(
         background = BtUi.rounded(white, dp(38).toFloat())
         setPadding(dp(18), dp(18), dp(18), dp(18))
     }
+    /** 받는 중이면 재생 단추 둘레에 도는 표시 */
+    private val playSpin = android.widget.ProgressBar(a).apply {
+        isIndeterminate = true; visibility = View.GONE
+        indeterminateTintList = ColorStateList.valueOf(white)
+    }
     private var dragging = false
     private var shownKey: String? = null
     private var liked = false
@@ -273,7 +278,10 @@ class MusicNowPlaying private constructor(
             listOf(shuffleBtn, repeatBtn).forEach { it.setPadding(dp(12), dp(12), dp(12), dp(12)) }
             listOf(prevBtn, nextBtn).forEach { it.setPadding(dp(9), dp(9), dp(9), dp(9)) }
         }
-        ctls.addView(FrameLayout(a).apply { addView(playBtn, FrameLayout.LayoutParams(dp(playSz), dp(playSz), Gravity.CENTER)) },
+        ctls.addView(FrameLayout(a).apply {
+            addView(playSpin, FrameLayout.LayoutParams(dp(playSz + 8), dp(playSz + 8), Gravity.CENTER))
+            addView(playBtn, FrameLayout.LayoutParams(dp(playSz), dp(playSz), Gravity.CENTER))
+        },
             LinearLayout.LayoutParams(0, dp(playSz + if (embedded) 4 else 8), 1.4f))
         slot(nextBtn); slot(repeatBtn)
         col.addView(ctls)
@@ -446,7 +454,7 @@ class MusicNowPlaying private constructor(
         topArtist?.text = artist.text
         topPlus?.let { it.setImageDrawable(plusBtn.drawable); it.imageTintList = plusBtn.imageTintList }
         val p = player()
-        topPlay?.setImageResource(if (p?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        topPlay?.setImageResource(if (p != null && BtAudio.wantsPlay(p)) R.drawable.ic_pause else R.drawable.ic_play_arrow)
         val exo = p?.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         val c = exo?.currentPosition ?: 0L
@@ -645,12 +653,15 @@ class MusicNowPlaying private constructor(
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         val c = exo?.currentPosition ?: 0L
+        val lm = BtAudio.loadingMs(p)
         if (!dragging) {
             seek.max = d.toInt().coerceAtLeast(1); seek.progress = c.toInt()
-            pos.text = Localization.getDurationString(c / 1000)
+            // 오래 받는 중이면 시간 자리에 '데이터 받는 중…' (멈춘 게 아니라는 걸 알게)
+            pos.text = if (lm > 1500) BtAudio.loadingText(a) else Localization.getDurationString(c / 1000)
         }
         dur.text = if (d > 0) Localization.getDurationString(d / 1000) else ""
-        playBtn.setImageResource(if (p.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        playBtn.setImageResource(if (BtAudio.wantsPlay(p)) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        playSpin.visibility = if (lm > 600) View.VISIBLE else View.GONE
         val rep = p.repeatMode
         repeatBtn.setImageResource(if (rep == com.google.android.exoplayer2.Player.REPEAT_MODE_ONE) R.drawable.ic_bt_repeat_one else R.drawable.ic_repeat)
         repeatBtn.imageTintList = ColorStateList.valueOf(if (rep == com.google.android.exoplayer2.Player.REPEAT_MODE_OFF) dim else BtUi.ACCENT)
@@ -1544,11 +1555,58 @@ class MusicNowPlaying private constructor(
 
     // ---------------- 열기 · 닫기 ----------------
 
-    private fun show() {
+    /** 아이폰처럼 처음엔 빠르게, 끝은 부드럽게 멈춤 */
+    private val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    /** 아래 작은 플레이어 윗변 (화면 기준). 작은 플레이어가 없으면 화면 아래 */
+    private fun barTop(content: ViewGroup): Float {
+        val h = a.findViewById<View>(R.id.fragment_player_holder)
+        if (h != null && h.visibility == View.VISIBLE) {
+            val l = IntArray(2); val c = IntArray(2)
+            h.getLocationInWindow(l); content.getLocationInWindow(c)
+            val y = (l[1] - c[1]).toFloat()
+            if (y > 0 && y < content.height) return y
+        }
+        return content.height.toFloat().coerceAtLeast(dp(600).toFloat())
+    }
+
+    /** 끌어올리기 시작한 자리 (작은 플레이어 윗변) */
+    private var dragBase = 0f
+
+    /** 작은 플레이어에서 위로 끄는 중: 화면 윗변이 손가락을 따라옴 */
+    fun dragBy(dy: Float) {
+        root.animate().cancel()
+        root.translationY = (dragBase + dy).coerceIn(0f, dragBase)
+    }
+
+    /** 손을 뗌: 휙 올렸거나 30% 넘게 올렸으면 끝까지 열고, 아니면 작은 플레이어로 돌아감 */
+    fun dragEnd(vy: Float) {
+        val y = root.translationY
+        val open = vy < -dp(600) || (vy < dp(600) && y < dragBase * 0.7f)
+        if (open) {
+            val d = (260 * (y / dragBase.coerceAtLeast(1f))).toLong().coerceIn(140, 300)
+            root.animate().translationY(0f).setDuration(d).setInterpolator(ease).start()
+        } else {
+            root.animate().translationY(dragBase).setDuration(200).setInterpolator(ease).withEndAction { dismissNow() }.start()
+        }
+    }
+
+    /** 애니메이션 없이 바로 치움 (끌다 만 것) */
+    private fun dismissNow() {
+        BtLikes.removeListener(likesListener)
+        running = false
+        main.removeCallbacksAndMessages(null)
+        if (cur?.get() === this) cur = null
+        (root.parent as? ViewGroup)?.removeView(root)
+    }
+
+    /** startFromBar = 작은 플레이어 자리에서 솟아오르듯 (예전엔 화면 맨 아래에서 올라와 작은 플레이어와 따로 놀았음) */
+    private fun show(animate: Boolean = true) {
         val content = a.findViewById<ViewGroup>(android.R.id.content) ?: return
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.translationY = content.height.toFloat().coerceAtLeast(dp(600).toFloat())
-        root.animate().translationY(0f).setDuration(240).start()
+        dragBase = barTop(content)
+        root.translationY = dragBase
+        if (animate) root.animate().translationY(0f).setDuration(320).setInterpolator(ease).start()
         running = true
         BtLikes.addListener(likesListener)
         loop()
@@ -1562,7 +1620,7 @@ class MusicNowPlaying private constructor(
         main.removeCallbacksAndMessages(null)
         if (cur?.get() === this) cur = null
         onClosed?.invoke()
-        root.animate().translationY(root.height.toFloat()).setDuration(200).withEndAction {
+        root.animate().translationY(root.height.toFloat()).setDuration(240).setInterpolator(ease).withEndAction {
             (root.parent as? ViewGroup)?.removeView(root)
         }.start()
     }
@@ -1631,6 +1689,18 @@ class MusicNowPlaying private constructor(
             val v = MusicNowPlaying(fa)
             cur = WeakReference(v)
             v.show()
+        }
+
+        /** 작은 플레이어를 위로 끌기 시작 → 음악 화면을 작은 플레이어 자리에 붙여 띄움 (손가락을 따라 올라옴) */
+        @JvmStatic
+        fun dragStart(a: Activity): MusicNowPlaying? {
+            val fa = a as? FragmentActivity ?: return null
+            if (live(a) != null) return null
+            if (PlayerHolder.getInstance().playerOrNull?.playQueue == null) return null
+            val v = MusicNowPlaying(fa)
+            cur = WeakReference(v)
+            v.show(animate = false)
+            return v
         }
 
         /** 곡을 틀자마자 음악 재생 화면부터 띄움 (일반 영상 화면을 거치지 않게) */
