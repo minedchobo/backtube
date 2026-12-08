@@ -215,8 +215,8 @@
     <string name="drawer_open">드로어 열기</string>
     <string name="drawer_close">드로어 닫기</string>
     <string name="video_player">비디오 플레이어</string>
-    <string name="background_player">백그라운드 플레이어</string>
-    <string name="popup_player">팝업 플레이어</string>
+    <string name="background_player">소리만</string>
+    <string name="popup_player">작은 창</string>
     <string name="always_ask_open_action">항상 묻기</string>
     <string name="preferred_player_fetcher_notification_title">정보 가져오는 중…</string>
     <string name="preferred_player_fetcher_notification_message">요청한 콘텐츠를 로드 중입니다</string>

@@ -85,7 +85,7 @@ class YtListActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         val w = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-        actions.addView(BtUi.actionButton(c, R.drawable.ic_headset, "배경") { playAll(background = true) }, w)
+        actions.addView(BtUi.actionButton(c, R.drawable.ic_headset, "소리만") { playAll(background = true) }, w)
         actions.addView(BtUi.divider(c, vertical = true))
         actions.addView(BtUi.actionButton(c, R.drawable.ic_play_arrow, "모두 재생") { playAll(false) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
