@@ -34,7 +34,8 @@ object MusicResume {
         start: Int = 0,
         background: Boolean = false,
         shuffle: Boolean = false,
-        startMs: Long = 0
+        startMs: Long = 0,
+        openScreen: Boolean = true
     ) {
         if (songs.isEmpty()) {
             Toast.makeText(c, "재생할 곡이 없어요.", Toast.LENGTH_SHORT).show()
@@ -50,7 +51,22 @@ object MusicResume {
         }
         // '음악으로 듣기'로 노래가 아닌 영상 하나만 튼 건 이어 듣기에 남기지 않음 (음악 탭에 강의·뉴스가 뜨던 것)
         if (!key.startsWith(SINGLE_PREFIX)) save(c, key, title, thumb, order, first)
-        start(c, key, order, first, background, startMs)
+        start(c, key, order, first, background, startMs, openScreen)
+    }
+
+    /**
+     * 지금 듣고 있는 같은 목록 안의 곡이면 그 곡으로 바로 넘김 (목록을 새로 틀지 않고, 화면도 그대로). 넘겼으면 true.
+     * (예전엔 목록에서 다른 곡을 누르면 목록을 처음부터 다시 틀며 큰 재생 화면이 떴고, 곡이 안 바뀔 때도 있었음)
+     */
+    fun jumpInPlaying(key: String, videoId: String): Boolean {
+        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull ?: return false
+        val q = p.playQueue as? MusicPlayQueue ?: return false
+        if (p.isStopped || q.key != key) return false
+        val i = q.streams.indexOfFirst { YtApi.videoIdFromUrl(it.url) == videoId }
+        if (i < 0) return false
+        if (i != q.index) q.setIndex(i)
+        if (!p.isPlaying) p.play()
+        return true
     }
 
     /** 마지막으로 듣던 재생목록을 그 곡부터 이어서. 없으면 false. */
@@ -69,7 +85,15 @@ object MusicResume {
         return true
     }
 
-    private fun start(c: Context, key: String, songs: List<YtApi.Video>, index: Int, background: Boolean = false, startMs: Long = 0) {
+    private fun start(
+        c: Context,
+        key: String,
+        songs: List<YtApi.Video>,
+        index: Int,
+        background: Boolean = false,
+        startMs: Long = 0,
+        openScreen: Boolean = true
+    ) {
         val queue = MusicPlayQueue(songs.map { it.toStreamInfoItem() }, index, key)
         // '음악으로 듣기': 영상에서 듣던 곳부터 이어서 (첫 곡만)
         if (startMs > 1000) queue.setRecovery(index, startMs)
@@ -89,20 +113,36 @@ object MusicResume {
         val act = c as? android.app.Activity
         val sidePanel = act != null && act.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()
         // 음악 재생 화면을 먼저 띄우고(스포티파이처럼 아래에서 올라옴) 그 뒤에서 플레이어를 켬
-        if (act != null && !sidePanel) {
+        if (act != null && !sidePanel && openScreen) {
             songs.getOrNull(index)?.let { s ->
                 MusicNowPlaying.openPending(act, s.title, s.channel, s.thumbnail, s.id)
             }
+        }
+        if (act != null && !sidePanel && !openScreen) {
+            NavigationHelper.btOpenCollapsedUntil = android.os.SystemClock.uptimeMillis() + 3000
         }
         NavigationHelper.playOnMainPlayer(c, queue, false)
         // 태블릿: 음악 탭 오른쪽 칸이 보이면 거기서 재생, 다른 화면이면 음악 재생 화면을 띄움
         if (act != null) {
             if (act.resources.configuration.screenWidthDp >= 840 && NowPlayingPanel.isSidePanelShowing()) {
                 NowPlayingPanel.collapsePlayerIfWide(act)
-            } else {
+            } else if (openScreen) {
                 MusicNowPlaying.openWhenReady(act)
+            } else {
+                // 목록 화면에서 곡을 누름: 큰 화면으로 바꾸지 않고 아래 작은 플레이어로만
+                collapseWhenReady(act)
             }
         }
+    }
+
+    private fun collapseWhenReady(a: android.app.Activity, tries: Int = 0) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (a.isFinishing) return@postDelayed
+            if (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue != null) {
+                NowPlayingPanel.collapsePlayer(a)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ NowPlayingPanel.collapsePlayer(a) }, 800)
+            } else if (tries < 16) collapseWhenReady(a, tries + 1)
+        }, 300)
     }
 
     /** Player 가 곡이 바뀔 때 부른다. */

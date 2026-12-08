@@ -41,7 +41,14 @@ import org.schabi.newpipe.ytaccount.YtApi
 class YtmPageFragment : BaseFragment() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var body: LinearLayout
-    private val ui by lazy { YtmUi(this) { NowPlayingPanel.collapsePlayerIfWide(requireActivity()) }.also { it.openMixAsList = false } }
+    private val ui by lazy {
+        YtmUi(this) {
+            NowPlayingPanel.collapsePlayerIfWide(requireActivity())
+            // 목록의 ▶ 표시를 지금 곡으로
+            // (새 목록을 틀 땐 플레이어가 늦게 바뀌어 한 번 더)
+            for (ms in longArrayOf(900, 2500)) view?.postDelayed({ if (isAdded && view != null) pageData?.let { show(it) } }, ms)
+        }.also { it.openMixAsList = false; it.openPlayerOnPlay = false }
+    }
     private val browseId get() = arguments?.getString(ARG_ID)
     private val titleArg get() = arguments?.getString(ARG_TITLE).orEmpty()
     /** 받아 둔 화면 (뒤로 가기로 돌아오면 화면이 새로 만들어지므로 이걸로 다시 그림 — 예전엔 검은 화면) */

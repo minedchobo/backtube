@@ -1417,7 +1417,14 @@ public final class Player implements PlaybackListener, Listener {
                                 + "]: " + currentMetadata.getStreamUrl(),
                         currentMetadata.getServiceId(),
                         currentMetadata.getStreamUrl());
-                ErrorUtil.createNotification(context, errorInfo);
+                if (btIsUnavailableMusic(currentMetadata.getErrors())) {
+                    // 귤튜브: 음악 목록에서 볼 수 없는 곡(지역 제한·삭제 등)은 알림 대신 짧게 알리고 넘어감
+                    android.widget.Toast.makeText(context, "'" + currentMetadata.getTitle()
+                            + "'은(는) 여기서 들을 수 없어 다음 곡으로 넘겨요",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                } else {
+                    ErrorUtil.createNotification(context, errorInfo);
+                }
             }
 
             currentMetadata.getMaybeStreamInfo().ifPresent(info -> {
@@ -1640,6 +1647,21 @@ public final class Player implements PlaybackListener, Listener {
         if (fragmentListener != null) {
             fragmentListener.onPlayerError(error, isCatchableException);
         }
+    }
+
+    private boolean btIsUnavailableMusic(final List<Exception> errors) {
+        if (!(playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)) {
+            return false;
+        }
+        for (final Exception e : errors) {
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                if (t instanceof org.schabi.newpipe.extractor.exceptions
+                        .ContentNotAvailableException) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void createErrorNotification(@NonNull final PlaybackException error) {

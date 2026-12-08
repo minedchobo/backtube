@@ -313,6 +313,9 @@ class YtmUi(
     /** '노래 믹스' 같은 믹스 칸은 바로 틀지 않고 곡 목록 화면부터 (목록 화면 안에서는 false) */
     var openMixAsList = true
 
+    /** 곡을 누르면 큰 재생 화면을 띄움 (재생목록·앨범 화면 안에서는 false — 목록 그대로, 아래 작은 플레이어로) */
+    var openPlayerOnPlay = true
+
     fun playSection(sec: YtMusic.Section, from: YtMusic.Item) {
         if (openMixAsList && Regex("(?i)믹스|mix|ミックス").containsMatchIn(sec.title)) {
             YtmPageFragment.openSection(act().supportFragmentManager, sec)
@@ -321,10 +324,16 @@ class YtmUi(
         val songs = sec.items.filter { it.videoId != null }
         if (songs.isEmpty()) return
         val start = songs.indexOf(from).coerceAtLeast(0)
+        val key = "ytm:" + sec.title.ifEmpty { "music" }
+        // 이미 이 목록을 듣는 중이면 누른 곡으로 넘기기만
+        if (from.videoId != null && MusicResume.jumpInPlaying(key, from.videoId)) {
+            afterPlayed()
+            return
+        }
         MusicResume.play(
-            act(), "ytm:" + sec.title.ifEmpty { "music" }, sec.title.ifEmpty { "유튜브 뮤직" },
+            act(), key, sec.title.ifEmpty { "유튜브 뮤직" },
             songs.first().thumb, songs.map { YtApi.Video(it.videoId!!, it.title, it.subtitle.substringBefore(" · ").ifBlank { null }, it.thumb) },
-            start = start, shuffle = false
+            start = start, shuffle = false, openScreen = openPlayerOnPlay
         )
         afterPlayed()
     }

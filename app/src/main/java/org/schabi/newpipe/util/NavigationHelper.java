@@ -406,6 +406,12 @@ public final class NavigationHelper {
         void run(VideoDetailFragment detailFragment);
     }
 
+    /**
+     * 귤튜브: 이 시각(uptimeMillis) 전에 여는 영상 화면은 펼치지 않고 작은 플레이어로 (한 번만).
+     * 음악 재생목록 화면에서 곡을 눌렀을 때 MusicResume 이 정함.
+     */
+    public static long btOpenCollapsedUntil = 0;
+
     public static void openVideoDetailFragment(@NonNull final Context context,
                                                @NonNull final FragmentManager fragmentManager,
                                                final int serviceId,
@@ -430,8 +436,21 @@ public final class NavigationHelper {
             autoPlay = false;
         }
 
+        final boolean btCollapsed = android.os.SystemClock.uptimeMillis() < btOpenCollapsedUntil;
+        btOpenCollapsedUntil = 0;
         final RunnableWithVideoDetailFragment onVideoDetailFragmentReady = detailFragment -> {
-            expandMainPlayer(detailFragment.requireActivity());
+            if (btCollapsed) {
+                // 귤튜브: 재생목록 화면에서 곡을 누름 → 큰 화면 없이 아래 작은 플레이어로만
+                final android.view.View holder = detailFragment.requireActivity()
+                        .findViewById(R.id.fragment_player_holder);
+                if (holder != null) {
+                    com.google.android.material.bottomsheet.BottomSheetBehavior.from(holder)
+                            .setState(com.google.android.material.bottomsheet
+                                    .BottomSheetBehavior.STATE_COLLAPSED);
+                }
+            } else {
+                expandMainPlayer(detailFragment.requireActivity());
+            }
             detailFragment.setAutoPlay(autoPlay);
             if (switchingPlayers && TextUtils.equals(detailFragment.getUrl(), url)) {
                 // Situation when user switches from players to main player. All needed data is

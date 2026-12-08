@@ -922,8 +922,74 @@ public final class VideoDetailFragment
                             openVideoPlayerAutoFullscreen();
                         }
                     }
-                }, throwable -> showError(new ErrorInfo(throwable, UserAction.REQUESTED_STREAM,
-                        url == null ? "no url" : url, serviceId, url)));
+                }, throwable -> {
+                    if (btSkipUnplayableMusic(throwable)) {
+                        return;
+                    }
+                    showError(new ErrorInfo(throwable, UserAction.REQUESTED_STREAM,
+                            url == null ? "no url" : url, serviceId, url));
+                });
+    }
+
+    /**
+     * 귤튜브: 음악 목록(MusicPlayQueue)을 듣다가 볼 수 없는 곡(지역 제한·삭제 등)을 만나면
+     * 큰 오류 화면을 띄우고 멈추지 않고, 알리고 다음 곡으로 넘김 (유튜브 뮤직처럼).
+     */
+    private boolean btSkipUnplayableMusic(final Throwable throwable) {
+        // 새 목록을 막 시작하면 플레이어가 아직 없어 이 화면이 가진 목록(playQueue)을 먼저 봄
+        final PlayQueue q;
+        if (playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+            q = playQueue;
+        } else if (isPlayerAvailable() && player.getPlayQueue()
+                instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+            q = player.getPlayQueue();
+        } else {
+            q = null;
+        }
+        boolean unavailable = false;
+        for (Throwable t = throwable; t != null && !unavailable; t = t.getCause()) {
+            unavailable = t instanceof org.schabi.newpipe.extractor.exceptions
+                    .ContentNotAvailableException;
+        }
+        if (q == null || activity == null || !unavailable) {
+            return false;
+        }
+        final String failedUrl = url;
+        final String name = title == null ? "" : title;
+        if (bottomSheetBehavior != null
+                && bottomSheetBehavior.getState() == BottomSheetBehavior.STATE_EXPANDED) {
+            bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+        }
+        final boolean hasNext = q.getIndex() + 1 < q.size();
+        Toast.makeText(activity, hasNext
+                        ? "'" + name + "'은(는) 여기서 들을 수 없어 다음 곡으로 넘겨요"
+                        : "'" + name + "'은(는) 여기서 들을 수 없어요",
+                Toast.LENGTH_SHORT).show();
+        if (!hasNext) {
+            return true;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            // 그 사이 다른 곡을 눌렀으면 그대로 둠
+            if (activity == null || failedUrl == null || !failedUrl.equals(url)) {
+                return;
+            }
+            final PlayQueueItem item = q.getItem();
+            if (item == null || !failedUrl.equals(item.getUrl())
+                    || q.getIndex() + 1 >= q.size()) {
+                return;
+            }
+            q.offsetIndex(1);
+            if (isPlayerAvailable() && player.getPlayQueue() == q) {
+                player.play();
+            } else {
+                // 플레이어가 아직 안 켜졌음 → 다음 곡을 이 목록째로 불러 재생
+                final PlayQueueItem next = q.getItem();
+                if (next != null) {
+                    selectAndLoadVideo(next.getServiceId(), next.getUrl(), next.getTitle(), q);
+                }
+            }
+        }, 1200);
+        return true;
     }
 
     /*//////////////////////////////////////////////////////////////////////////
