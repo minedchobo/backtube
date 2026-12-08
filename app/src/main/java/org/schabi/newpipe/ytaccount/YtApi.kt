@@ -266,7 +266,9 @@ class YtApi(private var token: String) {
     fun musicVideoIds(ids: List<String>, songsOnly: Boolean = false): Set<String> {
         val out = HashSet<String>()
         val part = if (songsOnly) "snippet,contentDetails" else "snippet"
-        val fields = if (songsOnly) "items(id,snippet/categoryId,snippet/title,contentDetails/duration)" else "items(id,snippet/categoryId)"
+        val fields = if (songsOnly) "items(id,snippet/categoryId,snippet/title,contentDetails/duration,contentDetails/regionRestriction)" else "items(id,snippet/categoryId)"
+        // 이 나라에서 못 듣는 곡(지역 제한)은 믹스 시작 곡이 되면 안 됨 ('Zoo 믹스'가 떴는데 그 곡은 재생이 안 됐음)
+        val region = java.util.Locale.getDefault().country.uppercase().ifEmpty { null }
         ids.distinct().chunked(50).forEach { chunk ->
             val json = call("GET", "videos?part=$part&fields=$fields&id=" + enc(chunk.joinToString(",")))
             val items = json.optJSONArray("items") ?: return@forEach
@@ -277,6 +279,13 @@ class YtApi(private var token: String) {
                     val sec = isoSeconds(o.optJSONObject("contentDetails")?.optString("duration"))
                     if (sec in 0 until 75 || sec >= 20 * 60) continue
                     if (o.optJSONObject("snippet")?.optString("title")?.contains("#shorts", true) == true) continue
+                    val rr = o.optJSONObject("contentDetails")?.optJSONObject("regionRestriction")
+                    if (region != null && rr != null) {
+                        val blocked = rr.optJSONArray("blocked")
+                        val allowed = rr.optJSONArray("allowed")
+                        if (blocked != null && (0 until blocked.length()).any { blocked.optString(it) == region }) continue
+                        if (allowed != null && (0 until allowed.length()).none { allowed.optString(it) == region }) continue
+                    }
                 }
                 out += o.getString("id")
             }

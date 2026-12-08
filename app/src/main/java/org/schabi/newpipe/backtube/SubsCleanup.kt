@@ -37,7 +37,8 @@ object SubsCleanup {
                     return@post
                 }
                 if (auto) AccountSubs.markAsked(app)
-                if (f.urls.isEmpty() || (auto && f.urls.size < 20)) {
+                // 유튜브 구독을 하나도 못 받았으면(빈 계정·일시 오류) 저절로는 묻지 않음 — 다 빼자고 하게 됨
+                if (f.urls.isEmpty() || (auto && (f.urls.size < 20 || f.accountCount == 0))) {
                     if (!auto) Toast.makeText(a, "이 계정 구독만 있어요. 정리할 게 없어요.", Toast.LENGTH_SHORT).show()
                     return@post
                 }
@@ -45,6 +46,7 @@ object SubsCleanup {
                     .setTitle("다른 계정의 구독이 섞여 있어요")
                     .setMessage(
                         "구독 채널 ${f.total}개 중 ${f.urls.size}개는 지금 계정(${f.accountTitle})에서 구독하지 않은 채널이에요. " +
+                            "(이 계정은 유튜브에서 ${f.accountCount}개를 구독하고 있어요) " +
                             "다른 계정으로 로그인했을 때 같이 들어온 것 같아요.\n\n" +
                             "이 계정 구독만 남길까요? 뺀 채널은 그 계정으로 다시 로그인하면 돌아와요."
                     )

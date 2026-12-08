@@ -78,6 +78,32 @@ class YtmPageFragment : BaseFragment() {
     override fun onResume() {
         super.onResume()
         setTitle(titleArg.ifEmpty { "음악 검색" })
+        main.removeCallbacks(markerTick)
+        main.postDelayed(markerTick, 1500)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        main.removeCallbacks(markerTick)
+    }
+
+    private fun playingId(): String? = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
+        ?.playQueue?.item?.url?.let { YtApi.videoIdFromUrl(it) }
+
+    /** 그린 때의 지금 곡 — 곡이 저절로 넘어가도 목록의 ▶ 표시가 따라가게 */
+    private var drawnPlayingId: String? = null
+    private val markerTick = object : Runnable {
+        override fun run() {
+            if (!isAdded || view == null) return
+            val p = pageData
+            val now = playingId()
+            if (p != null && !p.header.isArtist && now != drawnPlayingId &&
+                p.tracks.any { it.videoId == now || it.videoId == drawnPlayingId }
+            ) {
+                show(p)
+            }
+            main.postDelayed(this, 1500)
+        }
     }
 
     private fun loading(): TextView = BtUi.text(requireContext(), "불러오는 중…", 15f, alpha = 0.6f).apply {
@@ -89,14 +115,15 @@ class YtmPageFragment : BaseFragment() {
     // ---------------- 아티스트 · 앨범 · 재생목록 ----------------
 
     private fun load(id: String) {
-        if (id == LIKED_ID) { show(likedPage()); return }
+        if (id == LIKED_ID) { likedPage().let { pageData = it; show(it) }; return }
         if (id.startsWith(ACCOUNT_PREFIX)) { loadAccountList(id.removePrefix(ACCOUNT_PREFIX)); return }
         if (id.startsWith(MIX_PREFIX)) { loadMix(id.removePrefix(MIX_PREFIX)); return }
         if (id.startsWith(SEC_PREFIX)) {
             val sec = sections[id.removePrefix(SEC_PREFIX)] ?: return
             val songs = sec.items.filter { it.videoId != null }
-            show(YtMusic.Page(YtMusic.Header(sec.title, songs.mapNotNull { it.subtitle.substringBefore(" • ").substringBefore(" · ").ifBlank { null } }.distinct().take(4).joinToString(", "),
-                "${songs.size}곡", songs.firstOrNull()?.thumb, null, null, null, null, false), songs, emptyList()))
+            val p = YtMusic.Page(YtMusic.Header(sec.title, songs.mapNotNull { it.subtitle.substringBefore(" • ").substringBefore(" · ").ifBlank { null } }.distinct().take(4).joinToString(", "),
+                "${songs.size}곡", songs.firstOrNull()?.thumb, null, null, null, null, false), songs, emptyList())
+            pageData = p; show(p)
             return
         }
         pageData?.let { show(it); return }
@@ -127,6 +154,7 @@ class YtmPageFragment : BaseFragment() {
     }
 
     private fun show(p: YtMusic.Page) {
+        drawnPlayingId = playingId()
         body.removeAllViews()
         if (p.header.title.isNotBlank()) setTitle(p.header.title)
         if (p.header.isArtist) artistHeader(p) else listHeader(p)

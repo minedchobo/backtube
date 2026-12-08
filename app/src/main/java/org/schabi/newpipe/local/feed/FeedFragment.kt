@@ -36,6 +36,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
 import androidx.core.os.bundleOf
@@ -364,7 +365,32 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         isRefreshing = false
     }
 
+    /**
+     * 귤튜브: 이미 보이는 영상이 있으면 새 영상을 뒤에서 받음 — 보던 목록을 그대로 두고(눌러서 볼 수 있게)
+     * 위쪽 줄에만 '새 영상 불러오는 중'을 띄움. 다 받으면 목록이 바뀌고 '새 영상' 단추가 뜸.
+     * (예전엔 새로고침하면 목록이 사라지고 다 받을 때까지 진행 막대만 보여서 기다려야 했음)
+     */
+    private var bgRefresh = false
+    private var bgProgress: String? = null
+
     private fun handleProgressState(progressState: FeedState.ProgressState) {
+        if (groupAdapter.itemCount > 0) {
+            if (!bgRefresh) {
+                bgRefresh = true
+                context?.let { Toast.makeText(it, "새 영상을 불러올게요", Toast.LENGTH_SHORT).show() }
+            }
+            feedBinding.swipeRefreshLayout.isRefreshing = false
+            isRefreshing = false
+            bgProgress = if (progressState.maxProgress > 0 && progressState.currentProgress >= 0) {
+                "${progressState.currentProgress}/${progressState.maxProgress}"
+            } else {
+                null
+            }
+            feedBinding.itemsList.animate(true, 0)
+            feedBinding.refreshRootView.animate(true, 0)
+            feedBinding.loadingProgressText.animate(false, 0)
+            return
+        }
         showLoading()
 
         val isIndeterminate = progressState.currentProgress == -1 &&
@@ -429,7 +455,10 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         val out = ArrayList<StreamItem>(items.size)
         val pending = ArrayList<Pair<StreamItem, Int>>()
         fun ok(i: StreamItem) = out.takeLast(3).none { ch(it) == ch(i) }
-        for (item in items) {
+        // 몇 달·몇 년 뒤로 잡아 둔 '예정' 방송(프리챗 등)이 늘 맨 위를 차지했음 → 이틀 넘게 남은 건 맨 뒤로
+        val soon = java.time.OffsetDateTime.now().plusDays(2)
+        val (later, now) = items.partition { it.streamWithState.stream.uploadDate?.isAfter(soon) == true }
+        for (item in now) {
             var moved = true
             while (moved) {
                 moved = false
@@ -439,11 +468,14 @@ class FeedFragment : BaseStateFragment<FeedState>() {
             if (ok(item)) out += item else pending += item to out.size
         }
         pending.forEach { out += it.first }
+        out += later
         return out
     }
 
     @SuppressLint("StringFormatMatches")
     private fun handleLoadedState(loadedState: FeedState.LoadedState) {
+        bgRefresh = false
+        bgProgress = null
         val itemVersion = when (getItemViewMode(requireContext())) {
             ItemViewMode.GRID -> StreamItem.ItemVersion.CARD
             ItemViewMode.CARD -> StreamItem.ItemVersion.CARD
@@ -526,6 +558,8 @@ class FeedFragment : BaseStateFragment<FeedState>() {
     }
 
     private fun handleErrorState(errorState: FeedState.ErrorState): Boolean {
+        bgRefresh = false
+        bgProgress = null
         return if (errorState.error == null) {
             hideLoading()
             false
@@ -635,6 +669,10 @@ class FeedFragment : BaseStateFragment<FeedState>() {
     }
 
     private fun updateRefreshViewState() {
+        if (bgRefresh) {
+            feedBinding.refreshText.text = "새 영상 불러오는 중…" + (bgProgress?.let { " $it" } ?: "")
+            return
+        }
         feedBinding.refreshText.text = getString(
             R.string.feed_oldest_subscription_update,
             oldestSubscriptionUpdate?.let { Localization.relativeTime(it) } ?: "—"

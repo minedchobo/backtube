@@ -728,7 +728,8 @@ class MusicFragment : BaseFragment() {
                     runCatching { ytApi.playlistFirst(playlist.id, 8) }.getOrDefault(emptyList())
                 }.flatten()
                 // 최근에 들은 곡(이어 듣기·좋아요 표시한 곡)도 믹스 시작 곡 후보로
-                val recent = MusicResume.load(app)?.let { r -> r.songs.take(r.index + 1).reversed() }.orEmpty() + BtLikes.songs(app)
+                // (목록에서 지금 곡 하나만 — 차트 목록 중간 곡을 누르면 그 앞 곡들은 듣지 않았는데 '들은 곡'으로 쳐서 믹스가 생겼음)
+                val recent = MusicResume.load(app)?.let { r -> listOfNotNull(r.songs.getOrNull(r.index)) }.orEmpty() + BtLikes.songs(app)
                 // 이 기기·다른 기기(Drive로 합친)에서 최근 본 영상 중 노래인 것도
                 val watched = runCatching {
                     org.schabi.newpipe.NewPipeDatabase.getInstance(app).streamHistoryDAO().history.blockingFirst()

@@ -54,7 +54,7 @@ object BtLyrics {
         }
         // 제목에서 푼 곡 이름 후보들 (커버·AI 커버·가사 영상 → 원곡 이름·원곡 가수, 커버면 길이 차이 크게 안 따짐)
         val main = parsed.firstOrNull { it.cover } ?: parsed.first()
-        if (r == null) for (sg in main.songs.take(3)) {
+        if (r == null) for (sg in main.songs.take(5)) {
             val a = main.artist
             if (a != null && norm(a) != norm(sg)) r = runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, needTrack = true) }.getOrNull()
             if (r == null) r = runCatching { lrclibQuery(sg, null, durationSec, !main.cover, meta) }.getOrNull()
@@ -237,7 +237,8 @@ object BtLyrics {
     private val bracketRx = Regex("""[(\[【（][^)\]】）]*[)\]】）]""")
     private val junkRx = Regex("""(?i)official|music video|lyric video|lyrics?|\bmv\b|\bm/v\b|\bcover\b|歌ってみた|full ver\.?|audio|가사|커버|\bai\b|\blv\b""")
     private val quoteRx = Regex("""['‘’"“”]""")
-    private val kpopRx = Regex("""^\s*(?:\[[^\]]*]\s*)?([^'‘’"“”]+?)\s*['‘"“]([^'’"”]+)['’"”]""")
+    /** 닫는 따옴표 = 뒤에 글자가 안 붙은 마지막 따옴표 ('You’re' 안의 ’ 에서 끊기지 않게, 여는·닫는 모양이 달라도) */
+    private val kpopRx = Regex("""^\s*(?:\[[^\]]*]\s*)?([^'‘’"“”]+?)\s*['‘"“](.+)['’"”](?=\s|$|[^\p{L}\p{N}])""")
 
     /**
      * 영상 제목 → 곡 이름 후보들 + (원곡) 가수. 웹 귤튜브 server/yt.js parseSong 과 같은 규칙.
@@ -290,8 +291,17 @@ object BtLyrics {
         Regex("""【\s*([^】]+?)\s*】""").find(title)?.groupValues?.get(1)
             ?.takeIf { !Regex("""(?i)^(?:mv|m/v|lyrics?|가사|official|lv|ai|cover|커버|playlist|1\s*시간)""").containsMatchIn(it) }
             ?.let { songs += it.trim() }
+        // '체포하겠어 (You’re Under Arrest)' → 통째로·괄호 안·괄호 밖 모두 후보 (가사 모음엔 한쪽 이름만 있는 경우가 많음)
+        val expanded = ArrayList<String>()
+        for (x in songs) {
+            expanded += x
+            val pm = Regex("""^(.+?)\s*[(（]([^)）]+)[)）]\s*$""").find(x)
+            if (pm != null && !Regex("""(?i)remix|ver\.?|version|inst|live|feat|prod""").containsMatchIn(pm.groupValues[2])) {
+                expanded += pm.groupValues[2].trim(); expanded += pm.groupValues[1].trim()
+            }
+        }
         val seen = HashSet<String>()
-        val uniq = songs.map { it.trim() }.filter { val k = norm(it); k.isNotEmpty() && seen.add(k) }
+        val uniq = expanded.map { it.trim() }.filter { val k = norm(it); k.isNotEmpty() && seen.add(k) }
         return Parsed(uniq, origArtist ?: artist ?: kArtist ?: if (cover) null else cleanArtist(uploader), cover)
     }
 
@@ -351,7 +361,7 @@ object BtLyrics {
                 else if (!strictLength && kotlin.math.abs(d - durationSec) <= 40) 10 else if (strictLength) -30 else -5
             if (o.optString("syncedLyrics").isNotBlank()) score += 20
             if (o.optString("plainLyrics").isNotBlank()) score += 5
-            if (o.optString("trackName").contains(title, ignoreCase = true)) score += 10
+            if (track.contains(nt)) score += 10
             if (artist == null) score += minOf(25, ((dup[norm(o.optString("artistName"))] ?: 1) - 1) * 5)
             if (score > bestScore) { bestScore = score; best = o }
         }

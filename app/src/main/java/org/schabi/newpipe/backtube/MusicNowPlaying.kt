@@ -1505,7 +1505,10 @@ class MusicNowPlaying private constructor(
         val ui = YtmUi({ a }, { running }) { }
         val app = a.applicationContext
         Thread {
-            val r = runCatching { YtMusic.related(app, vid) }
+            val r = runCatching { YtMusic.related(app, vid) }.let { r ->
+                // 유튜브 뮤직이 모르는 영상(직캠·커버 등)은 관련 항목이 비어 있음 → 유튜브의 관련 영상으로
+                if (r.getOrNull().isNullOrEmpty()) runCatching { youtubeRelated(vid) }.takeIf { it.getOrNull().orEmpty().isNotEmpty() } ?: r else r
+            }
             main.post {
                 if (!running || videoId() != vid) return@post
                 col.removeAllViews()
@@ -1515,6 +1518,20 @@ class MusicNowPlaying private constructor(
             }
         }.start()
         return sv
+    }
+
+    private fun youtubeRelated(videoId: String): List<YtMusic.Section> {
+        val info = org.schabi.newpipe.util.ExtractorHelper.getStreamInfo(
+            YtAccount.youtubeServiceId, "https://www.youtube.com/watch?v=$videoId", false
+        ).blockingGet()
+        val items = info.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()
+            .filter { !it.isShortFormContent }
+            .mapNotNull { s ->
+                val id = YtApi.videoIdFromUrl(s.url) ?: return@mapNotNull null
+                YtMusic.Item(s.name, s.uploaderName.orEmpty(), s.thumbnails.lastOrNull()?.url, id, null, null, YtMusic.Kind.VIDEO)
+            }
+            .take(20)
+        return if (items.isEmpty()) emptyList() else listOf(YtMusic.Section("관련 영상", items))
     }
 
     /** 칸 글씨를 어두운 배경에 맞게 흰색으로 */

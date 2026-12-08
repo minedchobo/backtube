@@ -102,8 +102,8 @@ public class MainFragment extends BaseFragment
      */
     private boolean wideTopTabs() {
         final android.content.res.Configuration cfg = getResources().getConfiguration();
-        return cfg.smallestScreenWidthDp >= 600
-                && cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        // 태블릿은 세로여도 위 (세로에서 아래 탭이면 음악 재생 중 작은 플레이어가 탭을 가렸음)
+        return cfg.smallestScreenWidthDp >= 600;
     }
 
     @Override
@@ -163,7 +163,7 @@ public class MainFragment extends BaseFragment
      * 귤튜브: 태블릿 가로는 탭 줄이 위에 있으니 그 위 제목 줄('음악' + 검색)은 숨겨 화면을 넓게.
      * 다른 화면(채널·검색 등)으로 가면 제목 줄을 다시 보임.
      */
-    /** 탭 줄이 위에 있는지 (태블릿 가로는 늘 위, 폰은 설정) */
+    /** 탭 줄이 위에 있는지 (태블릿은 늘 위, 폰은 설정) */
     private boolean tabsOnTop() {
         return wideTopTabs() || !prefs.getBoolean(mainTabsPositionKey, true);
     }
