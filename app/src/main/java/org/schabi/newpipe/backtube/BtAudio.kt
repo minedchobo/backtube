@@ -12,8 +12,9 @@ import org.schabi.newpipe.player.playqueue.MusicPlayQueue
 
 /**
  * 귤튜브 소리 다듬기.
- *  1) 노래 넘어갈 때 페이드 — 끝 2.5초는 서서히 작아지고, 새 곡 첫 0.7초는 서서히 커짐 (음악 재생목록일 때)
- *     직접 곡을 바꿀 때(다음·이전·목록에서 고르기)도 0.25초 작아졌다가 넘어가고 새 곡은 서서히 커짐
+ *  1) 곡 사이 쉬기 — 곡을 끝까지 다 들려준 뒤 잠깐(1.2초) 조용히 쉬었다가 다음 곡을 첫 소리부터 (음악 재생목록일 때).
+ *     예전엔 끝 2.5초를 줄이고 새 곡 첫 0.7초를 키워서 곡 앞뒤가 씹혔음 — 이제 곡 소리는 건드리지 않음.
+ *     직접 곡을 바꿀 때(다음·이전·목록에서 고르기)는 지금 곡만 0.25초 작아졌다가 넘어가고, 새 곡은 처음부터 제 소리로
  *  2) 수면 타이머 — 정한 시간이 되기 30초 전부터 아주 조금씩 작아지다가 사아악 멈춤.
  *     '트랙의 끝' 은 지금 곡의 마지막 20초 동안 작아지다 멈춤.
  *  3) 끊긴 뒤 이어서 재생 (설정, 기본 켜짐) — 전화(벨·통화·보이스톡)가 오면 멈추고, 끝나면 다시 재생.
@@ -21,8 +22,7 @@ import org.schabi.newpipe.player.playqueue.MusicPlayQueue
  * 플레이어 소리 크기(exoPlayer.volume)만 바꾸고, 휴대폰 볼륨은 건드리지 않음.
  */
 object BtAudio {
-    private const val FADE_IN_MS = 700f
-    private const val FADE_OUT_MS = 2500f
+    private const val GAP_MS = 1200L
     private const val SLEEP_FADE_MS = 30_000f
     private const val TRACK_END_FADE_MS = 20_000f
     private const val SKIP_FADE_MS = 250L
@@ -33,8 +33,6 @@ object BtAudio {
     private var app: Context? = null
     /** 곡을 직접 바꾸기 전 작아지는 중 (그동안 tick 은 소리 크기를 건드리지 않음) */
     private var skipFading = false
-    /** 직접 바꾼 시각 — 새 곡 첫머리는 길이를 몰라도 서서히 커지게 */
-    private var skipAt = 0L
 
     // ---- 멈춤·재생 페이드 ----
     private const val PAUSE_FADE_MS = 200L
@@ -76,13 +74,15 @@ object BtAudio {
         return true
     }
 
-    /** 재생 직전: 멈추던 중이면 취소, 음악이면 조용히 시작해 서서히 커짐 */
+    /** 재생 직전: 멈추던 중이면 취소, 음악 중간에서 다시 틀면 조용히 시작해 서서히 커짐 (곡 첫머리는 제 소리로) */
     @JvmStatic
     fun onPlay(p: org.schabi.newpipe.player.Player) {
         pausing?.let { main.removeCallbacks(it) }
         pausing = null
+        cancelGap()
         val exo = p.exoPlayer ?: return
         if (!musicFadeOk(p)) return
+        if (exo.currentPosition < 1500) { runCatching { exo.volume = 1f }; applied = false; return }
         playAt = System.currentTimeMillis()
         runCatching { exo.volume = 0f }
         applied = true
@@ -100,7 +100,6 @@ object BtAudio {
         if (p == null || exo == null || skipFading || c == null || p.playQueue !is MusicPlayQueue
             || !p.isPlaying || p.isMuted || !crossfadeOn(c)) {
             action.run()
-            if (p?.playQueue is MusicPlayQueue && c != null && crossfadeOn(c)) skipAt = System.currentTimeMillis()
             return
         }
         skipFading = true
@@ -114,14 +113,50 @@ object BtAudio {
                     main.postDelayed(this, 16L)
                     return
                 }
-                runCatching { exo.volume = 0f }
-                applied = true
-                skipAt = System.currentTimeMillis()
                 skipFading = false
                 runCatching { action.run() }
+                // 새 곡은 첫 소리부터 제 크기로 (예전처럼 첫머리를 서서히 키우며 씹지 않게)
+                runCatching { exo.volume = 1f }
+                applied = false
             }
         }
         main.post(step)
+    }
+
+    // ---- 곡 사이 쉬기 ----
+    private var gapRun: Runnable? = null
+    private var gapIndex = -1
+
+    /** 곡 끝에서 쉬는 중 (화면은 '재생 중' 그대로) */
+    @JvmStatic
+    fun gapPending() = gapRun != null
+
+    @JvmStatic
+    fun cancelGap() {
+        gapRun?.let { main.removeCallbacks(it) }
+        gapRun = null
+    }
+
+    /**
+     * 곡을 끝까지 듣고 멈춤(pauseAtEndOfMediaItems) → 잠깐 쉬었다가 다음 곡. 이 함수가 맡았으면 true
+     * (그동안 플레이어 상태를 '멈춤'으로 바꾸지 않아 화면·알림이 깜빡이지 않음)
+     */
+    @JvmStatic
+    fun onEndOfItem(p: org.schabi.newpipe.player.Player): Boolean {
+        val exo = p.exoPlayer ?: return false
+        val q = p.playQueue as? MusicPlayQueue ?: return false
+        cancelGap()
+        gapIndex = q.index
+        val r = object : Runnable {
+            override fun run() {
+                if (gapRun !== this) return
+                gapRun = null
+                runCatching { exo.volume = 1f; applied = false; exo.play() }
+            }
+        }
+        gapRun = r
+        main.postDelayed(r, GAP_MS)
+        return true
     }
 
     /** 수면 타이머: 멈출 시각 (0 = 꺼짐) */
@@ -238,23 +273,21 @@ object BtAudio {
         val c = app
         // 노래는 배속 없이 (영상에서 쓰던 배속·꾹 2배속이 음악에 남지 않게)
         if (q is MusicPlayQueue && (p.playbackSpeed != 1f)) runCatching { p.setPlaybackSpeed(1f) }
-        if (c != null && q is MusicPlayQueue && dur > 8000 && crossfadeOn(c)) {
-            val rep = p.repeatMode
-            val hasNext = q.index < q.size() - 1 || rep == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL
-            val fin = ease(pos / FADE_IN_MS)
-            val fout = if (hasNext && rep != com.google.android.exoplayer2.Player.REPEAT_MODE_ONE) ease((dur - pos) / FADE_OUT_MS) else 1f
-            g = minOf(fin, fout)
-        }
+        // 곡 사이 쉬기: 음악 목록에서 다음 곡이 있으면 곡 끝에서 멈추게 해 두고([onEndOfItem] 이 잠깐 뒤 다음 곡)
+        val rep = p.repeatMode
+        val gapOn = c != null && q is MusicPlayQueue && crossfadeOn(c) && !sleepEndOfTrack &&
+            rep != com.google.android.exoplayer2.Player.REPEAT_MODE_ONE &&
+            (q.index < q.size() - 1 || rep == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL)
+        if (exo.pauseAtEndOfMediaItems != gapOn) runCatching { exo.pauseAtEndOfMediaItems = gapOn }
+        // 다음 곡들 정보를 미리 받아 둠 (넘어가자마자 나오게)
+        if (c != null && q is MusicPlayQueue) runCatching { BtMusicPrefetch.ahead(c, q) }
+        // 쉬는 사이에 다른 곡으로 옮겼으면 바로 재생
+        if (gapRun != null && (q == null || q.index != gapIndex)) { cancelGap(); runCatching { exo.play() } }
         // 다시 재생: 서서히 커짐
         if (playAt > 0) {
             val f = ease((System.currentTimeMillis() - playAt) / PLAY_FADE_MS)
             if (f >= 1f && p.isPlaying) playAt = 0 else g = minOf(g, if (p.isPlaying) f else 0f)
             if (System.currentTimeMillis() - playAt > 5000) playAt = 0
-        }
-        // 직접 곡을 바꾼 직후: 새 곡 길이를 아직 몰라도 첫머리는 조용히 시작해 서서히 커짐
-        if (skipAt > 0) {
-            if (System.currentTimeMillis() - skipAt > 4000 || (p.isPlaying && pos >= FADE_IN_MS)) skipAt = 0
-            else if (q is MusicPlayQueue) g = minOf(g, if (p.isPlaying) ease(pos / FADE_IN_MS) else 0f)
         }
         // 수면 타이머
         if (sleepAt > 0) {
@@ -328,9 +361,9 @@ object BtAudio {
                 Toast.makeText(a, "이 곡이 끝나면 꺼져요", Toast.LENGTH_SHORT).show()
                 after?.invoke()
             })
-            body.addView(BtSheet.row(a, R.drawable.ic_shuffle, "곡 넘어갈 때 페이드", if (crossfadeOn(a)) "켜짐 — 누르면 끔" else "꺼짐 — 누르면 켬", checked = crossfadeOn(a)) {
+            body.addView(BtSheet.row(a, R.drawable.ic_shuffle, "곡 사이 잠깐 쉬기", if (crossfadeOn(a)) "켜짐 — 곡을 끝까지 듣고 1초 쉬어요" else "꺼짐 — 바로 다음 곡", checked = crossfadeOn(a)) {
                 d.dismiss(); setCrossfade(a, !crossfadeOn(a))
-                Toast.makeText(a, if (crossfadeOn(a)) "페이드를 켰어요" else "페이드를 껐어요", Toast.LENGTH_SHORT).show()
+                Toast.makeText(a, if (crossfadeOn(a)) "곡 사이에 잠깐 쉬어요" else "곡이 끝나면 바로 다음 곡이 나와요", Toast.LENGTH_SHORT).show()
             })
         }
     }

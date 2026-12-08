@@ -928,6 +928,8 @@ class MusicFragment : BaseFragment() {
             setPadding(dp(10), 0, dp(10), 0)
         }
         val w = if (resources.configuration.smallestScreenWidthDp >= 600) 180 else 150
+        // 처음 보이는 믹스 몇 개는 뒤에서 미리 만들어 둠 → 눌렀을 때 '불러오는 중' 없이
+        BtMix.prebuild(c, seeds)
         seeds.forEach { v ->
             val t = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL

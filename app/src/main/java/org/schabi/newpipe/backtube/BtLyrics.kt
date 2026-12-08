@@ -22,6 +22,8 @@ object BtLyrics {
 
     private val wordTime = Regex("""\s*<\d+:\d+(?:[.:]\d+)?>\s*""")
     private val leadTime = Regex("""^\s*\[(\d+):(\d+)(?:[.:](\d+))?]""")
+    private val leadTimes = Regex("""^(?:\s*\[\d+:\d+(?:[.:]\d+)?])+""")
+    private fun stripLead(l: String) = stripWordTimes(l.replace(leadTimes, ""))
 
     /** "恋に<00:07.910>なって" → "恋になって" (앞뒤에 띄어쓰기가 있었으면 하나만 남김) */
     fun stripWordTimes(t: String): String =
@@ -41,6 +43,11 @@ object BtLyrics {
         cache[videoId]?.let { return it }
         // 못 찾은 건 잠깐만 기억 (인터넷이 잠깐 끊겼던 때 못 찾은 게 앱을 끌 때까지 남던 것)
         misses[videoId]?.let { if (System.currentTimeMillis() - it < 90_000) return null }
+        // 영상 자막(자동 자막 = 소리를 받아 적은 것)을 함께 받아 둠 — 가사가 맞는 곡인지, 이 영상의 몇 초에 부르는지 맞춰 봄
+        val capF = java.util.concurrent.FutureTask { BtLyricsSync.captions(c, videoId) }
+        Thread(capF, "bt-lyrics-cap").start()
+        val cap = { runCatching { capF.get(20, TimeUnit.SECONDS) }.getOrNull() }
+        val sp = { cap()?.speech }
         // 일본어·한국어 노래면 같은 글자로 된 가사만 (번역 제목 'Heroine' 으로 찾아 영어 노래 가사가 붙던 것)
         val meta = listOfNotNull(title, artist, realTitle).joinToString(" ")
         val titles = listOfNotNull(realTitle?.takeIf { it.isNotBlank() }, title).distinct()
@@ -49,21 +56,34 @@ object BtLyrics {
         val parsed = titles.map { parseSong(it, artist) }
         for ((k, t) in titles.withIndex()) {
             if (parsed[k].cover) continue
-            r = runCatching { lrclib(t, artist, durationSec, meta) }.getOrNull()
+            r = runCatching { lrclib(t, artist, durationSec, meta, sp) }.getOrNull()
             if (r != null) break
         }
         // 제목에서 푼 곡 이름 후보들 (커버·AI 커버·가사 영상 → 원곡 이름·원곡 가수, 커버면 길이 차이 크게 안 따짐)
         val main = parsed.firstOrNull { it.cover } ?: parsed.first()
         if (r == null) for (sg in main.songs.take(5)) {
             val a = main.artist
-            if (a != null && norm(a) != norm(sg)) r = runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, needTrack = true) }.getOrNull()
-            if (r == null) r = runCatching { lrclibQuery(sg, null, durationSec, !main.cover, meta) }.getOrNull()
+            if (a != null && norm(a) != norm(sg)) r = runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, sp, needTrack = true) }.getOrNull()
+            if (r == null) r = runCatching { lrclibQuery(sg, null, durationSec, !main.cover, meta, sp) }.getOrNull()
             if (r != null) break
         }
+        // 엉뚱한 곡 가사 거르기: 자막을 믿을 만한데 가사 글자가 거의 안 맞으면 버림
+        fun ok(text: String) = !BtLyricsSync.wrong(text, sp())
         if (r == null) r = runCatching { YtMusic.lyrics(c, videoId) }.getOrNull()
-            ?.takeIf { scriptOk(meta, it) }
+            ?.takeIf { scriptOk(meta, it) && ok(it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
         if (r == null) r = runCatching { fromDescriptions(c, videoId, main, meta) }.getOrNull()
+            ?.takeIf { l -> ok(l.lines.joinToString("\n") { it.text }) }
+        // 영상에 같은 말 가사 자막이 있으면 그 자막 시간으로 (이 영상에 딱 맞음). 찾은 가사가 없으면 자막 글을 가사로
+        var timed = false
+        cap()?.let { cp -> runCatching { BtLyricsSync.officialCaptions(cp, r, meta) }.getOrNull() }?.let { r = it; timed = true }
+        // 아니면 찾은 가사를 이 영상의 자동 자막에 맞춤 (뮤비 앞 연기 장면으로 어긋난 시간·시간 없는 가사)
+        r?.let { l ->
+            val s2 = sp()
+            if (!timed && s2 != null && BtLyricsSync.usable(s2, l.lines.joinToString("") { it.text })) {
+                runCatching { BtLyricsSync.retime(l, s2) }.getOrNull()?.let { r = it }
+            }
+        }
         if (r != null) { cache[videoId] = r; misses.remove(videoId) } else misses[videoId] = System.currentTimeMillis()
         return r
     }
@@ -136,15 +156,15 @@ object BtLyrics {
         ?.replace(Regex("(?i)\\s*-\\s*topic|official|vevo|チャンネル|channel|\\s+and\\s+.*$"), "")
         ?.trim()?.ifEmpty { null }
 
-    private fun lrclib(rawTitle: String, rawArtist: String?, durationSec: Long, meta: String): Lyrics? {
+    private fun lrclib(rawTitle: String, rawArtist: String?, durationSec: Long, meta: String, sp: () -> BtLyricsSync.Speech?): Lyrics? {
         // 커버면 원곡 이름·원곡 가수로 찾고, 길이 차이는 크게 따지지 않음
         val cover = coverParts(rawTitle)
         if (cover != null) {
-            if (cover.second != null) lrclibQuery(cover.first, cover.second, durationSec, false, meta)?.let { return it }
-            return lrclibQuery(cover.first, null, durationSec, false, meta)
+            if (cover.second != null) lrclibQuery(cover.first, cover.second, durationSec, false, meta, sp)?.let { return it }
+            return lrclibQuery(cover.first, null, durationSec, false, meta, sp)
         }
-        return lrclibQuery(cleanTitle(rawTitle), cleanArtist(rawArtist), durationSec, true, meta)
-            ?: lrclibQuery(cleanTitle(rawTitle), null, durationSec, true, meta)
+        return lrclibQuery(cleanTitle(rawTitle), cleanArtist(rawArtist), durationSec, true, meta, sp)
+            ?: lrclibQuery(cleanTitle(rawTitle), null, durationSec, true, meta, sp)
     }
 
     // ---------- 영상 설명란 가사 ----------
@@ -331,15 +351,17 @@ object BtLyrics {
 
     private fun norm(s: String) = s.lowercase().replace(Regex("[\\s\\p{Punct}「」『』（）・]"), "")
 
-    private fun lrclibQuery(title: String, artist: String?, durationSec: Long, strictLength: Boolean, meta: String, needTrack: Boolean = false): Lyrics? {
+    private fun lrclibQuery(
+        title: String, artist: String?, durationSec: Long, strictLength: Boolean, meta: String,
+        sp: () -> BtLyricsSync.Speech?, needTrack: Boolean = false
+    ): Lyrics? {
         val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", listOfNotNull(title, artist).joinToString(" ")).build()
         val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/backtube)").build()
         val arr = http.newCall(req).execute().use { if (!it.isSuccessful) return null; JSONArray(it.body.string()) }
         if (arr.length() == 0) return null
         // 길이가 비슷하고(±6초) 시간 붙은 가사가 있는 것 먼저
-        var best: org.json.JSONObject? = null
-        var bestScore = Int.MIN_VALUE
+        val cands = ArrayList<Pair<org.json.JSONObject, Int>>()
         val nt = norm(title)
         // 제목으로만 찾을 땐 같은 곡이 여러 번 올라온 것(=잘 알려진 원곡)을 먼저 (커버 가수 이름으론 안 나올 때)
         val dup = HashMap<String, Int>()
@@ -363,10 +385,27 @@ object BtLyrics {
             if (o.optString("plainLyrics").isNotBlank()) score += 5
             if (track.contains(nt)) score += 10
             if (artist == null) score += minOf(25, ((dup[norm(o.optString("artistName"))] ?: 1) - 1) * 5)
-            if (score > bestScore) { bestScore = score; best = o }
+            cands += o to score
         }
-        val o = best ?: return null
-        if (bestScore < 0) return null
+        if (cands.isEmpty()) return null
+        cands.sortByDescending { it.second }
+        // 영상 자동 자막과 맞춰 봄: 가사 글자가 이 영상 소리와 맞을수록 먼저, 거의 안 맞으면(다른 곡) 뺌.
+        // 뮤비처럼 길이가 달라 깎인 시간 붙은 가사도 소리와 맞으면 살림 (시간은 나중에 이 영상에 맞춰 옮김)
+        val s = sp()
+        val top = cands.take(6).map { (o, sc) ->
+            val text = o.optString("plainLyrics").ifBlank { o.optString("syncedLyrics").lines().joinToString("\n") { stripLead(it) } }
+            Triple(o, sc, runCatching { BtLyricsSync.score(text, s) }.getOrNull())
+        }
+        val heard = top.any { (it.third ?: 0f) >= 0.3f }
+        val ranked = if (!heard) cands.map { Triple(it.first, it.second, null as Float?) }
+            else top.filter { (it.third ?: 0f) >= 0.15f }.map { (o, sc, f) ->
+                // 소리와 맞으면 길이 차이로 깎인 점수는 돌려줌
+                val back = if (durationSec > 0 && kotlin.math.abs(o.optDouble("duration", 0.0) - durationSec) > 6) 40 else 0
+                Triple(o, sc + back + ((f ?: 0f) * 60).toInt(), f)
+            }
+        val pick = ranked.maxByOrNull { it.second } ?: return null
+        val o = pick.first
+        if (pick.second < 0) return null
         val synced = o.optString("syncedLyrics")
         if (synced.isNotBlank()) {
             // 한 줄 앞에 시각이 여러 개([00:01.00][00:20.00]가사)면 그 시각마다 같은 가사 한 줄씩

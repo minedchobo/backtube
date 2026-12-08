@@ -1019,6 +1019,8 @@ class MusicNowPlaying private constructor(
 
         val rv = RecyclerView(a)
         rv.layoutManager = LinearLayoutManager(a)
+        // 보이는 곡·손가락 대는 곡을 미리 받아 둠 → 멀리 있는 곡을 눌러도 바로
+        BtMusicPrefetch.watch(rv) { i -> q?.getItem(i)?.url?.let { org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(it) } }
         rv.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun getItemCount() = q?.size() ?: 0
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {

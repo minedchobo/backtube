@@ -1067,6 +1067,12 @@ public final class Player implements PlaybackListener, Listener {
                     + "playWhenReady = [" + playWhenReady + "], "
                     + "reason = [" + reason + "]");
         }
+        // 귤튜브: 음악 곡을 끝까지 듣고 멈춘 것 = 곡 사이 쉬기 → 화면은 '재생 중' 그대로, 잠깐 뒤 다음 곡
+        if (!playWhenReady && reason == com.google.android.exoplayer2.Player
+                .PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                && org.schabi.newpipe.backtube.BtAudio.onEndOfItem(this)) {
+            return;
+        }
         final int playbackState = exoPlayerIsNull()
                 ? com.google.android.exoplayer2.Player.STATE_IDLE
                 : simpleExoPlayer.getPlaybackState();
@@ -1871,6 +1877,12 @@ public final class Player implements PlaybackListener, Listener {
         if (audioReactor == null || exoPlayerIsNull()) {
             return;
         }
+        // 귤튜브: 곡 사이에 쉬는 중이면 다음 곡으로 가지 않고 멈춤으로
+        if (org.schabi.newpipe.backtube.BtAudio.gapPending()) {
+            org.schabi.newpipe.backtube.BtAudio.cancelGap();
+            changeState(STATE_PAUSED);
+            return;
+        }
 
         simpleExoPlayer.pause();
         saveStreamProgressState();
@@ -1881,7 +1893,7 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "onPlayPause() called");
         }
 
-        if (getPlayWhenReady()
+        if ((getPlayWhenReady() || org.schabi.newpipe.backtube.BtAudio.gapPending())
                 // When state is completed (replay button is shown) then (re)play and do not pause
                 && currentState != STATE_COMPLETED) {
             pause();

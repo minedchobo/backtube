@@ -515,6 +515,7 @@ class QueuePanel(
             layoutManager = LinearLayoutManager(a)
             adapter = Adapter()
         }
+        BtMusicPrefetch.watch(rv) { i -> queue?.getItem(i)?.url?.let { org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(it) } }
         p.addView(rv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         list = rv
         root.addView(p, panelParams(side))

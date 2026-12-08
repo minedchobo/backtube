@@ -63,7 +63,14 @@ class YtmPageFragment : BaseFragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val c = requireContext()
         body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(40)) }
-        return ScrollView(c).apply {
+        return object : ScrollView(c) {
+            // 손가락을 대는 순간 그 곡 정보를 받기 시작 (누를 때쯤 거의 다 받아져 있음)
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) runCatching { BtMusicPrefetch.touchRows(c.applicationContext, prefetchRows, ev.rawX, ev.rawY) }
+                return super.onInterceptTouchEvent(ev)
+            }
+        }.apply {
+            setOnScrollChangeListener { _, _, _, _, _ -> BtMusicPrefetch.later(prefetchVisible, 500) }
             isVerticalScrollBarEnabled = false
             addView(BtUi.centered(c, body, maxDp = 1100, wrapHeight = true))
         }
@@ -127,23 +134,29 @@ class YtmPageFragment : BaseFragment() {
             return
         }
         pageData?.let { show(it); return }
+        // 조금 전에 연 화면이면 기다리지 않고 바로
+        cachedPage(id)?.let { pageData = it; show(it); return }
         body.removeAllViews()
         body.addView(loading())
         val app = requireContext().applicationContext
         bg {
+            // 재생목록: 유튜브 재생목록 쪽도 동시에 받아 둠 (유튜브 뮤직이 곡을 안 주면 차례로 받느라 두 배 걸리던 것)
+            val ytF = if (id.startsWith("VL")) ytPool.submit<Pair<String, List<YtMusic.Item>>> {
+                YtMusic.youtubePlaylist(app, id.removePrefix("VL"))
+            } else null
             val r = runCatching {
                 val p = YtMusic.page(app, id)
                 // 유튜브 뮤직이 곡 목록을 안 줄 때가 있음(일부 재생목록) → 유튜브 재생목록에서 곡을 받아 채움
-                if (!p.header.isArtist && p.tracks.isEmpty() && id.startsWith("VL")) {
+                if (!p.header.isArtist && p.tracks.isEmpty() && ytF != null) {
                     // (한국 등 Premium 전용 지역에선 유튜브 뮤직이 재생목록도 안 줌) → 유튜브 재생목록 페이지에서
-                    val (name, tr) = YtMusic.youtubePlaylist(app, id.removePrefix("VL"))
+                    val (name, tr) = ytF.get(25, java.util.concurrent.TimeUnit.SECONDS)
                     p.copy(header = p.header.copy(title = p.header.title.ifBlank { name }, thumb = p.header.thumb ?: tr.firstOrNull()?.thumb,
                         subtitle = p.header.subtitle.ifBlank { "${tr.size}곡" }), tracks = tr)
                 } else p
             }
             main.post {
                 if (!isAdded || view == null) return@post
-                r.onSuccess { pageData = it; show(it) }.onFailure {
+                r.onSuccess { pageData = it; putPage(id, it); show(it) }.onFailure {
                     body.removeAllViews()
                     body.addView(BtUi.text(requireContext(), "불러오지 못했어요.\n${BtErrors.friendly(it.message)}", 15f, alpha = 0.7f).apply {
                         setPadding(dp(18), dp(20), dp(18), dp(20))
@@ -153,15 +166,27 @@ class YtmPageFragment : BaseFragment() {
         }
     }
 
+    /** 미리 받기용: 화면의 곡 줄과 그 영상 id */
+    private val prefetchRows = ArrayList<Pair<View, String>>()
+    private val prefetchVisible = Runnable { context?.let { BtMusicPrefetch.visibleRows(it.applicationContext, prefetchRows) } }
+
     private fun show(p: YtMusic.Page) {
         drawnPlayingId = playingId()
         body.removeAllViews()
+        prefetchRows.clear()
         if (p.header.title.isNotBlank()) setTitle(p.header.title)
         if (p.header.isArtist) artistHeader(p) else listHeader(p)
         if (p.tracks.isNotEmpty()) {
             val sec = YtMusic.Section(p.header.title, p.tracks)
             body.addView(View(requireContext()), LinearLayout.LayoutParams(1, dp(6)))
-            p.tracks.forEachIndexed { i, t -> body.addView(numberedRow(sec, t, i + 1)) }
+            p.tracks.forEachIndexed { i, t ->
+                val row = numberedRow(sec, t, i + 1)
+                t.videoId?.let { prefetchRows += row to it }
+                body.addView(row)
+            }
+            // 처음 보이는 곡들 + 첫 곡(▶ 로 틀 곡)은 바로
+            p.tracks.firstOrNull()?.videoId?.let { BtMusicPrefetch.video(requireContext().applicationContext, it, force = true) }
+            BtMusicPrefetch.later(prefetchVisible, 700)
         }
         p.sections.forEach { runCatching { body.addView(ui.shelf(it)) } }
     }
@@ -586,6 +611,17 @@ class YtmPageFragment : BaseFragment() {
     }
 
     companion object {
+        /** 조금 전에 연 재생목록·앨범·아티스트 화면 (15분) — 다시 열 때 기다림 없이 */
+        private val pages = object : LinkedHashMap<String, Pair<Long, YtMusic.Page>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, YtMusic.Page>>?) = size > 24
+        }
+        private fun cachedPage(id: String): YtMusic.Page? = synchronized(pages) {
+            pages[id]?.takeIf { System.currentTimeMillis() - it.first < 15 * 60_000L }?.second
+        }
+        private fun putPage(id: String, p: YtMusic.Page) = synchronized(pages) { pages[id] = System.currentTimeMillis() to p }
+
+        private val ytPool = BtThreads.pool(2, "ytpl")
+
         private const val ARG_ID = "id"
         private const val ARG_TITLE = "title"
 

@@ -45,23 +45,60 @@ object BtMix {
         }.start()
     }
 
+    /** 조금 전에 만든 믹스 (20분) — 믹스 화면을 다시 열거나 ▶ 로 틀 때 기다림 없이 */
+    private val made = object : LinkedHashMap<String, Pair<Long, List<YtApi.Video>>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<YtApi.Video>>>?) = size > 12
+    }
+
+    /** 만드는 중인 믹스 — 미리 만들기와 화면 열기가 겹치면 같은 걸 기다림 */
+    private val making = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<List<YtApi.Video>>>()
+    private val prePool = BtThreads.pool(1, "mixpre", BtThreads.BACKGROUND)
+
+    /** 음악 탭에 보이는 믹스 카드: 누르기 전에 뒤에서 미리 만들어 둠 (와이파이 또는 데이터 미리 받기 허용일 때) */
+    fun prebuild(c: Context, seeds: List<YtApi.Video>) {
+        val app = c.applicationContext
+        if (!BtPrefetch.allowed(app)) return
+        seeds.take(3).forEach { v ->
+            if (cached(v.id) == null && !making.containsKey(v.id)) {
+                prePool.submit { runCatching { build(app, v.id, v.title, v.channel, v.thumbnail) } }
+            }
+        }
+    }
+
+    private fun cached(seedId: String) = synchronized(made) {
+        made[seedId]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000L }?.second
+    }
+
     /** 백그라운드에서. 첫 곡 = 시작 곡. 쇼츠는 넣지 않음 (시작 곡은 그대로) */
     fun build(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
+        cached(seedId)?.let { return it }
+        val task = java.util.concurrent.FutureTask { buildNow(c, seedId, title, artist, thumb) }
+        val running = making.putIfAbsent(seedId, task)
+        if (running != null) return running.get(60, TimeUnit.SECONDS)
+        try { task.run(); return task.get() } finally { making.remove(seedId) }
+    }
+
+    private fun buildNow(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
         val l = buildRaw(c, seedId, title, artist, thumb)
         val s = runCatching { BtShorts.shortIds(c, l.drop(1).map { it.id }) }.getOrDefault(emptySet())
-        return if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
+        val out = if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
+        if (out.size >= 2) synchronized(made) { made[seedId] = System.currentTimeMillis() to out }
+        // 믹스 첫 몇 곡은 곡 정보를 미리 받아 둠 (▶ 를 누르면 바로)
+        out.take(3).forEach { BtMusicPrefetch.video(c, it.id) }
+        return out
     }
 
     private fun buildRaw(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
         val seed = YtApi.Video(seedId, title, artist, thumb)
-        // 1) 공식 믹스
+        // 1) 공식 믹스 · 1-2) 유튜브 믹스를 동시에 받음 (차례로 받느라 기다리던 것)
+        val fYtMix = pool.submit<List<YtApi.Video>> { runCatching { youtubeMix(seedId) }.getOrDefault(emptyList()) }
         val official = runCatching { YtMusic.automix(c, seedId) }.getOrDefault(emptyList())
             .mapNotNull { it.videoId?.let { id -> YtApi.Video(id, it.title, it.subtitle.substringBefore(" • ").ifBlank { null }, it.thumb) } }
         if (official.size >= 10) {
             return listOf(seed) + sameSongOnce(seed, official.filter { it.id != seedId }).take(49)
         }
         // 1-2) 유튜브 뮤직이 안 되는 곳(프리미엄 아님): 유튜브가 무료로 주는 '믹스' 재생목록(RD…) 그대로
-        val ytMix = runCatching { youtubeMix(seedId) }.getOrDefault(emptyList()).filter { it.id != seedId && !isMeme(it) }
+        val ytMix = runCatching { fYtMix.get(25, TimeUnit.SECONDS) }.getOrDefault(emptyList()).filter { it.id != seedId && !isMeme(it) }
             .distinctBy { it.id }.let { sameSongOnce(seed, it) }
         if (ytMix.size >= 10) {
             return listOf(seed) + ytMix.take(49)
