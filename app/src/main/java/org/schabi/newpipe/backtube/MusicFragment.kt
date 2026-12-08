@@ -817,7 +817,7 @@ class MusicFragment : BaseFragment() {
     /** 네트워크 요청 여러 개를 동시에 (순서 유지) */
     private fun <T, R> pmap(list: List<T>, f: (T) -> R): List<R> {
         if (list.size <= 1) return list.map(f)
-        val ex = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, list.size))
+        val ex = BtThreads.pool(minOf(6, list.size), "music")
         try {
             return list.map { ex.submit(java.util.concurrent.Callable { f(it) }) }.map { it.get() }
         } finally {

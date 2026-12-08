@@ -17,7 +17,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -38,7 +37,8 @@ import io.reactivex.rxjava3.disposables.Disposable
  * 그 아래 기존 새 영상 피드.
  */
 class SubsFragment : BaseFragment() {
-    private lateinit var row: LinearLayout
+    /** 채널 줄 — 화면에 보이는 칸만 만들고, 바뀐 칸만 다시 그림 (예전엔 채널 수백 개를 한꺼번에 만들었음) */
+    private val chips = ChipAdapter()
     private lateinit var empty: LinearLayout
     private lateinit var emptyBtn: TextView
     private lateinit var emptyMsg: TextView
@@ -69,14 +69,17 @@ class SubsFragment : BaseFragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        row = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val row = androidx.recyclerview.widget.RecyclerView(c).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(c, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false)
+            adapter = chips
+            itemAnimator = null
+            isNestedScrollingEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
             setPadding(dp(8), dp(8), dp(8), dp(6))
         }
-        bar.addView(HorizontalScrollView(c).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(row)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        bar.addView(row, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         // > 전체 채널
         val all = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -229,42 +232,63 @@ class SubsFragment : BaseFragment() {
     private fun fill(list: List<SubscriptionEntity>) {
         if (!isAdded) return
         val c = requireContext()
-        row.removeAllViews()
         val first = subCount < 0
         subCount = list.size
         if (!importing) updateEmpty()
+        chips.submitList(list)   // 이미 이름순
         if (list.isEmpty()) {
             // 처음 열었는데 비어 있으면 바로 한 번 가져와 봄
             if (first && org.schabi.newpipe.ytaccount.YtAccount.isLoggedIn(c)) importNow(quiet = true)
-            return
         }
-        for (s in list) row.addView(chip(s))   // 이미 이름순
     }
 
-    private fun chip(s: SubscriptionEntity): View {
-        val c = requireContext()
-        val v = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+    private class ChipHolder(val box: LinearLayout, val img: ImageView, val name: TextView) :
+        androidx.recyclerview.widget.RecyclerView.ViewHolder(box) {
+        var url: String? = null
+    }
+
+    private inner class ChipAdapter : androidx.recyclerview.widget.ListAdapter<SubscriptionEntity, ChipHolder>(
+        object : androidx.recyclerview.widget.DiffUtil.ItemCallback<SubscriptionEntity>() {
+            override fun areItemsTheSame(a: SubscriptionEntity, b: SubscriptionEntity) = a.serviceId == b.serviceId && a.url == b.url
+            override fun areContentsTheSame(a: SubscriptionEntity, b: SubscriptionEntity) = a.name == b.name && a.avatarUrl == b.avatarUrl
         }
-        val img = ImageView(c).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = BtUi.rounded(0x33808080, dp(28).toFloat())
-            clipToOutline = true
+    ) {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChipHolder {
+            val c = parent.context
+            val v = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+            }
+            val img = ImageView(c).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = BtUi.rounded(0x33808080, dp(28).toFloat())
+                clipToOutline = true
+            }
+            v.addView(img, LinearLayout.LayoutParams(dp(56), dp(56)))
+            // 실제 채널 이름, 길면 … (칸이 밀리지 않게 폭 고정)
+            val name = BtUi.text(c, "", 12f, lines = 1).apply {
+                gravity = Gravity.CENTER
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(4), 0, 0)
+            }
+            v.addView(name, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
+            val h = ChipHolder(v, img, name)
+            BtUi.clickable(v) {
+                val s = currentList.getOrNull(h.bindingAdapterPosition) ?: return@clickable
+                NavigationHelper.openChannelFragment(requireActivity().supportFragmentManager, s.serviceId, s.url, s.name ?: "")
+            }
+            return h
         }
-        CoilHelper.loadAvatar(img, s.avatarUrl)
-        v.addView(img, LinearLayout.LayoutParams(dp(56), dp(56)))
-        // 실제 채널 이름, 길면 … (칸이 밀리지 않게 폭 고정)
-        v.addView(BtUi.text(c, s.name ?: "", 12f, lines = 1).apply {
-            gravity = Gravity.CENTER
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(4), 0, 0)
-        }, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
-        BtUi.clickable(v) {
-            NavigationHelper.openChannelFragment(requireActivity().supportFragmentManager, s.serviceId, s.url, s.name ?: "")
+
+        override fun onBindViewHolder(h: ChipHolder, position: Int) {
+            val s = getItem(position)
+            h.name.text = s.name ?: ""
+            if (h.url != s.avatarUrl || h.img.drawable == null) {
+                h.url = s.avatarUrl
+                CoilHelper.loadAvatar(h.img, s.avatarUrl)
+            }
         }
-        return v
     }
 }
 

@@ -66,7 +66,6 @@ import org.schabi.newpipe.error.UserAction
 import org.schabi.newpipe.extractor.exceptions.AccountTerminatedException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import org.schabi.newpipe.extractor.utils.Utils.isNullOrEmpty
 import org.schabi.newpipe.fragments.BaseStateFragment
 import org.schabi.newpipe.info_list.ItemViewMode
 import org.schabi.newpipe.info_list.dialog.InfoItemDialog
@@ -172,6 +171,7 @@ class FeedFragment : BaseStateFragment<FeedState>() {
     override fun onResume() {
         super.onResume()
         updateRelativeTimeViews()
+        view?.post { flushPendingErrors() }
 
         if (groupName.isNotEmpty()) {
             activity?.supportActionBar?.subtitle = groupName
@@ -422,6 +422,8 @@ class FeedFragment : BaseStateFragment<FeedState>() {
      * 귤튜브: 자주 올리는 채널이 줄줄이 이어지지 않게 섞음 (대체로 최신순은 유지).
      * 같은 채널은 바로 앞 3개 안에 다시 안 나오게 미뤘다가, 8칸 넘게 밀리면 그냥 넣음.
      */
+    private var diversifySeq = 0
+
     private fun diversify(items: List<StreamItem>): List<StreamItem> {
         fun ch(i: StreamItem) = i.streamWithState.stream.uploaderUrl
         val out = ArrayList<StreamItem>(items.size)
@@ -452,11 +454,30 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         // This need to be saved in a variable as the update occurs async
         val oldOldestSubscriptionUpdate = oldestSubscriptionUpdate
 
-        groupAdapter.updateAsync(diversify(loadedState.items), false) {
-            oldOldestSubscriptionUpdate?.run {
-                highlightNewItemsAfter(oldOldestSubscriptionUpdate)
-            }
-        }
+        // 귤튜브: 채널 섞기는 뒤에서 (영상이 수천 개면 화면이 잠깐 멈췄음). 늦게 끝난 옛 결과는 버림
+        val seq = ++diversifySeq
+        val raw = loadedState.items
+        disposables.add(
+            Single.fromCallable { diversify(raw) }
+                .subscribeOn(Schedulers.computation())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe({ list ->
+                    if (seq != diversifySeq || view == null) return@subscribe
+                    val highlight = {
+                        oldOldestSubscriptionUpdate?.run {
+                            highlightNewItemsAfter(oldOldestSubscriptionUpdate)
+                        }
+                    }
+                    // 영상이 많으면(수백~수천) 바뀐 곳을 하나씩 알려 주는 것보다 통째로 바꾸는 게 훨씬 가벼움
+                    // (하나씩 알리면 목록이 그 변경을 처리하느라 0.5초씩 멈췄음)
+                    if (list.size > 200 || groupAdapter.itemCount > 200) {
+                        groupAdapter.replaceAll(list)
+                        highlight()
+                    } else {
+                        groupAdapter.updateAsync(list, false) { highlight() }
+                    }
+                }, { t -> Log.e(TAG, "diversify", t) })
+        )
 
         listState?.run {
             feedBinding.itemsList.layoutManager?.onRestoreInstanceState(listState)
@@ -514,7 +535,35 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         }
     }
 
+    /**
+     * 귤튜브: 피드 오류 창은 구독 탭을 보고 있을 때만 (다른 탭 위에 갑자기 뜨지 않게).
+     * 안 보고 있으면 모아 두었다가 구독 탭을 열 때 보여 줌.
+     */
+    private var pendingItemsErrors: List<Throwable> = emptyList()
+
+    private fun tabShown() = isResumed && isMenuVisible && (parentFragment?.isMenuVisible ?: true)
+
+    override fun setMenuVisibility(menuVisible: Boolean) {
+        super.setMenuVisibility(menuVisible)
+        if (menuVisible) view?.post { flushPendingErrors() }
+    }
+
+    private fun flushPendingErrors() {
+        if (pendingItemsErrors.isEmpty() || !tabShown()) return
+        val e = pendingItemsErrors
+        pendingItemsErrors = emptyList()
+        handleItemsErrors(e)
+    }
+
+    /** '취소'를 고른 채널은 다시 묻지 않음 */
+    private fun goneIgnored() = requireContext().getSharedPreferences("bt_feed_gone", Context.MODE_PRIVATE)
+
     private fun handleItemsErrors(errors: List<Throwable>) {
+        if (errors.isEmpty()) return
+        if (!tabShown()) {
+            pendingItemsErrors = pendingItemsErrors + errors
+            return
+        }
         errors.forEachIndexed { i, t ->
             if (t is FeedLoadService.RequestException &&
                 t.cause is ContentNotAvailableException
@@ -528,6 +577,10 @@ class FeedFragment : BaseStateFragment<FeedState>() {
                         .observeOn(AndroidSchedulers.mainThread())
                         .subscribe(
                             { subscriptionEntity ->
+                                if (goneIgnored().getBoolean(subscriptionEntity.url.orEmpty(), false)) {
+                                    handleItemsErrors(errors.subList(i + 1, errors.size))
+                                    return@subscribe
+                                }
                                 handleFeedNotAvailable(
                                     subscriptionEntity,
                                     t.cause,
@@ -553,38 +606,22 @@ class FeedFragment : BaseStateFragment<FeedState>() {
         cause: Throwable?,
         nextItemsErrors: List<Throwable>
     ) {
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val isFastFeedModeEnabled = sharedPreferences.getBoolean(
-            getString(R.string.feed_use_dedicated_fetch_method_key),
-            true
-        )
-
-        val builder = AlertDialog.Builder(requireContext())
-            .setTitle(R.string.feed_load_error)
-            .setPositiveButton(R.string.unsubscribe) { _, _ ->
+        // 귤튜브: 쉬운 말로. 예전엔 '빠른 모드 비활성화' 단추가 있었는데 누르면 구독 영상 받기가 아주 느려져서 뺌.
+        // 고르지 않고 닫아도(바깥 누름·뒤로) '그대로 두기'와 같음 → 다음에 다시 묻지 않음
+        val name = subscriptionEntity.name.orEmpty()
+        val why = if (cause is AccountTerminatedException) "채널이 정지됐어요." else "채널이 없어졌거나 주소가 바뀌었어요."
+        val keep = { goneIgnored().edit { putBoolean(subscriptionEntity.url.orEmpty(), true) } }
+        AlertDialog.Builder(requireContext())
+            .setTitle("'$name' 채널을 볼 수 없어요")
+            .setMessage("$why\n구독 목록에서 뺄까요?")
+            .setPositiveButton("구독 취소") { _, _ ->
                 SubscriptionManager(requireContext())
                     .deleteSubscription(subscriptionEntity.serviceId, subscriptionEntity.url!!)
                     .subscribe()
                 handleItemsErrors(nextItemsErrors)
             }
-            .setNegativeButton(R.string.cancel, null)
-
-        var message = getString(R.string.feed_load_error_account_info, subscriptionEntity.name)
-        if (cause is AccountTerminatedException) {
-            message += "\n" + getString(R.string.feed_load_error_terminated)
-        } else if (cause is ContentNotAvailableException) {
-            if (isFastFeedModeEnabled) {
-                message += "\n" + getString(R.string.feed_load_error_fast_unknown)
-                builder.setNeutralButton(R.string.feed_use_dedicated_fetch_method_disable_button) { _, _ ->
-                    sharedPreferences.edit {
-                        putBoolean(getString(R.string.feed_use_dedicated_fetch_method_key), false)
-                    }
-                }
-            } else if (!isNullOrEmpty(cause.message)) {
-                message += "\n" + cause.message
-            }
-        }
-        builder.setMessage(message)
+            .setNegativeButton("그대로 두기") { _, _ -> keep() }
+            .setOnCancelListener { keep() }
             .show()
     }
 

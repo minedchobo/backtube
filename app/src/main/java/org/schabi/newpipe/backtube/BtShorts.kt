@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 object BtShorts {
     private const val PREFS = "bt_shorts_check"
     private val mem = ConcurrentHashMap<String, Boolean>()
-    private val pool = Executors.newFixedThreadPool(8)
+    private val pool = BtThreads.pool(8, "shorts-check", BtThreads.BACKGROUND)
     private val http = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()

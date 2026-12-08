@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  *     같은 곡의 다른 버전(라이브·가사 영상 등)은 하나만 남기고, 섞어서 최대 50곡.
  */
 object BtMix {
-    private val pool = Executors.newFixedThreadPool(6)
+    private val pool = BtThreads.pool(6, "mix")
 
     /**
      * 믹스 재생: 시작 곡부터 바로 음악 화면으로 틀고(기다림·알림 없이),

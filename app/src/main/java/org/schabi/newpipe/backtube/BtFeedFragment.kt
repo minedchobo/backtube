@@ -294,7 +294,7 @@ class BtFeedFragment : Fragment() {
             return out
         }
 
-        private val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        private val pool = BtThreads.pool(6, "home")
 
         /** 칸 수: 넓은 태블릿 가로 3, 그보다 좁으면 2 (유튜브 앱과 같게) */
         fun gridSpan(widthDp: Int) = if (widthDp >= 1000) 3 else 2
@@ -305,7 +305,7 @@ class BtFeedFragment : Fragment() {
         }.getOrDefault(emptyList())
 
         /** 영상의 '이어지는 영상'만 가볍게 (재생 주소 풀기 같은 무거운 일은 안 함) */
-        private val titlePool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        private val titlePool = BtThreads.pool(6, "home-title")
 
         private fun related(url: String): List<StreamInfoItem> {
             // 유튜브 쪽 기본 언어(영국 영어)로 받으면 조회수는 정확하지만 '번역된 영어 제목'이 섞여 나옴.

@@ -108,7 +108,7 @@ class ShortsFragment : BaseFragment() {
     private val pool = Executors.newFixedThreadPool(4)
 
     /** 채널별 쇼츠 모으기 전용 */
-    private val feedPool = Executors.newFixedThreadPool(6)
+    private val feedPool = BtThreads.pool(6, "shorts-feed", BtThreads.BACKGROUND)
     private var current = -1
 
     /** 지금 2배속을 걸고 있는 칸 (넘기기·쇼츠 바뀜 때 바로 끄려고). */
