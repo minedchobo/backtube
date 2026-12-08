@@ -191,7 +191,8 @@ object DetailExtras {
                         a.runOnUiThread {
                             Toast.makeText(
                                 app,
-                                if (msg.contains("403") || msg.contains("insufficient", true))
+                                if (e is YtApi.NoChannel) msg
+                                else if (msg.contains("403") || msg.contains("insufficient", true))
                                     "댓글을 쓰려면 다시 로그인해야 해요 (보관함 → 계정 → 로그아웃 후 로그인)"
                                 else "올리지 못했어요: $msg",
                                 Toast.LENGTH_LONG

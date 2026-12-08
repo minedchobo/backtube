@@ -102,7 +102,7 @@ object SaveToPlaylist {
         r.addView(th, LinearLayout.LayoutParams(dp(72), dp(42)))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
         col.addView(BtUi.text(a, p.title, 16f, lines = 1).apply { ellipsize = TextUtils.TruncateAt.END })
-        col.addView(BtUi.text(a, listOf(BtSheet.privacyName(p.privacy), "동영상 ${p.count}개").filter { it.isNotEmpty() }.joinToString(" • "), 13f)
+        col.addView(BtUi.text(a, listOf(if (org.schabi.newpipe.ytaccount.DeviceLists.isDevice(p.id)) "이 기기" else BtSheet.privacyName(p.privacy), "동영상 ${p.count}개").filter { it.isNotEmpty() }.joinToString(" • "), 13f)
             .apply { setTextColor(BtSheet.sub(a)) })
         r.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val mark = ImageView(a)
@@ -168,7 +168,8 @@ object SaveToPlaylist {
                 })
             }
             privRow()
-            body.addView(holder)
+            // 채널 없는 계정은 이 기기에 저장 → 공개 상태가 의미 없음
+            if (!YtAccount.noChannel(a)) body.addView(holder)
             val make = BtUi.text(a, "만들기", 16f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setTextColor(android.graphics.Color.BLACK)

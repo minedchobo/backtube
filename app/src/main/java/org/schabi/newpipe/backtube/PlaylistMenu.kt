@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import org.schabi.newpipe.R
 import org.schabi.newpipe.util.external_communication.ShareUtils
+import org.schabi.newpipe.ytaccount.DeviceLists
 import org.schabi.newpipe.ytaccount.YtAccount
 import org.schabi.newpipe.ytaccount.YtApi
 
@@ -26,7 +27,7 @@ object PlaylistMenu {
     private fun delete(a: Activity, p: YtApi.Playlist, onChanged: () -> Unit) {
         android.app.AlertDialog.Builder(a)
             .setTitle("재생목록 삭제")
-            .setMessage("'${p.title}' 재생목록을 유튜브에서 삭제할까요?\n삭제하면 되돌릴 수 없어요. (영상 자체는 지워지지 않아요)")
+            .setMessage("'${p.title}' 재생목록을 " + (if (DeviceLists.isDevice(p.id)) "이 기기에서" else "유튜브에서") + " 삭제할까요?\n삭제하면 되돌릴 수 없어요. (영상 자체는 지워지지 않아요)")
             .setNegativeButton("취소", null)
             .setPositiveButton("삭제") { _, _ ->
                 call(a, { it.deletePlaylist(p.id) }) { toast(a, "'${p.title}' 삭제했어요"); onChanged() }
@@ -51,8 +52,8 @@ object PlaylistMenu {
                 })
             }
             privRow()
-            body.addView(privHolder)
-            body.addView(BtSheet.row(a, R.drawable.ic_people, "공동작업",
+            if (!DeviceLists.isDevice(p.id)) body.addView(privHolder)
+            if (!DeviceLists.isDevice(p.id)) body.addView(BtSheet.row(a, R.drawable.ic_people, "공동작업",
                 "유튜브가 다른 앱에 이 설정을 열어 주지 않아요 · 누르면 유튜브에서 열기") {
                 ShareUtils.openUrlInBrowser(a, "https://www.youtube.com/playlist?list=" + p.id)
             })

@@ -19,6 +19,7 @@ import org.schabi.newpipe.local.history.HistoryRecordManager
 import org.schabi.newpipe.util.NavigationHelper
 import org.schabi.newpipe.util.image.CoilHelper
 import org.schabi.newpipe.ytaccount.AccountActivity
+import org.schabi.newpipe.ytaccount.DeviceLists
 import org.schabi.newpipe.ytaccount.YtAccount
 import org.schabi.newpipe.ytaccount.YtApi
 import org.schabi.newpipe.ytaccount.YtListActivity
@@ -92,7 +93,7 @@ class LibraryFragment : BaseFragment() {
         list.addView(BtUi.navRow(c, R.drawable.ic_history, "기록", "내가 본 동영상") {
             NavigationHelper.openStatisticFragment(fm())
         })
-        list.addView(BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", "유튜브 계정") {
+        list.addView(BtUi.navRow(c, R.drawable.ic_thumb_up, "좋아요 표시한 동영상", if (YtAccount.noChannel(c)) "이 기기에 저장" else "유튜브 계정") {
             needLogin { YtListActivity.openLiked(c) }
         })
         list.addView(BtUi.navRow(c, R.drawable.ic_bookmark, "저장한 재생목록", "이 기기에 저장") {
@@ -229,8 +230,15 @@ class LibraryFragment : BaseFragment() {
             }
             return
         }
+        val noChannel = YtAccount.noChannel(c)
+        if (noChannel) {
+            // 채널 없는 계정: 재생목록·좋아요를 이 기기에 저장해서 똑같이 씀
+            playlistBox.addView(BtUi.text(c, "유튜브 채널이 없는 계정이라 재생목록은 이 기기에 저장돼요.", 14f, alpha = 0.6f).apply {
+                setPadding(dp(18), dp(4), dp(18), dp(8))
+            })
+        }
         if (lists.isEmpty()) {
-            playlistBox.addView(BtUi.text(c, "유튜브에 만든 재생목록이 없어요.", 15f, alpha = 0.6f).apply {
+            playlistBox.addView(BtUi.text(c, if (noChannel) "아직 만든 재생목록이 없어요." else "유튜브에 만든 재생목록이 없어요.", 15f, alpha = 0.6f).apply {
                 setPadding(dp(18), dp(4), dp(18), dp(8))
             })
         }
@@ -249,7 +257,7 @@ class LibraryFragment : BaseFragment() {
             row.addView(box)
             val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(BtUi.text(c, p.title, 17f, lines = 2))
-            texts.addView(BtUi.text(c, listOf(BtSheet.privacyName(p.privacy), "재생목록").filter { it.isNotEmpty() }.joinToString(" • "),
+            texts.addView(BtUi.text(c, listOf(if (DeviceLists.isDevice(p.id)) "이 기기" else BtSheet.privacyName(p.privacy), "재생목록").filter { it.isNotEmpty() }.joinToString(" • "),
                 14f, alpha = 0.65f).apply { setPadding(0, dp(4), 0, 0) })
             row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
             // ⋮ : 수정 · 삭제 (누를 때만 메뉴가 뜸)

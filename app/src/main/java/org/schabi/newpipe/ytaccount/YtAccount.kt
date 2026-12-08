@@ -33,6 +33,9 @@ object YtAccount {
     fun saveLogin(c: Context, title: String, avatar: String?) = prefs(c).edit().putBoolean("logged_in", true).putString("channel_title", title)
         .putString("channel_avatar", avatar).apply()
 
+    /** 유튜브 채널이 없는 구글 계정 (재생목록·좋아요는 이 기기에 저장) */
+    fun noChannel(c: Context) = isLoggedIn(c) && channelTitle(c) == YtApi.NO_CHANNEL_TITLE
+
     fun channelId(c: Context): String? = prefs(c).getString("channel_id", null)
     fun saveChannelId(c: Context, id: String?) = prefs(c).edit().putString("channel_id", id).apply()
     fun channelCountry(c: Context): String? = prefs(c).getString("channel_country", null)

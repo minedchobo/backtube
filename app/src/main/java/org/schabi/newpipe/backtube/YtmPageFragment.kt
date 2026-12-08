@@ -257,6 +257,7 @@ class YtmPageFragment : BaseFragment() {
         BtUi.clickable(share) {
             val url = when {
                 browseId == LIKED_ID -> null
+                browseId?.startsWith(ACCOUNT_PREFIX + org.schabi.newpipe.ytaccount.DeviceLists.PREFIX) == true -> null
                 browseId?.startsWith(ACCOUNT_PREFIX) == true -> "https://www.youtube.com/playlist?list=" + browseId!!.removePrefix(ACCOUNT_PREFIX)
                 browseId?.startsWith("VL") == true -> "https://music.youtube.com/playlist?list=" + browseId!!.removePrefix("VL")
                 browseId != null -> "https://music.youtube.com/browse/$browseId"
@@ -266,7 +267,7 @@ class YtmPageFragment : BaseFragment() {
                 type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, url); putExtra(android.content.Intent.EXTRA_SUBJECT, h.title)
             }, "공유"))
         }
-        if (browseId != LIKED_ID) row.addView(share, LinearLayout.LayoutParams(dp(46), dp(46)))
+        if (browseId != LIKED_ID && browseId?.startsWith(ACCOUNT_PREFIX + org.schabi.newpipe.ytaccount.DeviceLists.PREFIX) != true) row.addView(share, LinearLayout.LayoutParams(dp(46), dp(46)))
         val more = small(R.drawable.ic_more_vert)
         BtUi.clickable(more) {
             val a = requireActivity()

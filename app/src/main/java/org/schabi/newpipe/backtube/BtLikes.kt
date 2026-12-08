@@ -142,6 +142,7 @@ object BtLikes {
 
     /** 백그라운드에서: 계정 재생목록에 넣거나 뺌 */
     private fun pushToAccount(app: Context, id: String, add: Boolean) {
+        if (YtAccount.noChannel(app)) return // 채널 없음: 기기 목록만으로 충분
         runCatching {
             val owner = YtAccount.channelId(app) ?: YtAccount.channelTitle(app) ?: return
             val api = YtApi(YtAccount.tokenBlocking(app) ?: return)
@@ -171,7 +172,7 @@ object BtLikes {
                 }
             }
             // 계정 재생목록과 맞추기 (다른 기기에서 넣은 곡도 보이게). 처음 한 번은 이 기기 곡을 올림
-            val remote = runCatching {
+            val remote = if (YtAccount.noChannel(app)) null else runCatching {
                 val api = YtApi(YtAccount.tokenBlocking(app) ?: error("x"))
                 val pl = playlistId(api, owner)
                 val prefs = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)

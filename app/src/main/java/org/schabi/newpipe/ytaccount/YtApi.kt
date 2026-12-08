@@ -49,7 +49,21 @@ class YtApi(private var token: String) {
     private class Unauthorized(msg: String) : IOException(msg)
 
     /** 로그인한 구글 계정에 유튜브 채널이 없음 (브랜드 계정 채널 대신 개인 계정을 고른 경우 등) */
-    class NoChannel : IOException(NO_CHANNEL_MSG)
+    class NoChannel(msg: String = NO_CHANNEL_MSG) : IOException(msg)
+
+    /** 채널이 없으면 [fallback] (재생목록·좋아요는 이 기기에 저장 — [DeviceLists]) */
+    private inline fun <T> orDevice(fallback: () -> T, block: () -> T): T = try {
+        block()
+    } catch (e: NoChannel) {
+        fallback()
+    }
+
+    /** 기기 목록에 넣을 영상 정보 (공개 정보라 채널 없이도 됨) */
+    private fun videoMeta(videoId: String): Video? = runCatching {
+        val it = call("GET", "videos?part=snippet&id=" + enc(videoId)).optJSONArray("items")?.optJSONObject(0) ?: return null
+        val s = it.getJSONObject("snippet")
+        Video(videoId, s.optString("title"), s.optString("channelTitle").ifEmpty { null }, thumb(s))
+    }.getOrNull()
 
     private fun callOnce(method: String, path: String, body: String? = null): JSONObject {
         val b = Request.Builder()
@@ -64,11 +78,12 @@ class YtApi(private var token: String) {
         http.newCall(b.build()).execute().use { res ->
             val text = res.body.string()
             if (!res.isSuccessful) {
-                val msg = runCatching {
-                    JSONObject(text).getJSONObject("error").getString("message")
-                }.getOrDefault(text.take(200))
+                val err = runCatching { JSONObject(text).getJSONObject("error") }.getOrNull()
+                val msg = err?.optString("message")?.ifEmpty { null } ?: text.take(200)
+                val reason = err?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason").orEmpty()
+                // 채널 없는 계정: 401 youtubeSignupRequired 로도 옴 → 로그인 풀림으로 보지 않게 401 보다 먼저
+                if (reason in NO_CHANNEL_REASONS || (res.code == 404 && msg.contains("channel not found", true))) throw NoChannel()
                 if (res.code == 401) throw Unauthorized("HTTP 401: $msg")
-                if (res.code == 404 && msg.contains("channel not found", true)) throw NoChannel()
                 throw IOException("HTTP ${res.code}: $msg")
             }
             return if (text.isBlank()) JSONObject() else JSONObject(text)
@@ -103,13 +118,13 @@ class YtApi(private var token: String) {
     fun myChannel(): Pair<String, String?> {
         val items = call("GET", "channels?part=snippet&mine=true").optJSONArray("items")
         val s = items?.optJSONObject(0)?.getJSONObject("snippet")
-        val title = s?.optString("title")?.ifEmpty { null } ?: "(채널 없음)"
+        val title = s?.optString("title")?.ifEmpty { null } ?: NO_CHANNEL_TITLE
         lastChannelId = items?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
         lastChannelCountry = s?.optString("country")?.ifEmpty { null }
         return title to s?.let { thumb(it) }
     }
 
-    fun subscriptions(): List<Sub> {
+    fun subscriptions(): List<Sub> = orDevice({ emptyList() }) {
         val out = ArrayList<Sub>()
         paged("subscriptions?part=snippet&mine=true&order=alphabetical", 5000) { it ->
             val s = it.getJSONObject("snippet")
@@ -118,42 +133,60 @@ class YtApi(private var token: String) {
                 out += Sub(id, s.optString("title"), s.optString("description"), thumb(s))
             }
         }
-        return out
+        out
     }
 
+    /** 유튜브 재생목록 + 이 기기 재생목록 (채널 없는 계정은 기기 것만) */
     fun playlists(): List<Playlist> {
-        val out = ArrayList<Playlist>()
-        paged("playlists?part=snippet,contentDetails,status&mine=true", 1000) {
-            val s = it.getJSONObject("snippet")
-            val count = it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0
-            val privacy = it.optJSONObject("status")?.optString("privacyStatus").orEmpty()
-            out += Playlist(it.getString("id"), s.optString("title"), count, thumb(s), privacy, s.optString("description"))
+        val out = ArrayList<Playlist>(DeviceLists.playlists())
+        orDevice({ Unit }) {
+            paged("playlists?part=snippet,contentDetails,status&mine=true", 1000) {
+                val s = it.getJSONObject("snippet")
+                val count = it.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0
+                val privacy = it.optJSONObject("status")?.optString("privacyStatus").orEmpty()
+                out += Playlist(it.getString("id"), s.optString("title"), count, thumb(s), privacy, s.optString("description"))
+            }
         }
         return out
     }
 
     /** 이 재생목록에 이 영상이 들어 있으면 그 항목 ID (빼기용), 없으면 null. */
-    fun playlistItemId(playlistId: String, videoId: String): String? = call("GET", "playlistItems?part=id&maxResults=1&playlistId=" + enc(playlistId) + "&videoId=" + enc(videoId))
-        .optJSONArray("items")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
+    fun playlistItemId(playlistId: String, videoId: String): String? {
+        if (DeviceLists.isDevice(playlistId)) return DeviceLists.itemId(playlistId, videoId)
+        return call("GET", "playlistItems?part=id&maxResults=1&playlistId=" + enc(playlistId) + "&videoId=" + enc(videoId))
+            .optJSONArray("items")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
+    }
 
     fun addToPlaylist(playlistId: String, videoId: String) {
+        if (DeviceLists.isDevice(playlistId)) {
+            DeviceLists.add(playlistId, videoMeta(videoId) ?: Video(videoId, "", null, null))
+            return
+        }
         val body = JSONObject().put("snippet", JSONObject().put("playlistId", playlistId).put("resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId)))
         call("POST", "playlistItems?part=snippet", body.toString())
     }
 
     fun removePlaylistItem(itemId: String) {
+        if (DeviceLists.isDevice(itemId)) {
+            DeviceLists.removeItem(itemId)
+            return
+        }
         call("DELETE", "playlistItems?id=" + enc(itemId))
     }
 
-    /** 새 재생목록 → ID. privacy = public / unlisted / private */
-    fun createPlaylist(title: String, privacy: String, description: String = ""): String {
+    /** 새 재생목록 → ID. privacy = public / unlisted / private. 채널이 없으면 이 기기에 만듦 */
+    fun createPlaylist(title: String, privacy: String, description: String = ""): String = orDevice({ DeviceLists.create(title, privacy, description) }) {
         val body = JSONObject()
             .put("snippet", JSONObject().put("title", title).put("description", description))
             .put("status", JSONObject().put("privacyStatus", privacy))
-        return call("POST", "playlists?part=snippet,status", body.toString()).getString("id")
+        call("POST", "playlists?part=snippet,status", body.toString()).getString("id")
     }
 
     fun updatePlaylist(id: String, title: String, description: String, privacy: String) {
+        if (DeviceLists.isDevice(id)) {
+            DeviceLists.update(id, title, description, privacy)
+            return
+        }
         val body = JSONObject().put("id", id)
             .put("snippet", JSONObject().put("title", title).put("description", description))
             .put("status", JSONObject().put("privacyStatus", privacy))
@@ -161,6 +194,10 @@ class YtApi(private var token: String) {
     }
 
     fun deletePlaylist(id: String) {
+        if (DeviceLists.isDevice(id)) {
+            DeviceLists.delete(id)
+            return
+        }
         call("DELETE", "playlists?id=" + enc(id))
     }
 
@@ -194,6 +231,7 @@ class YtApi(private var token: String) {
     }
 
     fun playlistVideos(playlistId: String): List<Video> {
+        if (DeviceLists.isDevice(playlistId)) return DeviceLists.videos(playlistId)
         val out = ArrayList<Video>()
         paged("playlistItems?part=snippet&playlistId=" + enc(playlistId), 1000) {
             val s = it.getJSONObject("snippet")
@@ -209,6 +247,7 @@ class YtApi(private var token: String) {
 
     /** 재생목록 앞 n개만 (빠름) */
     fun playlistFirst(playlistId: String, n: Int): List<Video> {
+        if (DeviceLists.isDevice(playlistId)) return DeviceLists.videos(playlistId, n)
         val out = ArrayList<Video>()
         paged("playlistItems?part=snippet&playlistId=" + enc(playlistId), n) {
             val s = it.getJSONObject("snippet")
@@ -252,16 +291,20 @@ class YtApi(private var token: String) {
         return (dd.toIntOrNull() ?: 0) * 86400 + (h.toIntOrNull() ?: 0) * 3600 + (mi.toIntOrNull() ?: 0) * 60 + (se.toIntOrNull() ?: 0)
     }
 
+    /** 좋아요 표시한 영상 (이 기기에 저장한 것 + 유튜브) */
     fun likedVideos(limit: Int = 1000): List<Video> {
-        val out = ArrayList<Video>()
-        paged("videos?part=snippet&myRating=like", limit) {
-            val s = it.getJSONObject("snippet")
-            out += Video(it.getString("id"), s.optString("title"), s.optString("channelTitle"), thumb(s))
+        val out = ArrayList<Video>(DeviceLists.liked(limit))
+        orDevice({ Unit }) {
+            paged("videos?part=snippet&myRating=like", limit) {
+                val s = it.getJSONObject("snippet")
+                out += Video(it.getString("id"), s.optString("title"), s.optString("channelTitle"), thumb(s))
+            }
         }
-        return out
+        return out.distinctBy { it.id }.take(limit)
     }
 
-    fun subscribe(channelId: String) {
+    /** 채널이 없으면 유튜브 쪽은 건너뜀 (귤튜브 구독 목록에는 그대로 들어감) */
+    fun subscribe(channelId: String) = orDevice({ Unit }) {
         val body = JSONObject().put(
             "snippet",
             JSONObject().put(
@@ -279,6 +322,7 @@ class YtApi(private var token: String) {
                 throw e
             }
         }
+        Unit
     }
 
     /** 영상에 새 댓글. */
@@ -290,14 +334,20 @@ class YtApi(private var token: String) {
                 JSONObject().put("snippet", JSONObject().put("textOriginal", text))
             )
         )
-        val r = call("POST", "commentThreads?part=snippet", body.toString())
+        val r = noChannelComment { call("POST", "commentThreads?part=snippet", body.toString()) }
         return r.optJSONObject("snippet")?.optJSONObject("topLevelComment")?.optString("id")?.ifEmpty { null } ?: r.optString("id")
     }
 
     /** 댓글에 답글. → 새 답글 ID */
     fun reply(parentId: String, text: String): String {
         val body = JSONObject().put("snippet", JSONObject().put("parentId", parentId).put("textOriginal", text))
-        return call("POST", "comments?part=snippet", body.toString()).optString("id")
+        return noChannelComment { call("POST", "comments?part=snippet", body.toString()) }.optString("id")
+    }
+
+    private inline fun <T> noChannelComment(block: () -> T): T = try {
+        block()
+    } catch (e: NoChannel) {
+        throw NoChannel(NO_CHANNEL_COMMENT_MSG)
     }
 
     /** 내 댓글 고치기 */
@@ -312,24 +362,40 @@ class YtApi(private var token: String) {
     }
 
     /** 이 영상에 내가 누른 것: "like" / "dislike" / "none". */
-    fun getRating(videoId: String): String = call("GET", "videos/getRating?id=" + enc(videoId)).optJSONArray("items")
-        ?.optJSONObject(0)?.optString("rating") ?: "none"
-
-    /** 좋아요 누르기(like) / 취소(none). */
-    fun rate(videoId: String, rating: String) {
-        call("POST", "videos/rate?id=" + enc(videoId) + "&rating=" + enc(rating), "")
+    fun getRating(videoId: String): String {
+        if (DeviceLists.isLiked(videoId)) return "like"
+        return orDevice({ "none" }) {
+            call("GET", "videos/getRating?id=" + enc(videoId)).optJSONArray("items")
+                ?.optJSONObject(0)?.optString("rating") ?: "none"
+        }
     }
 
-    fun unsubscribe(channelId: String) {
+    /** 좋아요 누르기(like) / 취소(none). */
+    /** 좋아요 누르기(like) / 취소(none). 채널이 없으면 이 기기에 저장 */
+    fun rate(videoId: String, rating: String) {
+        if (rating != "like" && DeviceLists.isLiked(videoId)) DeviceLists.setLiked(videoId, false) { null }
+        orDevice({ if (rating == "like") DeviceLists.setLiked(videoId, true) { videoMeta(videoId) } }) {
+            call("POST", "videos/rate?id=" + enc(videoId) + "&rating=" + enc(rating), "")
+            Unit
+        }
+    }
+
+    fun unsubscribe(channelId: String) = orDevice({ Unit }) {
         val items = call("GET", "subscriptions?part=id&mine=true&forChannelId=" + enc(channelId))
-            .optJSONArray("items") ?: return
-        for (i in 0 until items.length()) {
-            call("DELETE", "subscriptions?id=" + enc(items.getJSONObject(i).getString("id")))
+            .optJSONArray("items")
+        if (items != null) {
+            for (i in 0 until items.length()) {
+                call("DELETE", "subscriptions?id=" + enc(items.getJSONObject(i).getString("id")))
+            }
         }
     }
 
     companion object {
-        const val NO_CHANNEL_MSG = "이 구글 계정에는 유튜브 채널이 없어서 재생목록을 볼 수 없어요. 채널이 있는 계정으로 다시 로그인해 주세요."
+        const val NO_CHANNEL_MSG = "이 구글 계정에는 유튜브 채널이 없어요. 재생목록·좋아요는 이 기기에 저장돼요."
+        const val NO_CHANNEL_COMMENT_MSG = "댓글은 유튜브 채널이 있는 계정만 쓸 수 있어요. 유튜브 앱에서 채널을 만들면 쓸 수 있어요."
+        /** myChannel() 이 채널이 없을 때 주는 이름 */
+        const val NO_CHANNEL_TITLE = "(채널 없음)"
+        private val NO_CHANNEL_REASONS = setOf("youtubeSignupRequired", "channelNotFound", "subscriberNotFound")
 
         private const val BASE = "https://www.googleapis.com/youtube/v3"
         private val http = OkHttpClient.Builder()
