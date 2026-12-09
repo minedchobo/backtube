@@ -234,6 +234,9 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val holder = a.findViewById<View>(R.id.fragment_player_holder)
         val behavior = holder?.let { runCatching { BottomSheetBehavior.from(it) }.getOrNull() }
         runCatching { dock(holder, behavior) }
+        // 음악이면 아래 영상 패널은 끌리지 않게 (음악 패널이 막 뜨려는 찰나에 위로 쓸면 영상 패널이 잡혀 올라오던 것)
+        val musicCollapsed = p != null && q is MusicPlayQueue && behavior != null && behavior.state == BottomSheetBehavior.STATE_COLLAPSED
+        if (behavior != null && behavior.isDraggable == musicCollapsed) runCatching { behavior.isDraggable = !musicCollapsed }
         val show = p != null && q is MusicPlayQueue && q.item != null && behavior != null &&
             behavior.state == BottomSheetBehavior.STATE_COLLAPSED && holder.visibility == View.VISIBLE &&
             !MusicNowPlaying.isOpen()
@@ -245,7 +248,8 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val h = behavior!!.peekHeight.takeIf { it > 0 } ?: dp(64)
         if (layoutParams.height != h) { layoutParams = layoutParams.apply { height = h } }
         translationY = (loc[1] - ploc[1]).toFloat()
-        if (visibility != VISIBLE) { visibility = VISIBLE; alpha = 0f; animate().alpha(1f).setDuration(150).start() }
+        // 바로 보이게 (서서히 나타나는 0.15초 동안 밑의 영상 패널이 비쳐 보이고 눌렸음)
+        if (visibility != VISIBLE || alpha < 1f) { animate().cancel(); visibility = VISIBLE; alpha = 1f }
         val it = q!!.item!!
         if (it.url != shownUrl) {
             shownUrl = it.url
@@ -277,6 +281,8 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
             // 펼치거나 끌기 시작하면 바로 원래 폭으로 (펼친 영상 화면은 전체 폭)
             behavior.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
                 override fun onStateChanged(v: View, st: Int) {
+                    // 접히는 순간 바로 음악 패널을 덮음
+                    if (st == BottomSheetBehavior.STATE_COLLAPSED) main.post { runCatching { tick() } }
                     if (st != BottomSheetBehavior.STATE_COLLAPSED && dockedRight != 0) setDock(holder, behavior, 0)
                 }
                 override fun onSlide(v: View, off: Float) {}
@@ -305,12 +311,22 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
     private fun loop() {
         if (!a.isFinishing && !a.isDestroyed) {
             runCatching { tick() }
-            main.postDelayed({ loop() }, if (visibility == VISIBLE) 250L else 400L)
+            // 음악이 나오는데 아직 안 보이면 자주 확인 (영상 패널이 먼저 보이는 틈을 줄임)
+            val q = PlayerHolder.getInstance().playerOrNull?.playQueue
+            main.postDelayed({ loop() }, if (visibility == VISIBLE) 250L else if (q is MusicPlayQueue) 100L else 400L)
         }
     }
 
     companion object {
         private var cur: WeakReference<MusicMiniBar>? = null
+
+        /** 음악 화면이 열리기 시작할 때: 작은 패널을 바로 숨김 (올라오는 음악 화면 위에 잠깐 겹쳐 보여 깜빡였음) */
+        @JvmStatic
+        fun hideForOpen() {
+            val v = cur?.get() ?: return
+            // 끄는 중인 손가락 이벤트는 계속 받아야 하므로 GONE 대신 투명하게 (다음 tick 이 GONE)
+            v.animate().cancel(); v.alpha = 0f
+        }
 
         /** MainActivity 가 만들어질 때 한 번 */
         @JvmStatic

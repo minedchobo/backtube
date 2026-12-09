@@ -1603,6 +1603,9 @@ class MusicNowPlaying private constructor(
     /** startFromBar = 작은 플레이어 자리에서 솟아오르듯 (예전엔 화면 맨 아래에서 올라와 작은 플레이어와 따로 놀았음) */
     private fun show(animate: Boolean = true) {
         val content = a.findViewById<ViewGroup>(android.R.id.content) ?: return
+        // 작은 음악 패널(높이 16dp)보다 위에 그려지게 + 패널은 바로 숨김 (올릴 때 패널이 앞에 겹쳐 깜빡였음)
+        root.elevation = dp(24).toFloat()
+        MusicMiniBar.hideForOpen()
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         dragBase = barTop(content)
         root.translationY = dragBase
