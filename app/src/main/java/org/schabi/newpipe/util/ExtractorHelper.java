@@ -114,8 +114,14 @@ public final class ExtractorHelper {
     public static Single<StreamInfo> getStreamInfo(final int serviceId, final String url,
                                                    final boolean forceLoad) {
         checkServiceId(serviceId);
-        return checkCache(forceLoad, serviceId, url, InfoCache.Type.STREAM,
-                sharedStreamLoad(serviceId, url));
+        // 귤튜브 오프라인: 인터넷이 없으면 폰에 저장해 둔 곡·영상으로, 있어도 받기에 실패하면 저장본으로
+        final StreamInfo local = org.schabi.newpipe.backtube.BtOffline.localInfo(url);
+        if (local != null && org.schabi.newpipe.backtube.BtOffline.useLocalNow()) {
+            return Single.just(local);
+        }
+        final Single<StreamInfo> net = checkCache(forceLoad, serviceId, url,
+                InfoCache.Type.STREAM, sharedStreamLoad(serviceId, url));
+        return local == null ? net : net.onErrorReturnItem(local);
     }
 
     /** 귤튜브: 같은 영상 정보를 동시에 여러 번 받지 않게 (미리 받기 중이면 그걸 같이 씀). */
@@ -129,6 +135,7 @@ public final class ExtractorHelper {
                         .subscribeOn(io.reactivex.rxjava3.schedulers.Schedulers.io())
                         .doOnSuccess(info ->
                                 CACHE.putInfo(serviceId, url, info, InfoCache.Type.STREAM))
+                        .doOnError(org.schabi.newpipe.backtube.BtOffline::netError)
                         .doFinally(() -> STREAM_INFLIGHT.remove(k))
                         .cache()));
     }

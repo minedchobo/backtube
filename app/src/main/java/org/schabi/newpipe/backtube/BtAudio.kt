@@ -312,6 +312,8 @@ object BtAudio {
         if (exo.pauseAtEndOfMediaItems != gapOn) runCatching { exo.pauseAtEndOfMediaItems = gapOn }
         // 다음 곡들 정보를 미리 받아 둠 (넘어가자마자 나오게)
         if (c != null && q is MusicPlayQueue) runCatching { BtMusicPrefetch.ahead(c, q) }
+        // 오프라인용: 들은 곡·취침 영상을 와이파이에서 받아 둠
+        if (c != null && q != null && p.isPlaying) runCatching { BtOffline.played(c, q, pos, q is MusicPlayQueue, sleepActive()) }
         // 쉬는 사이에 다른 곡으로 옮겼으면 바로 재생
         if (gapRun != null && (q == null || q.index != gapIndex)) { cancelGap(); runCatching { exo.play() } }
         // 다시 재생: 서서히 커짐

@@ -156,6 +156,11 @@ public class PlayerDataSource {
                 cacheDataSourceFactory);
     }
 
+    /** 귤튜브 오프라인: 폰에 저장한 파일(file://) — 캐시·유튜브 전용 연결 없이 바로 읽음 */
+    public ProgressiveMediaSource.Factory getLocalProgressiveMediaSourceFactory() {
+        return new ProgressiveMediaSource.Factory(cachelessDataSourceFactory);
+    }
+
     public ProgressiveMediaSource.Factory getProgressiveMediaSourceFactory() {
         return new ProgressiveMediaSource.Factory(cacheDataSourceFactory)
                 .setContinueLoadingCheckIntervalBytes(progressiveLoadIntervalBytes);

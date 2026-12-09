@@ -72,7 +72,11 @@ class MusicFragment : BaseFragment() {
         shownFor = null
     }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    /** 귤튜브 오프라인 모드: 인터넷이 없으면 이 탭 위에 저장해 둔 곡 목록을 덮음 */
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
+        BtOffline.wrap(requireActivity(), createInner(inflater, container, savedInstanceState), music = true)
+
+    private fun createInner(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val c = requireContext()
         val outer = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL

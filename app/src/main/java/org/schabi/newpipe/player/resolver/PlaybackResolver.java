@@ -262,6 +262,16 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
                                         final StreamInfo streamInfo,
                                         final String cacheKey,
                                         final MediaItemTag metadata) throws ResolverException {
+        // 귤튜브 오프라인: 저장해 둔 파일
+        if (stream.isUrl() && stream.getContent() != null
+                && stream.getContent().startsWith("file:")) {
+            return dataSource.getLocalProgressiveMediaSourceFactory().createMediaSource(
+                    new MediaItem.Builder()
+                            .setTag(metadata)
+                            .setUri(Uri.parse(stream.getContent()))
+                            .setCustomCacheKey(cacheKey)
+                            .build());
+        }
         if (streamInfo.getService() == ServiceList.YouTube) {
             return createYoutubeMediaSource(stream, streamInfo, dataSource, cacheKey, metadata);
         }

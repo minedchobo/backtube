@@ -130,7 +130,9 @@ object BtVideoMenu {
             row(R.drawable.ic_picture_in_picture, "작은 창으로 보기") {
                 StreamDialogDefaultEntry.START_HERE_ON_POPUP.action.onClick(f, item)
             }
-            row(R.drawable.ic_file_download, "오프라인 저장") { StreamDialogDefaultEntry.DOWNLOAD.action.onClick(f, item) }
+            val vSaved = BtOffline.isSaved(f.requireContext(), org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(item.url), BtOffline.VIDEO)
+            row(R.drawable.ic_file_download, if (vSaved) "오프라인 저장됨 · 지우기" else "오프라인 저장", "인터넷 없이 귤튜브에서 보기") { BtOffline.saveVideo(f.requireActivity(), item) }
+            row(R.drawable.ic_file_download, "파일로 내려받기", "화질을 골라 폰 저장소에") { StreamDialogDefaultEntry.DOWNLOAD.action.onClick(f, item) }
             if (!item.uploaderUrl.isNullOrEmpty()) {
                 row(R.drawable.ic_person, "채널 보기", item.uploaderName) {
                     StreamDialogDefaultEntry.SHOW_CHANNEL_DETAILS.action.onClick(f, item)

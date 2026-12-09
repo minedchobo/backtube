@@ -783,7 +783,12 @@ class MusicNowPlaying private constructor(
     }
 
     private fun startMix() = mixFromCurrent(a)
-    private fun download() = downloadCurrent(a)
+    /** 오프라인 저장 (가사까지) — 이미 저장돼 있으면 지움 */
+    private fun download() {
+        val it = current() ?: return
+        val id = YtApi.videoIdFromUrl(it.url) ?: return
+        BtOffline.saveSong(a, id, it.title, it.uploader, it.thumbnails.lastOrNull()?.url, it.duration)
+    }
 
     private var comments: ShortsComments? = null
     private fun openComments() {
@@ -813,7 +818,10 @@ class MusicNowPlaying private constructor(
                 d.dismiss(); close(); YtmPageFragment.openArtistByName(a, BtLyrics.cleanArtist(it.uploader) ?: it.uploader)
             })
             body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 곡과 비슷한 노래로 끝없이") { d.dismiss(); startMix() })
-            body.addView(BtSheet.row(a, R.drawable.ic_file_download, "오프라인 저장", "폰에 내려받아 인터넷 없이 듣기") { d.dismiss(); download() })
+            val savedNow = BtOffline.isSaved(a, current()?.let { YtApi.videoIdFromUrl(it.url) }, BtOffline.USER)
+            body.addView(BtSheet.row(a, R.drawable.ic_file_download, if (savedNow) "오프라인 저장됨 · 지우기" else "오프라인 저장",
+                if (savedNow) "가사와 함께 폰에 저장돼 있어요" else "가사까지 폰에 받아 인터넷 없이 듣기") { d.dismiss(); download() })
+            body.addView(BtSheet.row(a, R.drawable.ic_file_download, "파일로 내려받기", "음질·형식을 골라 폰 저장소에") { d.dismiss(); downloadCurrent(a) })
             body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머",
                 if (BtAudio.sleepActive()) "남은 시간 ${BtAudio.sleepLabel()}" else "정한 시간이 되면 서서히 꺼짐") { d.dismiss(); BtAudio.showSleepSheet(a) { paintQueueBar() } })
             body.addView(BtSheet.row(a, R.drawable.ic_smart_display, "영상으로 보기", null) { d.dismiss(); showVideo() })

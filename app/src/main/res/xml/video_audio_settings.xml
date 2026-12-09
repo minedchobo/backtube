@@ -42,6 +42,14 @@
         app:iconSpaceReserved="false" />
 
     <SwitchPreferenceCompat
+        android:defaultValue="true"
+        android:key="bt_offline_auto"
+        android:summary="와이파이에서 들은 곡·나만의 믹스 곡(가사 포함)과 취침 영상 몇 개를 폰에 받아 둬요. 인터넷이 끊기면 음악·홈 탭에서 바로 볼 수 있어요"
+        android:title="오프라인용 자동 저장"
+        app:singleLineTitle="false"
+        app:iconSpaceReserved="false" />
+
+    <SwitchPreferenceCompat
         android:defaultValue="false"
         android:key="@string/show_higher_resolutions_key"
         android:summary="@string/show_higher_resolutions_summary"

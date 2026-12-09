@@ -60,7 +60,8 @@ object BtMix {
         if (!BtPrefetch.allowed(app)) return
         seeds.take(3).forEach { v ->
             if (cached(v.id) == null && !making.containsKey(v.id)) {
-                prePool.submit { runCatching { build(app, v.id, v.title, v.channel, v.thumbnail) } }
+                // 나만의 믹스 곡은 오프라인용으로도 받아 둠 (와이파이에서)
+                prePool.submit { runCatching { BtOffline.mix(app, build(app, v.id, v.title, v.channel, v.thumbnail)) } }
             }
         }
     }

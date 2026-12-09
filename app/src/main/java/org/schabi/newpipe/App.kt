@@ -79,6 +79,7 @@ open class App :
         super.onCreate()
 
         instance = this
+        runCatching { org.schabi.newpipe.backtube.BtOffline.init(this) }
 
         if (ProcessPhoenix.isPhoenixProcess(this)) {
             Log.i(TAG, "This is a phoenix process! Aborting initialization of App[onCreate]")

@@ -26,7 +26,11 @@ class HomeFragment : BaseFragment() {
     // 화면 회전·복원 때도 같은 자식 프래그먼트 자리를 찾도록 고정 id
     private val containerId = R.id.backtube_home_container
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    /** 귤튜브 오프라인 모드: 인터넷이 없으면 이 탭 위에 저장해 둔 영상 목록을 덮음 */
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
+        BtOffline.wrap(requireActivity(), createInner(inflater, container, savedInstanceState), music = false)
+
+    private fun createInner(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         // Chip 은 MaterialComponents 테마가 필요하다 (앱 테마는 AppCompat) → Bridge 테마를 덧씌움
         val ctx = ContextThemeWrapper(
             requireContext(),

@@ -36,11 +36,13 @@ object BtLyrics {
     private val misses = HashMap<String, Long>()
 
     /** '다시 찾기' — 못 찾았다고 기억해 둔 것 지움 */
-    fun forget(videoId: String) { misses.remove(videoId); cache.remove(videoId) }
+    fun forget(videoId: String) { misses.remove(videoId); cache.remove(videoId); BtOffline.dropLyrics(videoId) }
 
     /** 백그라운드에서. 못 찾으면 null */
     fun get(c: Context, videoId: String, title: String, artist: String?, durationSec: Long, realTitle: String? = null): Lyrics? {
         cache[videoId]?.let { return it }
+        // 찾아 둔 가사는 폰에 저장 → 다시 열 때 바로, 인터넷이 없어도 그대로 (오프라인 모드)
+        BtOffline.loadLyrics(videoId)?.let { cache[videoId] = it; return it }
         // 못 찾은 건 잠깐만 기억 (인터넷이 잠깐 끊겼던 때 못 찾은 게 앱을 끌 때까지 남던 것)
         misses[videoId]?.let { if (System.currentTimeMillis() - it < 90_000) return null }
         // 영상 자막(자동 자막 = 소리를 받아 적은 것)을 함께 받아 둠 — 가사가 맞는 곡인지, 이 영상의 몇 초에 부르는지 맞춰 봄
@@ -84,7 +86,7 @@ object BtLyrics {
                 runCatching { BtLyricsSync.retime(l, s2) }.getOrNull()?.let { r = it }
             }
         }
-        if (r != null) { cache[videoId] = r; misses.remove(videoId) } else misses[videoId] = System.currentTimeMillis()
+        if (r != null) { cache[videoId] = r; misses.remove(videoId); BtOffline.saveLyrics(videoId, r!!) } else misses[videoId] = System.currentTimeMillis()
         return r
     }
 
