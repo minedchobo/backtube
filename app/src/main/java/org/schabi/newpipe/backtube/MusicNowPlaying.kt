@@ -286,13 +286,13 @@ class MusicNowPlaying private constructor(
         slot(nextBtn); slot(repeatBtn)
         col.addView(ctls)
 
-        // 아래 아이콘 줄 (스포티파이처럼): 댓글 · 오프라인 저장 · 믹스 …… 공유 · ≡ 재생목록
+        // 아래 아이콘 줄 (스포티파이처럼): 댓글 · 오프라인 저장 …… 공유 · ≡ 재생목록
+        // (믹스 아이콘은 뭔지 알기 어려워 뺌 — ⋮ 메뉴 '믹스 시작'에 있음)
         // (오른쪽 칸은 좁아서 이 줄 없이 ⋮ 메뉴에 넣음)
         val icons = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(10)) }
         fun ico(res: Int, go: () -> Unit) = ctl(res, 26).also { v -> BtUi.clickable(v) { go() }; icons.addView(v, LinearLayout.LayoutParams(dp(48), dp(48))) }
         ico(R.drawable.ic_comment) { openComments() }
         ico(R.drawable.ic_file_download) { download() }
-        ico(R.drawable.ic_radio) { startMix() }
         icons.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         ico(R.drawable.ic_share) { share() }
         ico(R.drawable.ic_list) { openSheet(0) }
