@@ -302,12 +302,16 @@ object BtOffline {
 
     // ───────────── 가사 (곡과 함께 저장 — 오프라인에서도 똑같이) ─────────────
 
+    /** 저장 형식·찾는 방식이 바뀌면 올림 → 예전에 찾아 둔 가사(엉뚱한 곡·어긋난 시간일 수 있음)는 인터넷이 되면 다시 찾음 */
+    private const val LYRICS_V = 2
+
     fun loadLyrics(id: String): BtLyrics.Lyrics? {
         val c = app ?: return null
         return runCatching {
             val f = File(lyricsDir(c), "$id.json")
             if (!f.isFile) return null
             val o = JSONObject(f.readText())
+            if (o.optInt("v") < LYRICS_V && !offline) return null
             val arr = o.getJSONArray("lines")
             val lines = (0 until arr.length()).map { i -> arr.getJSONArray(i).let { BtLyrics.Line(it.getLong(0), it.getString(1)) } }
             BtLyrics.Lyrics(lines, o.optBoolean("synced"), o.optString("source"))
@@ -319,7 +323,7 @@ object BtOffline {
         runCatching {
             val arr = JSONArray()
             l.lines.forEach { arr.put(JSONArray().put(it.ms).put(it.text)) }
-            File(lyricsDir(c), "$id.json").writeText(JSONObject().put("synced", l.synced).put("source", l.source).put("lines", arr).toString())
+            File(lyricsDir(c), "$id.json").writeText(JSONObject().put("v", LYRICS_V).put("synced", l.synced).put("source", l.source).put("lines", arr).toString())
             // 가사는 작지만 끝없이 쌓이지 않게 (저장한 곡 가사는 남김)
             val files = lyricsDir(c).listFiles() ?: return
             if (files.size > 800) {
