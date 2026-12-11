@@ -300,6 +300,116 @@ object BtOffline {
     @JvmStatic
     fun useLocalNow(): Boolean = offline
 
+    // ───────────── 재생이 막힌 곡: 파일로 받아서 자동 재생 ─────────────
+
+    /** 받아서 살린 곡 (이 곡은 인터넷이 돼도 저장 파일로 재생) */
+    private val rescued = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    @JvmStatic
+    fun preferLocal(url: String?): Boolean = YtApi.videoIdFromUrl(url)?.let { it in rescued } == true
+
+    /** 지금 받는 곡 id 와 진행(0..100, 모르면 -1). 화면이 '재생을 기다리는 중… N%' 로 보여 줌 */
+    @Volatile @JvmStatic var rescueId: String? = null
+        private set
+    @Volatile @JvmStatic var rescuePct = -1
+        private set
+    private val rescueListeners = CopyOnWriteArrayList<Runnable>()
+    @JvmStatic fun onRescue(r: Runnable) { rescueListeners.add(r) }
+    @JvmStatic fun offRescue(r: Runnable) { rescueListeners.remove(r) }
+    private fun rescueChanged() = main.post { rescueListeners.forEach { runCatching { it.run() } } }
+    @JvmStatic fun rescueText(): String? = rescueId?.let { if (rescuePct >= 0) "재생을 기다리는 중… $rescuePct%" else "재생을 기다리는 중…" }
+
+    private val tried = HashMap<String, Long>()
+    private const val RESCUE_NOTIF = 0x6274
+
+    /**
+     * 재생 중 스트림이 막힘(403·형식 오류 등) → 소리 파일을 조각으로 받아 두고 다 받으면 [done] (그 자리에서 다시 재생).
+     * 같은 곡은 10분에 한 번만. 시작했으면 true (호출한 쪽은 넘기지 말고 기다림).
+     */
+    @JvmStatic
+    fun rescuePlayback(c: Context, url: String, title: String?, done: Runnable, fail: Runnable): Boolean {
+        val ctx = c.applicationContext
+        init(ctx)
+        if (offline) return false
+        val id = YtApi.videoIdFromUrl(url) ?: return false
+        val now = System.currentTimeMillis()
+        synchronized(tried) {
+            if (rescueId != null) return rescueId == id
+            if (now - (tried[id] ?: 0L) < 10 * 60_000) return false
+            tried[id] = now
+        }
+        rescueId = id
+        rescuePct = -1
+        val name = title?.takeIf { it.isNotBlank() } ?: "곡"
+        val nm = androidx.core.app.NotificationManagerCompat.from(ctx)
+        val nb = androidx.core.app.NotificationCompat.Builder(ctx, ctx.getString(R.string.notification_channel_id))
+            .setSmallIcon(R.drawable.ic_newpipe_triangle_white)
+            .setContentTitle("'$name' 받는 중")
+            .setContentText("바로 재생이 안 돼서 받아서 틀어 드려요")
+            .setOnlyAlertOnce(true).setOngoing(true).setSilent(true)
+            .setProgress(100, 0, true)
+        fun notify(b: androidx.core.app.NotificationCompat.Builder) = runCatching {
+            @Suppress("MissingPermission") nm.notify(RESCUE_NOTIF, b.build())
+        }
+        notify(nb)
+        rescueChanged()
+        Toast.makeText(ctx, "'$name' 받아서 곧 자동으로 재생돼요", Toast.LENGTH_SHORT).show()
+        Thread({
+            var ok = false
+            runCatching {
+                val info = BtStreamRescue.load(0, url)
+                val d = dir(ctx)
+                val auds = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+                val orig = auds.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { auds }
+                val a = orig.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
+                    ?: orig.maxByOrNull { it.averageBitrate } ?: return@runCatching
+                val audioName = "$id.${if (a.format == MediaFormat.M4A) "m4a" else "webm"}"
+                var lastPct = -1
+                var lastAt = 0L
+                if (!download(a.content, File(d, audioName)) { pos, total ->
+                        val p = if (total > 0) (pos * 100 / total).toInt().coerceIn(0, 100) else -1
+                        val t = System.currentTimeMillis()
+                        if (p != lastPct && (t - lastAt > 300 || p == 100)) {
+                            lastPct = p; lastAt = t
+                            rescuePct = p
+                            rescueChanged()
+                            notify(nb.setProgress(100, p.coerceAtLeast(0), p < 0).setContentText("재생을 기다리는 중… ${p.coerceAtLeast(0)}%"))
+                        }
+                    }) return@runCatching
+                var thumbName: String? = "$id.jpg"
+                val th = info.thumbnails.filter { it.height in 1..480 }.maxByOrNull { it.height } ?: info.thumbnails.firstOrNull()
+                if (th == null || !runCatching { download(th.url, File(d, thumbName!!), chunked = false) }.getOrDefault(false)) thumbName = null
+                val t = System.currentTimeMillis()
+                synchronized(lock) {
+                    val m = load(ctx)
+                    val it = m.getOrPut(id) { Item(id).apply { savedAt = t } }
+                    if (it.title.isBlank()) it.title = title?.takeIf { s -> s.isNotBlank() } ?: info.name
+                    if (it.channel == null) it.channel = info.uploaderName
+                    it.durationSec = info.duration
+                    it.audio = audioName
+                    if (thumbName != null) it.thumb = thumbName
+                    it.reasons.add(RECENT)
+                    it.usedAt = t
+                    save(ctx)
+                }
+                rescued.add(id)
+                changed()
+                ok = true
+            }
+            main.post {
+                rescueId = null
+                rescuePct = -1
+                rescueListeners.forEach { runCatching { it.run() } }
+                runCatching { nm.cancel(RESCUE_NOTIF) }
+                if (ok) runCatching { done.run() } else {
+                    Toast.makeText(ctx, "'$name' 받기에도 실패해서 다음 곡으로 넘겨요", Toast.LENGTH_SHORT).show()
+                    runCatching { fail.run() }
+                }
+            }
+        }, "bt-rescue").apply { priority = Thread.NORM_PRIORITY }.start()
+        return true
+    }
+
     // ───────────── 가사 (곡과 함께 저장 — 오프라인에서도 똑같이) ─────────────
 
     /** 저장 형식·찾는 방식이 바뀌면 올림 → 예전에 찾아 둔 가사(엉뚱한 곡·어긋난 시간일 수 있음)는 인터넷이 되면 다시 찾음 */
@@ -447,7 +557,7 @@ object BtOffline {
     private fun res(v: VideoStream) = Regex("[0-9]+").find(v.resolution ?: "")?.value?.toIntOrNull() ?: v.height
 
     /** 유튜브 주소를 조각(8MB)씩 받기 — 한 번에 받으면 아주 느려짐 */
-    private fun download(url: String, out: File, chunked: Boolean = true): Boolean {
+    private fun download(url: String, out: File, chunked: Boolean = true, progress: ((Long, Long) -> Unit)? = null): Boolean {
         val tmp = File(out.path + ".part")
         tmp.delete()
         FileOutputStream(tmp).use { os ->
@@ -469,7 +579,17 @@ object BtOffline {
                         if (r.code != 206 && r.code != 200) return false
                         if (total < 0) total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
                             ?: r.body.contentLength().takeIf { it > 0 } ?: return false
-                        val n = r.body.byteStream().copyTo(os)
+                        var n = 0L
+                        val buf = ByteArray(64 * 1024)
+                        r.body.byteStream().use { ins ->
+                            while (true) {
+                                val k = ins.read(buf)
+                                if (k < 0) break
+                                os.write(buf, 0, k)
+                                n += k
+                                progress?.invoke(pos + n, total)
+                            }
+                        }
                         if (n <= 0) return false
                         pos += n
                         if (r.code == 200) total = pos

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import android.widget.ImageView
 import androidx.annotation.DrawableRes
+import coil3.asDrawable
 import coil3.executeBlocking
 import coil3.imageLoader
 import coil3.request.Disposable
@@ -137,6 +138,25 @@ object CoilHelper {
         url: String?
     ) {
         loadImageDefault(target, url, R.drawable.placeholder_thumbnail_playlist)
+    }
+
+    /** 귤튜브: 그림을 받아 넘겨 줌 (자리표시 그림 없이 — 배경을 천천히 바꿀 때) */
+    fun loadDrawable(
+        context: Context,
+        url: String?,
+        done: (android.graphics.drawable.Drawable?) -> Unit
+    ) {
+        val u = url?.takeIf { it.isNotEmpty() && ImageStrategy.shouldLoadImages() }
+        if (u == null) {
+            done(null)
+            return
+        }
+        val request = ImageRequest.Builder(context).data(u).memoryCacheKey(u).diskCacheKey(u)
+            .target(
+                onError = { done(null) },
+                onSuccess = { img -> done(img.asDrawable(context.resources)) }
+            ).build()
+        context.imageLoader.enqueue(request)
     }
 
     private fun loadImageDefault(

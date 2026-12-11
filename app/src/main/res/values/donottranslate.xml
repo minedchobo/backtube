@@ -27,4 +27,5 @@
     <string name="preferred_open_action_share_menu_title">@string/app_name</string>
     <string name="leakcanary">LeakCanary</string>
     <string name="caption_file_name">%1$s-%2$s</string>
+    <string name="bt_widget_desc" translatable="false">지금 듣는 곡을 홈 화면에서 넘기고 멈추기</string>
 </resources>

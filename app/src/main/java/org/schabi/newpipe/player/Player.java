@@ -320,7 +320,8 @@ public final class Player implements PlaybackListener, Listener {
         // PlayerUi#initPlayer(), and UIs.call() guarantees UI order is preserved.
         UIs = new PlayerUiList(
                 new MediaSessionPlayerUi(this, mediaSession, sessionConnector),
-                new NotificationPlayerUi(this)
+                new NotificationPlayerUi(this),
+                new org.schabi.newpipe.backtube.BtWidgetUi(this)
         );
     }
 
@@ -1632,6 +1633,12 @@ public final class Player implements PlaybackListener, Listener {
             case ERROR_CODE_PARSING_MANIFEST_MALFORMED:
             case ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
             case ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
+                // 귤튜브: 곡이 재생 중 막히면 넘기지 않고 파일로 받아서 그 자리부터 자동 재생
+                if (btTryRescue()) {
+                    isCatchableException = true;
+                    onBuffering();
+                    break;
+                }
                 // Source errors, signal on playQueue and move on:
                 if (!exoPlayerIsNull() && playQueue != null) {
                     playQueue.error();
@@ -1670,6 +1677,33 @@ public final class Player implements PlaybackListener, Listener {
         if (fragmentListener != null) {
             fragmentListener.onPlayerError(error, isCatchableException);
         }
+    }
+
+    private boolean btTryRescue() {
+        if (playQueue == null || playQueue.getItem() == null) {
+            return false;
+        }
+        if (!(playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue)
+                && !isAudioOnly()) {
+            return false;
+        }
+        final PlayQueueItem item = playQueue.getItem();
+        final String u = item.getUrl();
+        return org.schabi.newpipe.backtube.BtOffline.rescuePlayback(context, u, item.getTitle(),
+                () -> {
+                    if (!exoPlayerIsNull() && playQueue != null && playQueue.getItem() != null
+                            && u.equals(playQueue.getItem().getUrl())) {
+                        org.schabi.newpipe.util.InfoCache.getInstance().clearCache();
+                        setRecovery();
+                        reloadPlayQueueManager();
+                    }
+                },
+                () -> {
+                    if (!exoPlayerIsNull() && playQueue != null && playQueue.getItem() != null
+                            && u.equals(playQueue.getItem().getUrl())) {
+                        playQueue.error();
+                    }
+                });
     }
 
     private boolean btIsUnavailableMusic(final List<Exception> errors) {

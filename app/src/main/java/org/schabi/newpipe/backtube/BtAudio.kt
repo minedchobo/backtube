@@ -139,7 +139,8 @@ object BtAudio {
     @JvmStatic
     fun loadingMs(p: org.schabi.newpipe.player.Player?): Long {
         val exo = p?.exoPlayer
-        val loading = p != null && exo != null && !p.isPlaying && !gapPending() && exo.playWhenReady &&
+        val loading = p != null && exo != null && !p.isPlaying && BtOffline.rescueId != null ||
+            p != null && exo != null && !p.isPlaying && !gapPending() && exo.playWhenReady &&
             (exo.playbackState == com.google.android.exoplayer2.Player.STATE_BUFFERING || exo.playbackState == com.google.android.exoplayer2.Player.STATE_IDLE)
         if (!loading) { loadingSince = 0L; return 0L }
         val now = System.currentTimeMillis()
@@ -150,6 +151,7 @@ object BtAudio {
     /** 오래 받는 중일 때 보일 말 (모바일 데이터면 '데이터 받는 중…') */
     @JvmStatic
     fun loadingText(c: Context): String {
+        BtOffline.rescueText()?.let { return it }
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
         return if (cm?.isActiveNetworkMetered == true) "데이터 받는 중…" else "불러오는 중…"
     }

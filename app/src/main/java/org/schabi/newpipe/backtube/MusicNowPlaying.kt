@@ -79,6 +79,9 @@ class MusicNowPlaying private constructor(
 
     val root = object : FrameLayout(a) {}
     private val bgArt = ImageView(a)
+    private val bgArt2 = ImageView(a)
+    private var bgFront: ImageView = bgArt
+    private var bgUrl: String? = "-"
     private val art = ImageView(a)
     private val artBox = object : FrameLayout(a) {
         override fun onMeasure(w: Int, h: Int) {
@@ -188,12 +191,14 @@ class MusicNowPlaying private constructor(
             root.background = BtUi.rounded(0xFF0B0E1A.toInt(), dp(18).toFloat())
             root.clipToOutline = true
         } else root.setBackgroundColor(0xFF0B0E1A.toInt())
-        bgArt.scaleType = ImageView.ScaleType.CENTER_CROP
-        bgArt.alpha = 0.55f
-        if (Build.VERSION.SDK_INT >= 31) {
-            bgArt.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(40).toFloat(), dp(40).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+        for (b in listOf(bgArt, bgArt2)) {
+            b.scaleType = ImageView.ScaleType.CENTER_CROP
+            b.alpha = 0f
+            if (Build.VERSION.SDK_INT >= 31) {
+                b.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(40).toFloat(), dp(40).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+            }
+            root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
-        root.addView(bgArt, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(View(a).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0x660B0E1A, 0xCC0B0E1A.toInt(), 0xFF0B0E1A.toInt()))
@@ -534,6 +539,53 @@ class MusicNowPlaying private constructor(
      * 그림을 옆으로 밀어 다음·이전 곡. 너무 쉽게 넘어가지 않게: 폭의 35% 이상 밀거나 빠르게 튕겨야 함.
      * 세로로 움직이면 화면 스크롤로 넘김. 넘길 때 새 곡 그림을 먼저 넣고 반대쪽에서 부드럽게 들어옴.
      */
+    /** 곡이 바뀌면 뒤 배경(흐린 앨범 그림)을 뚝 바꾸지 않고 천천히 겹쳐 바꿈 */
+    private fun setBg(url: String?) {
+        if (url == bgUrl) return
+        bgUrl = url
+        CoilHelper.loadDrawable(a, url) { d ->
+            if (bgUrl != url) return@loadDrawable
+            val front = bgFront
+            val back = if (front === bgArt) bgArt2 else bgArt
+            front.animate().cancel(); back.animate().cancel()
+            if (d == null) { front.animate().alpha(0f).setDuration(500).start(); back.alpha = 0f; return@loadDrawable }
+            back.setImageDrawable(d)
+            bgFront = back
+            val firstTime = front.drawable == null || front.alpha == 0f
+            if (firstTime) {
+                front.alpha = 0f
+                back.alpha = 0f
+                back.animate().alpha(BG_ALPHA).setDuration(350).start()
+            } else if (root.indexOfChild(back) > root.indexOfChild(front)) {
+                // 새 그림이 위: 위에서 서서히 나타난 뒤 아래 것을 치움
+                back.alpha = 0f
+                back.animate().alpha(BG_ALPHA).setDuration(BG_FADE).withEndAction { front.alpha = 0f }.start()
+            } else {
+                // 새 그림이 아래: 깔아 두고 위의 옛 그림을 서서히 걷어 냄
+                back.alpha = BG_ALPHA
+                front.animate().alpha(0f).setDuration(BG_FADE).start()
+            }
+        }
+    }
+
+    private var artTouching = false
+    private var artAnimating = false
+    private var artIdleSince = 0L
+
+    /** 혹시라도 그림이 옆으로 걸친 채 남으면(손을 뗀 신호를 못 받은 경우 등) 제자리로 */
+    private fun artSafety() {
+        val off = art.translationX != 0f || art.alpha < 1f || art.scaleX != 1f
+        if (!off || artTouching) { artIdleSince = 0L; return }
+        val now = System.currentTimeMillis()
+        if (artIdleSince == 0L) { artIdleSince = now; return }
+        if (now - artIdleSince < 700) return
+        artIdleSince = 0L
+        artAnimating = false
+        art.animate().cancel()
+        current()?.let { CoilHelper.loadThumbnail(art, it.thumbnails) }
+        art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).start()
+    }
+
     private fun swipe() = object : View.OnTouchListener {
         var downX = 0f; var downY = 0f
         var lastX = 0f; var lastT = 0L; var vx = 0f
@@ -546,16 +598,25 @@ class MusicNowPlaying private constructor(
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastT = e.eventTime; vx = 0f
                     horizontal = false; decided = false
+                    artTouching = true
                     vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e)
-                    art.animate().cancel()
+                    // 넘어가는 중에 다시 잡으면 반쯤 걸친 채로 멈추지 않게 바로 제자리(새 곡 그림)로
+                    if (artAnimating) {
+                        art.animate().cancel(); artAnimating = false
+                        current()?.let { CoilHelper.loadThumbnail(art, it.thumbnails) }
+                    }
+                    art.translationX = 0f; art.alpha = 1f; art.scaleX = 1f; art.scaleY = 1f
+                    // 방향이 정해질 때까지는 화면 스크롤이 손가락을 가로채지 않게 (대각선으로 밀 때 곡이 안 넘어가던 문제)
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     vt?.addMovement(e)
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!decided && (abs(dx) > slop * 2 || abs(dy) > slop * 2)) {
+                    if (!decided && (abs(dx) > slop || abs(dy) > slop)) {
                         decided = true
-                        horizontal = abs(dx) > abs(dy) * 1.5f
-                        if (horizontal) v.parent?.requestDisallowInterceptTouchEvent(true) else return false
+                        // 대각선도 옆으로 더 갔으면 곡 넘기기로 봄
+                        horizontal = abs(dx) > abs(dy) * 0.8f
+                        if (!horizontal) { v.parent?.requestDisallowInterceptTouchEvent(false); return false }
                     }
                     if (horizontal) {
                         val dt = (e.eventTime - lastT).coerceAtLeast(1)
@@ -567,6 +628,8 @@ class MusicNowPlaying private constructor(
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    artTouching = false
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
                     val dx = e.rawX - downX
                     vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
                     val vel = vt?.xVelocity ?: 0f
@@ -582,6 +645,7 @@ class MusicNowPlaying private constructor(
                         val w = v.width.toFloat()
                         // 곡은 바로 넘기고(기다림 없이) 그림만 부드럽게 바뀜
                         if (next) player()?.playNext() else player()?.playPrevious()
+                        artAnimating = true
                         art.animate().translationX(if (next) -w else w).alpha(0f).setDuration(150)
                             .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction {
                                 // 새 곡 그림을 먼저 넣어 두고(뚝 바뀌지 않게) 반대쪽에서 들어옴
@@ -589,7 +653,8 @@ class MusicNowPlaying private constructor(
                                 art.translationX = if (next) w * 0.5f else -w * 0.5f
                                 art.scaleX = 0.94f; art.scaleY = 0.94f
                                 art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)
-                                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                                    .withEndAction { artAnimating = false }.start()
                             }.start()
                     } else {
                         art.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(200)
@@ -620,7 +685,7 @@ class MusicNowPlaying private constructor(
     fun showPending(t: String, who: String?, thumb: String?, id: String) {
         pendingId = id; pendingUntil = System.currentTimeMillis() + 12_000
         title.text = t; artist.text = who ?: ""
-        CoilHelper.loadThumbnail(art, thumb); CoilHelper.loadThumbnail(bgArt, thumb)
+        CoilHelper.loadThumbnail(art, thumb); setBg(thumb)
         shownKey = null
         seek.progress = 0; pos.text = "0:00"; dur.text = ""
         playBtn.setImageResource(R.drawable.ic_pause)
@@ -653,6 +718,7 @@ class MusicNowPlaying private constructor(
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         val c = exo?.currentPosition ?: 0L
+        artSafety()
         val lm = BtAudio.loadingMs(p)
         if (!dragging) {
             seek.max = d.toInt().coerceAtLeast(1); seek.progress = c.toInt()
@@ -679,7 +745,7 @@ class MusicNowPlaying private constructor(
         title.text = BtLyrics.displayTitle(it.title)
         artist.text = it.uploader
         CoilHelper.loadThumbnail(art, it.thumbnails)
-        CoilHelper.loadThumbnail(bgArt, it.thumbnails)
+        setBg(org.schabi.newpipe.util.image.ImageStrategy.choosePreferredImage(it.thumbnails))
         if (embedded) CoilHelper.loadThumbnail(miniArt, it.thumbnails)
         likeChip.text = "좋아요"
         liked = false
@@ -1307,7 +1373,7 @@ class MusicNowPlaying private constructor(
                     prefs.edit().putString("bt_lyric_tr", code).apply()
                     paintTrChip()
                     applyLyricTr()
-                    if (code != null) requestLyricTr()
+                    if (code != null) requestLyricTr(manual = true)
                 })
             }
         }
@@ -1337,7 +1403,7 @@ class MusicNowPlaying private constructor(
         lastLyricIdx = -2
     }
 
-    private fun requestLyricTr() {
+    private fun requestLyricTr(manual: Boolean = false) {
         val lang = trLang() ?: return
         val vid = lyricFor ?: return
         val l = lyric ?: return
@@ -1353,7 +1419,7 @@ class MusicNowPlaying private constructor(
                 lyricTrFor = key; lyricTr = out ?: emptyList()
                 paintTrChip()
                 applyLyricTr()
-                if (out == null) Toast.makeText(a, "가사가 이미 ${trName(lang)}예요", Toast.LENGTH_SHORT).show()
+                if (out == null && manual) Toast.makeText(a, "가사가 이미 ${trName(lang)}예요", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 paintTrChip()
                 Toast.makeText(a, "번역하지 못했어요. 인터넷을 확인해 주세요 (처음 한 번은 번역 모델을 받아요)", Toast.LENGTH_SHORT).show()
@@ -1645,6 +1711,8 @@ class MusicNowPlaying private constructor(
     }
 
     companion object {
+        private const val BG_ALPHA = 0.55f
+        private const val BG_FADE = 700L
         private var cur: WeakReference<MusicNowPlaying>? = null
         private var embeddedCur: WeakReference<MusicNowPlaying>? = null
 

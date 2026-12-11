@@ -85,6 +85,19 @@ object MusicResume {
         return true
     }
 
+    /** 홈 화면 위젯: 화면은 띄우지 않고 소리만 이어서 (지금 그 목록이 멈춰 있으면 그대로 재생) */
+    fun resumeBackground(c: Context): Boolean {
+        val s = load(c) ?: return false
+        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
+        val q = p?.playQueue
+        if (p != null && !p.isStopped && q is MusicPlayQueue && q.key == s.key) {
+            if (!p.isPlaying) p.play()
+            return true
+        }
+        start(c, s.key, s.songs, s.index, background = true)
+        return true
+    }
+
     private fun start(
         c: Context,
         key: String,
@@ -280,9 +293,14 @@ object MusicResume {
 class MusicResumeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!MusicResume.resume(this)) {
+        val ok = if (intent?.getBooleanExtra(EXTRA_BACKGROUND, false) == true) MusicResume.resumeBackground(this) else MusicResume.resume(this)
+        if (!ok) {
             Toast.makeText(this, "아직 들은 재생목록이 없어요. '음악' 탭에서 골라 주세요.", Toast.LENGTH_LONG).show()
         }
         finish()
+    }
+
+    companion object {
+        const val EXTRA_BACKGROUND = "bt_background"
     }
 }
