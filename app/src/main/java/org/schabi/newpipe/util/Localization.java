@@ -99,8 +99,26 @@ public final class Localization {
 
     public static org.schabi.newpipe.extractor.localization.Localization getPreferredLocalization(
             final Context context) {
-        return org.schabi.newpipe.extractor.localization.Localization
-                .fromLocale(getPreferredLocale(context));
+        final org.schabi.newpipe.extractor.localization.Localization loc =
+                org.schabi.newpipe.extractor.localization.Localization
+                        .fromLocale(getPreferredLocale(context));
+        // 귤튜브: 유튜브는 'ko-KR' 같은 나라 붙은 이름을 모르면 영어(en-GB)로 바꿔 버려서
+        // 채널 영상 제목이 영어 번역으로 보였음 → 모르는 이름이면 언어만('ko')으로
+        try {
+            final java.util.List<org.schabi.newpipe.extractor.localization.Localization> ok =
+                    org.schabi.newpipe.extractor.ServiceList.YouTube.getSupportedLocalizations();
+            if (!ok.contains(loc)) {
+                final org.schabi.newpipe.extractor.localization.Localization lang =
+                        new org.schabi.newpipe.extractor.localization.Localization(
+                                loc.getLanguageCode());
+                if (ok.contains(lang)) {
+                    return lang;
+                }
+            }
+        } catch (final Exception ignored) {
+            // 그대로
+        }
+        return loc;
     }
 
     public static ContentCountry getPreferredContentCountry(@NonNull final Context context) {

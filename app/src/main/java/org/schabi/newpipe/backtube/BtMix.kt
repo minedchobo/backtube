@@ -34,11 +34,11 @@ object BtMix {
      */
     @JvmStatic
     @JvmOverloads
-    fun start(a: Activity, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0, openScreen: Boolean = true) {
+    fun start(a: Context, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0, openScreen: Boolean = true, background: Boolean = false) {
         val app = a.applicationContext
         val key = "mix:$seedId"
         MusicResume.play(a, key, "${BtLyrics.cleanTitle(title).take(24)} 믹스", thumb,
-            listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, shuffle = false, startMs = startMs, openScreen = openScreen)
+            listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, shuffle = false, startMs = startMs, openScreen = openScreen, background = background)
         Thread {
             val list = runCatching { build(app, seedId, title, artist, thumb) }.getOrDefault(emptyList())
             Handler(Looper.getMainLooper()).post {

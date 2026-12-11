@@ -7,208 +7,340 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.widget.RemoteViews
+import org.schabi.newpipe.NewPipeDatabase
 import org.schabi.newpipe.R
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.player.Player
-import org.schabi.newpipe.player.notification.NotificationConstants
+import org.schabi.newpipe.player.helper.PlayerHolder
 import org.schabi.newpipe.player.ui.PlayerUi
 import org.schabi.newpipe.util.image.CoilHelper
+import org.schabi.newpipe.util.image.ImageStrategy
+import org.schabi.newpipe.ytaccount.YtApi
 
 /**
- * 귤튜브 홈 화면 위젯: 앨범 그림 · '곡 - 가수' · 이전 / 재생·멈춤 / 다음 / 셔플.
- * 재생 중이면 플레이어에 바로 신호를 보내고, 꺼져 있으면 마지막에 듣던 재생목록을 이어 들음.
+ * 귤튜브 홈 화면 위젯 (스포티파이처럼 앨범 그림 색을 배경으로). 모양 4가지:
+ *  - 큰 위젯(4×2): 그림 · 곡/가수 · 진행 막대(실시간) · 이전/재생/다음/셔플 · 최근 들은 곡 5개
+ *  - 작게(4×1): 그림 · 곡/가수 · 재생 · 다음
+ *  - 컨트롤(4×1): 그림 · 곡/가수 · 이전/재생/다음
+ *  - 턴테이블(2×2): 동그란 그림 + 재생
+ * 버튼은 모두 이 앱의 수신기로 와서 플레이어를 바로 움직임 (꺼져 있으면 마지막 재생목록을 소리만 이어서).
  */
-class BtWidget : AppWidgetProvider() {
-    override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
-        render(c)
-        if (!alive) loadSavedArt(c)
+open class BtWidget : AppWidgetProvider() {
+    override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = BtWidgets.refresh(c, now = true)
+    override fun onEnabled(c: Context) = BtWidgets.refresh(c, now = true)
+    override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, o: Bundle?) = BtWidgets.refresh(c, now = true)
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action?.startsWith(BtWidgets.ACT) == true) BtWidgets.handle(c, i) else super.onReceive(c, i)
     }
+}
 
-    override fun onEnabled(c: Context) {
-        render(c)
-        loadSavedArt(c)
-    }
+class BtWidgetSmall : BtWidget()
+class BtWidgetBar : BtWidget()
+class BtWidgetSquare : BtWidget()
 
-    companion object {
-        private val main = Handler(Looper.getMainLooper())
+object BtWidgets {
+    const val ACT = "com.mabu.backtube.widget."
+    private const val PLAY = ACT + "PLAY"
+    private const val NEXT = ACT + "NEXT"
+    private const val PREV = ACT + "PREV"
+    private const val SHUFFLE = ACT + "SHUFFLE"
+    private const val RECENT = ACT + "RECENT"
 
-        @Volatile private var alive = false
-        @Volatile private var playing = false
-        @Volatile private var shuffle = false
-        @Volatile private var title: String? = null
-        @Volatile private var artist: String? = null
-        @Volatile private var art: Bitmap? = null
-        private var savedArtFor: String? = null
-        private var lastKey: String? = null
-        private var pending = false
+    private class Kind(val cls: Class<*>, val layout: Int, val big: Boolean = false, val round: Boolean = false)
+    private val kinds = listOf(
+        Kind(BtWidget::class.java, R.layout.bt_widget_big, big = true),
+        Kind(BtWidgetSmall::class.java, R.layout.bt_widget_small),
+        Kind(BtWidgetBar::class.java, R.layout.bt_widget_bar),
+        Kind(BtWidgetSquare::class.java, R.layout.bt_widget_square, round = true)
+    )
 
-        private fun has(c: Context): Boolean = runCatching {
-            AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, BtWidget::class.java)).isNotEmpty()
-        }.getOrDefault(false)
+    private class Recent(val v: YtApi.Video, var bmp: Bitmap? = null)
 
-        /** 여러 신호가 한꺼번에 와도 한 번만 그림 */
-        fun refresh(c: Context) {
-            val app = c.applicationContext
-            synchronized(this) {
-                if (pending) return
-                pending = true
+    private val main = Handler(Looper.getMainLooper())
+    private const val DEFAULT_BG = 0xFF2A2F3D.toInt()
+
+    // 지금 보여 줄 것
+    private var artUrl: String? = null
+    private var art: Bitmap? = null
+    private var artRound: Bitmap? = null
+    private var bg = DEFAULT_BG
+    private var recent: List<Recent> = emptyList()
+    private var recentFor: String? = null
+    private var pending = false
+    private var lastProgressAt = 0L
+
+    private fun ids(c: Context, k: Kind): IntArray = runCatching {
+        AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, k.cls))
+    }.getOrDefault(IntArray(0))
+
+    private fun any(c: Context) = kinds.any { ids(c, it).isNotEmpty() }
+
+    /** 화면 없이(위젯·소리만) 켠 플레이어는 PlayerHolder 에 안 잡혀서 직접 기억해 둠 */
+    @Volatile internal var live: java.lang.ref.WeakReference<Player>? = null
+    private fun player(): Player? = (PlayerHolder.getInstance().playerOrNull ?: live?.get())?.takeIf { !it.isStopped }
+
+    // ───────── 버튼 ─────────
+
+    fun handle(c: Context, i: Intent) {
+        val app = c.applicationContext
+        val p = player()
+        when (i.action) {
+            PLAY -> if (p != null) p.playPause() else MusicResume.resumeBackground(app)
+            NEXT -> if (p != null) p.playNext() else MusicResume.resumeBackground(app)
+            PREV -> if (p != null) p.playPrevious() else MusicResume.resumeBackground(app)
+            SHUFFLE -> p?.toggleShuffleModeEnabled()
+            RECENT -> {
+                val id = i.getStringExtra("id") ?: return
+                BtMix.start(app, id, i.getStringExtra("title") ?: "", i.getStringExtra("channel"), i.getStringExtra("thumb"),
+                    openScreen = false, background = true)
             }
-            main.postDelayed({
-                synchronized(this) { pending = false }
-                render(app)
-            }, 120)
         }
+        main.postDelayed({ refresh(app, now = true) }, 250)
+        main.postDelayed({ refresh(app, now = true) }, 1500)
+    }
 
-        private fun broadcast(c: Context, action: String, code: Int): PendingIntent =
-            PendingIntent.getBroadcast(c, code, Intent(action).setPackage(c.packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun cmd(c: Context, action: String, code: Int, extra: (Intent) -> Unit = {}): PendingIntent {
+        val i = Intent(c, BtWidget::class.java).setAction(action)
+        extra(i)
+        return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
 
-        private fun resumeIntent(c: Context, code: Int): PendingIntent =
-            PendingIntent.getActivity(c, code, Intent(c, MusicResumeActivity::class.java)
-                .putExtra(MusicResumeActivity.EXTRA_BACKGROUND, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    // ───────── 그리기 ─────────
 
-        fun render(c: Context) {
-            if (!has(c)) return
-            var t = title
-            var who = artist
-            if (!alive || t == null) {
-                val s = runCatching { MusicResume.load(c) }.getOrNull()
-                val song = s?.songs?.getOrNull(s.index)
-                if (song != null) { t = song.title; who = song.channel }
+    /** 여러 신호가 한꺼번에 와도 한 번만 그림 */
+    fun refresh(c: Context, now: Boolean = false) {
+        val app = c.applicationContext
+        if (now) { render(app); return }
+        if (pending) return
+        pending = true
+        main.postDelayed({ pending = false; render(app) }, 150)
+    }
+
+    private data class Now(val title: String, val artist: String, val thumb: String?, val id: String?, val alive: Boolean,
+                           val playing: Boolean, val shuffle: Boolean, val pos: Long, val dur: Long)
+
+    private fun now(c: Context): Now {
+        val p = player()
+        val item = p?.playQueue?.item
+        if (p != null && item != null) {
+            val exo = p.exoPlayer
+            return Now(BtLyrics.displayTitle(item.title).ifBlank { item.title }, artistOf(item.uploader),
+                ImageStrategy.choosePreferredImage(item.thumbnails), YtApi.videoIdFromUrl(item.url), true,
+                p.isPlaying, p.playQueue?.isShuffled == true,
+                exo?.currentPosition ?: 0L, exo?.duration?.takeIf { it > 0 } ?: item.duration * 1000)
+        }
+        val s = runCatching { MusicResume.load(c) }.getOrNull()
+        val song = s?.songs?.getOrNull(s.index)
+        return if (song != null) Now(BtLyrics.displayTitle(song.title).ifBlank { song.title }, artistOf(song.channel), song.thumbnail ?: s.thumb,
+            song.id, false, false, false, 0, 0)
+        else Now("귤튜브", "눌러서 이어 듣기", null, null, false, false, false, 0, 0)
+    }
+
+    private fun artistOf(a: String?): String = a?.let { runCatching { BtLyrics.cleanArtist(it) }.getOrNull() ?: it }
+        ?.replace(Regex("""(?i)\s*-\s*topic$"""), "")?.trim().orEmpty()
+
+    private fun time(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    private fun render(c: Context) {
+        if (!any(c)) return
+        val n = now(c)
+        if (n.thumb != artUrl) loadArt(c, n.thumb)
+        if (n.id != recentFor) loadRecent(c, n.id)
+        val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
+            PendingIntent.getActivity(c, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val m = AppWidgetManager.getInstance(c)
+        for (k in kinds) {
+            val ids = ids(c, k)
+            if (ids.isEmpty()) continue
+            val v = RemoteViews(c.packageName, k.layout)
+            if (!k.round) {
+                v.setInt(R.id.bt_w_bg, "setColorFilter", bg)
+                v.setTextViewText(R.id.bt_w_title, n.title)
+                v.setTextViewText(R.id.bt_w_artist, n.artist)
+                v.setOnClickPendingIntent(R.id.bt_w_next, cmd(c, NEXT, 3))
             }
-            val shownTitle = t?.let { BtLyrics.displayTitle(it).ifBlank { it } } ?: "귤튜브"
-            val shownArtist = who?.let { runCatching { BtLyrics.cleanArtist(it) }.getOrNull() ?: it }
-                ?: if (alive) "" else "눌러서 이어 듣기"
-            val bmp = art
-            val key = listOf(alive, playing, shuffle, shownTitle, shownArtist, System.identityHashCode(bmp)).joinToString("|")
-            if (key == lastKey) return
-            lastKey = key
-
-            val v = RemoteViews(c.packageName, R.layout.bt_widget)
-            v.setTextViewText(R.id.bt_w_title, shownTitle)
-            v.setTextViewText(R.id.bt_w_artist, shownArtist)
-            if (bmp != null) v.setImageViewBitmap(R.id.bt_w_art, bmp) else v.setImageViewResource(R.id.bt_w_art, R.drawable.bt_w_note)
-            v.setImageViewResource(R.id.bt_w_play, if (alive && playing) R.drawable.bt_w_pause else R.drawable.bt_w_play)
-            v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (alive && shuffle) 0xFFFF9F1C.toInt() else 0xFFFFFFFF.toInt())
-            v.setInt(R.id.bt_w_shuffle, "setImageAlpha", if (alive && shuffle) 255 else 150)
-
-            val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
-                PendingIntent.getActivity(c, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            }
+            val a = if (k.round) artRound else art
+            if (a != null) v.setImageViewBitmap(R.id.bt_w_art, a) else v.setImageViewResource(R.id.bt_w_art, R.drawable.bt_w_note)
+            v.setImageViewResource(R.id.bt_w_play, if (n.playing) R.drawable.bt_w_pause_dark else R.drawable.bt_w_play_dark)
+            v.setOnClickPendingIntent(R.id.bt_w_play, cmd(c, PLAY, 2))
             if (open != null) {
                 v.setOnClickPendingIntent(R.id.bt_w_root, open)
                 v.setOnClickPendingIntent(R.id.bt_w_art, open)
             }
-            if (alive) {
-                v.setOnClickPendingIntent(R.id.bt_w_prev, broadcast(c, NotificationConstants.ACTION_PLAY_PREVIOUS, 1))
-                v.setOnClickPendingIntent(R.id.bt_w_play, broadcast(c, NotificationConstants.ACTION_PLAY_PAUSE, 2))
-                v.setOnClickPendingIntent(R.id.bt_w_next, broadcast(c, NotificationConstants.ACTION_PLAY_NEXT, 3))
-                v.setOnClickPendingIntent(R.id.bt_w_shuffle, broadcast(c, NotificationConstants.ACTION_SHUFFLE, 4))
-            } else {
-                // 플레이어가 꺼져 있으면 어느 버튼이든 마지막 재생목록을 이어 들음
-                val r = resumeIntent(c, 5)
-                listOf(R.id.bt_w_prev, R.id.bt_w_play, R.id.bt_w_next, R.id.bt_w_shuffle).forEach { v.setOnClickPendingIntent(it, r) }
-            }
-            runCatching { AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BtWidget::class.java), v) }
-        }
-
-        /** 플레이어가 꺼져 있을 때: 마지막에 듣던 곡 그림 */
-        private fun loadSavedArt(c: Context) {
-            val app = c.applicationContext
-            val s = runCatching { MusicResume.load(app) }.getOrNull() ?: return
-            val url = s.songs.getOrNull(s.index)?.thumbnail ?: s.thumb ?: return
-            if (url == savedArtFor && art != null) return
-            savedArtFor = url
-            Thread {
-                val b = runCatching { CoilHelper.loadBitmapBlocking(app, url)?.let { cover(it) } }.getOrNull() ?: return@Thread
-                main.post {
-                    if (alive) return@post
-                    art = b
-                    render(app)
+            if (k.layout != R.layout.bt_widget_small && !k.round) v.setOnClickPendingIntent(R.id.bt_w_prev, cmd(c, PREV, 1))
+            if (k.big) {
+                v.setInt(R.id.bt_w_shuffle, "setImageAlpha", if (n.shuffle) 255 else 140)
+                v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (n.shuffle) 0xFFFFB74D.toInt() else Color.WHITE)
+                v.setOnClickPendingIntent(R.id.bt_w_shuffle, cmd(c, SHUFFLE, 4))
+                progress(v, n)
+                val cells = listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4)
+                cells.forEachIndexed { i, id ->
+                    val r = recent.getOrNull(i)
+                    if (r?.bmp != null) {
+                        v.setImageViewBitmap(id, r.bmp)
+                        v.setOnClickPendingIntent(id, cmd(c, RECENT, 20 + i) { it.putExtra("id", r.v.id).putExtra("title", r.v.title)
+                            .putExtra("channel", r.v.channel).putExtra("thumb", r.v.thumbnail) })
+                    } else v.setImageViewResource(id, 0)
                 }
-            }.start()
-        }
-
-        /** 가운데를 정사각형으로 잘라 모서리를 둥글게 (위젯은 그림 크기에 한도가 있어 작게) */
-        fun cover(src0: Bitmap): Bitmap {
-            // Coil 이 주는 그림은 '하드웨어 그림'일 수 있어 그대로는 못 그림 → 보통 그림으로 복사
-            val src = if (android.os.Build.VERSION.SDK_INT >= 26 && src0.config == Bitmap.Config.HARDWARE) src0.copy(Bitmap.Config.ARGB_8888, false) else src0
-            val side = minOf(src.width, src.height)
-            val sq = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-            val size = 240
-            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val cv = Canvas(out)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val r = RectF(0f, 0f, size.toFloat(), size.toFloat())
-            cv.drawRoundRect(r, 28f, 28f, p)
-            p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
-            cv.drawBitmap(sq, null, r, p)
-            return out
-        }
-
-        internal fun onPlayer(c: Context, on: Boolean, isPlaying: Boolean, isShuffle: Boolean) {
-            alive = on
-            playing = isPlaying
-            shuffle = isShuffle
-            refresh(c)
-        }
-
-        internal fun onSong(c: Context, name: String?, who: String?) {
-            if (name != title || who != artist) {
-                title = name
-                artist = who
-                art = null
-                savedArtFor = null
             }
-            refresh(c)
+            runCatching { m.updateAppWidget(ids, v) }
         }
+    }
 
-        internal fun onArt(c: Context, b: Bitmap?) {
-            if (b == null) { art = null; refresh(c); return }
-            val app = c.applicationContext
-            Thread {
-                val r = runCatching { cover(b) }.getOrNull()
-                main.post { art = r; refresh(app) }
-            }.start()
+    private fun progress(v: RemoteViews, n: Now) {
+        val p = if (n.dur > 0) (n.pos * 1000 / n.dur).toInt().coerceIn(0, 1000) else 0
+        v.setProgressBar(R.id.bt_w_progress, 1000, p, false)
+        v.setTextViewText(R.id.bt_w_pos, if (n.dur > 0) time(n.pos) else "")
+        v.setTextViewText(R.id.bt_w_dur, if (n.dur > 0) time(n.dur) else "")
+    }
+
+    /** 재생 중 진행 막대만 1초마다 (화면이 켜져 있을 때만 — 배터리) */
+    fun onProgress(c: Context) {
+        val t = System.currentTimeMillis()
+        if (t - lastProgressAt < 1000) return
+        lastProgressAt = t
+        val app = c.applicationContext
+        val big = kinds[0]
+        val ids = ids(app, big)
+        if (ids.isEmpty()) return
+        if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
+        val v = RemoteViews(app.packageName, big.layout)
+        progress(v, now(app))
+        runCatching { AppWidgetManager.getInstance(app).partiallyUpdateAppWidget(ids, v) }
+    }
+
+    // ───────── 그림·색 ─────────
+
+    private fun loadArt(c: Context, url: String?) {
+        artUrl = url
+        if (url == null) { art = null; artRound = null; bg = DEFAULT_BG; return }
+        Thread {
+            val b = runCatching { CoilHelper.loadBitmapBlocking(c, url) }.getOrNull()
+            val sq = b?.let { runCatching { square(soft(it), 220) }.getOrNull() }
+            val rounded = sq?.let { rounded(it, 22f) }
+            val circle = sq?.let { circle(it) }
+            val color = sq?.let { runCatching { mood(it) }.getOrNull() } ?: DEFAULT_BG
+            main.post {
+                if (artUrl != url) return@post
+                art = rounded; artRound = circle; bg = color
+                render(c)
+            }
+        }.start()
+    }
+
+    private fun loadRecent(c: Context, current: String?) {
+        recentFor = current
+        Thread {
+            val list = runCatching {
+                NewPipeDatabase.getInstance(c).streamHistoryDAO().history.blockingFirst()
+                    .asSequence()
+                    .map { it.streamEntity }
+                    .mapNotNull { e -> YtApi.videoIdFromUrl(e.url)?.let { YtApi.Video(it, e.title, e.uploader, e.thumbnailUrl) } }
+                    .filter { it.id != current }
+                    .distinctBy { it.id }
+                    .take(5).toList()
+            }.getOrDefault(emptyList())
+            val out = list.map { v ->
+                Recent(v, v.thumbnail?.let { u ->
+                    runCatching { CoilHelper.loadBitmapBlocking(c, u)?.let { rounded(square(soft(it), 104), 16f) } }.getOrNull()
+                })
+            }
+            main.post { if (recentFor == current) { recent = out; render(c) } }
+        }.start()
+    }
+
+    /** Coil 이 주는 '하드웨어 그림'은 그대로 못 그림 → 보통 그림으로 */
+    private fun soft(b: Bitmap): Bitmap =
+        if (android.os.Build.VERSION.SDK_INT >= 26 && b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b
+
+    /** 가운데 정사각형 (유튜브 썸네일은 16:9 라 위아래 검은 띠가 있으면 그것도 잘라 냄) */
+    private fun square(src: Bitmap, size: Int): Bitmap {
+        val side = minOf(src.width, src.height)
+        val sq = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        return Bitmap.createScaledBitmap(sq, size, size, true)
+    }
+
+    private fun rounded(sq: Bitmap, r: Float): Bitmap {
+        val out = Bitmap.createBitmap(sq.width, sq.height, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(sq, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        Canvas(out).drawRoundRect(RectF(0f, 0f, sq.width.toFloat(), sq.height.toFloat()), r, r, p)
+        return out
+    }
+
+    private fun circle(sq: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(sq.width, sq.height, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(sq, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        val r = sq.width / 2f
+        Canvas(out).drawCircle(r, r, r, p)
+        return out
+    }
+
+    /** 그림에서 가장 많이 보이는 색을 골라, 흰 글씨가 잘 보이게 조금 어둡고 차분하게 (스포티파이 위젯처럼) */
+    private fun mood(b: Bitmap): Int {
+        val s = Bitmap.createScaledBitmap(b, 24, 24, true)
+        val bins = Array(12) { FloatArray(4) } // 무게, r, g, b
+        val hsv = FloatArray(3)
+        var all = 0f; var ar = 0f; var ag = 0f; var ab = 0f
+        for (y in 0 until 24) for (x in 0 until 24) {
+            val px = s.getPixel(x, y)
+            Color.colorToHSV(px, hsv)
+            val r = Color.red(px).toFloat(); val g = Color.green(px).toFloat(); val bl = Color.blue(px).toFloat()
+            all += 1f; ar += r; ag += g; ab += bl
+            if (hsv[2] < 0.15f || hsv[1] < 0.12f) continue
+            val w = hsv[1] * hsv[2]
+            val bin = bins[((hsv[0] / 30f).toInt()).coerceIn(0, 11)]
+            bin[0] += w; bin[1] += r * w; bin[2] += g * w; bin[3] += bl * w
         }
+        val best = bins.maxByOrNull { it[0] }!!
+        val base = if (best[0] > 8f) Color.rgb((best[1] / best[0]).toInt(), (best[2] / best[0]).toInt(), (best[3] / best[0]).toInt())
+        else Color.rgb((ar / all).toInt(), (ag / all).toInt(), (ab / all).toInt())
+        Color.colorToHSV(base, hsv)
+        hsv[1] = hsv[1].coerceAtMost(0.55f)
+        hsv[2] = hsv[2].coerceIn(0.30f, 0.46f)
+        return Color.HSVToColor(hsv)
     }
 }
 
 /** 플레이어 상태를 위젯에 알려 주는 연결 고리 (알림·잠금 화면과 같은 방식) */
 class BtWidgetUi(player: Player) : PlayerUi(player) {
-    private fun push() = BtWidget.onPlayer(context, true, player.isPlaying, player.playQueue?.isShuffled == true)
+    private fun push() = BtWidgets.refresh(context)
+
+    init { BtWidgets.live = java.lang.ref.WeakReference(player) }
 
     override fun initPlayer() { super.initPlayer(); push() }
     override fun onPlaying() { super.onPlaying(); push() }
     override fun onPaused() { super.onPaused(); push() }
     override fun onPausedSeek() { super.onPausedSeek(); push() }
     override fun onCompleted() { super.onCompleted(); push() }
-    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-        super.onShuffleModeEnabledChanged(shuffleModeEnabled)
-        BtWidget.onPlayer(context, true, player.isPlaying, shuffleModeEnabled)
-    }
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { super.onShuffleModeEnabledChanged(shuffleModeEnabled); push() }
     override fun onPlayQueueEdited() { super.onPlayQueueEdited(); push() }
-    override fun onMetadataChanged(info: StreamInfo) {
-        super.onMetadataChanged(info)
-        val item = player.playQueue?.item
-        BtWidget.onSong(context, item?.title?.takeIf { it.isNotBlank() } ?: info.name,
-            item?.uploader?.takeIf { it.isNotBlank() } ?: info.uploaderName)
-        push()
-    }
-    override fun onThumbnailLoaded(bitmap: Bitmap?) {
-        super.onThumbnailLoaded(bitmap)
-        BtWidget.onArt(context, bitmap)
+    override fun onMetadataChanged(info: StreamInfo) { super.onMetadataChanged(info); push() }
+    override fun onUpdateProgress(currentProgress: Int, duration: Int, bufferPercent: Int) {
+        super.onUpdateProgress(currentProgress, duration, bufferPercent)
+        BtWidgets.onProgress(context)
     }
     override fun destroy() {
         super.destroy()
-        BtWidget.onPlayer(context, false, false, false)
+        if (BtWidgets.live?.get() === player) BtWidgets.live = null
+        // 플레이어가 완전히 꺼진 뒤 '마지막 곡'으로
+        Handler(Looper.getMainLooper()).postDelayed({
+            BtWidgets.refresh(context)
+            BtAutoUpdate.installIfIdle(context) // 재생을 끝냈고 앱도 안 보이면 받아 둔 새 버전 설치
+        }, 500)
     }
 }

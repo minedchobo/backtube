@@ -78,11 +78,17 @@ public final class ExtractorHelper {
                                                final List<String> contentFilter,
                                                final String sortFilter) {
         checkServiceId(serviceId);
-        return Single.fromCallable(() ->
-                SearchInfo.getInfo(NewPipe.getService(serviceId),
-                        NewPipe.getService(serviceId)
-                                .getSearchQHFactory()
-                                .fromQuery(searchString, contentFilter, sortFilter)));
+        return Single.fromCallable(() -> {
+            final SearchInfo info = SearchInfo.getInfo(NewPipe.getService(serviceId),
+                    NewPipe.getService(serviceId)
+                            .getSearchQHFactory()
+                            .fromQuery(searchString, contentFilter, sortFilter));
+            // 귤튜브: 영어 번역 제목 → 원래 제목
+            if (serviceId == 0) {
+                org.schabi.newpipe.backtube.BtTitles.fixSearch(searchString, contentFilter, info);
+            }
+            return info;
+        });
     }
 
     public static Single<InfoItemsPage<InfoItem>> getMoreSearchItems(

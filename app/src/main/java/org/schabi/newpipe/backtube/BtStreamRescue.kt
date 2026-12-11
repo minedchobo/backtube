@@ -33,7 +33,11 @@ object BtStreamRescue {
         e is GeographicRestrictionException || e is YoutubeMusicPremiumContentException
 
     @JvmStatic
-    fun load(serviceId: Int, url: String): StreamInfo {
+    fun load(serviceId: Int, url: String): StreamInfo = load0(serviceId, url).also {
+        runCatching { BtTitles.fixStream(it) }.onFailure { e -> android.util.Log.w("BtTitles", "fixStream", e) }
+    }
+
+    private fun load0(serviceId: Int, url: String): StreamInfo {
         val service = NewPipe.getService(serviceId)
         try {
             return StreamInfo.getInfo(service, url)

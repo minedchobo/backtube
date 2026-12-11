@@ -108,8 +108,14 @@ public class ChannelTabFragment extends BaseListInfoFragment<InfoItem, ChannelTa
         return ExtractorHelper.getChannelTab(serviceId, tabHandler, forceLoad)
                 // Creating the lightweight handler may perform network requests, so it must not
                 // happen on the main thread.
-                .doOnSuccess(result ->
-                        lightweightTabHandler = createLightweightTabHandler(result, tabHandler));
+                .doOnSuccess(result -> {
+                    // 귤튜브: 영어 번역 제목 → 원래 제목 (채널 화면에서만, 구독 피드 새로 고침은 그대로)
+                    if (serviceId == 0) {
+                        org.schabi.newpipe.backtube.BtTitles.fixChannelTab(tabHandler.getUrl(),
+                                tabHandler.getContentFilters(), result);
+                    }
+                    lightweightTabHandler = createLightweightTabHandler(result, tabHandler);
+                });
     }
 
     @Override

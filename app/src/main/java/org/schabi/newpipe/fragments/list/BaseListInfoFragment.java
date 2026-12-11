@@ -208,8 +208,14 @@ public abstract class BaseListInfoFragment<I extends InfoItem, L extends ListInf
 
         showListFooter(hasMoreItems());
 
-        if (!result.getErrors().isEmpty()) {
-            dynamicallyShowErrorPanelOrSnackbar(new ErrorInfo(result.getErrors(), errorUserAction,
+        // 귤튜브: 목록은 잘 받았는데 영상 하나의 조회수 등만 못 읽은 건 오류로 띄우지 않음
+        final List<Throwable> moreErrors = new ArrayList<>(result.getErrors());
+        if (!result.getItems().isEmpty()) {
+            moreErrors.removeIf(org.schabi.newpipe.extractor.exceptions.ParsingException.class
+                    ::isInstance);
+        }
+        if (!moreErrors.isEmpty()) {
+            dynamicallyShowErrorPanelOrSnackbar(new ErrorInfo(moreErrors, errorUserAction,
                     "Get next items of: " + url, serviceId, url));
         }
     }
@@ -247,9 +253,14 @@ public abstract class BaseListInfoFragment<I extends InfoItem, L extends ListInf
             // handling ContentNotSupportedException not to show the error but an appropriate string
             // so that crashes won't be sent uselessly and the user will understand what happened
             errors.removeIf(ContentNotSupportedException.class::isInstance);
+            // 귤튜브: 목록은 잘 받았는데 영상 하나의 조회수 등만 못 읽은 건 오류로 띄우지 않음
+            if (!result.getRelatedItems().isEmpty()) {
+                errors.removeIf(org.schabi.newpipe.extractor.exceptions.ParsingException.class
+                        ::isInstance);
+            }
 
             if (!errors.isEmpty()) {
-                dynamicallyShowErrorPanelOrSnackbar(new ErrorInfo(result.getErrors(),
+                dynamicallyShowErrorPanelOrSnackbar(new ErrorInfo(errors,
                         errorUserAction, "Start loading: " + url, serviceId, url));
             }
         }

@@ -54,6 +54,8 @@ object UpdateChecker {
     /** 앱에서 나감 (MainActivity.onStop) → 다음에 들어오면 다시 물어봄 */
     fun onAppHidden(a: Activity) {
         if (!a.isChangingConfigurations) snoozed = false
+        BtAutoUpdate.foreground = false
+        BtAutoUpdate.installIfIdle(a)
     }
     private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)
 
@@ -63,10 +65,12 @@ object UpdateChecker {
      *  - '이 출처 허용'을 켜고 돌아왔으면 누를 필요 없이 바로 받기 시작
      */
     fun onResume(a: Activity) {
+        BtAutoUpdate.foreground = true
         if (pending == null) {
             val sp = prefs(a)
             val code = sp.getInt("code", 0)
-            if (code > BuildConfig.VERSION_CODE) {
+            // 뒤에서 받아 두고 나갈 때 설치할 거면 창을 띄우지 않음
+            if (code > BuildConfig.VERSION_CODE && !(BtAutoUpdate.canSilent(a) && BtAutoUpdate.ready(a, code) != null)) {
                 pending = Pending(code, sp.getString("name", "") ?: "", sp.getString("apk", "") ?: "", sp.getString("notes", "") ?: "")
                 waitingPermission = sp.getBoolean("waiting", false)
             }
@@ -97,9 +101,11 @@ object UpdateChecker {
                 val apk = json.getString("apk")
                 val notes = json.optString("notes", "")
                 activity.runOnUiThread {
-                    pending = Pending(code, name, apk, notes)
                     prefs(activity).edit().putInt("code", code).putString("name", name)
                         .putString("apk", apk).putString("notes", notes).apply()
+                    // 조용한 자동 업데이트가 되는 폰이면 창 없이 뒤에서 받아 두고, 앱을 나가면 알아서 설치
+                    if (BtAutoUpdate.prepare(activity, code, apk) { u, f -> fastDownload(u, f) {} }) return@runOnUiThread
+                    pending = Pending(code, name, apk, notes)
                     if (!snoozed && !activity.isFinishing && (dialog?.isShowing != true || dialogOwner !== activity)) {
                         showDialog(activity, code, name, apk, notes)
                     }
@@ -251,7 +257,7 @@ object UpdateChecker {
         .build()
 
     /** 4갈래 동시 받기. 성공하면 true */
-    private fun fastDownload(url: String, out: File, onPct: (Int) -> Unit): Boolean {
+    internal fun fastDownload(url: String, out: File, onPct: (Int) -> Unit): Boolean {
         // 크기와 실제 주소(깃허브 → 저장소 서버로 넘어감) 알아내기
         val (total, real) = dl.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").build()).execute().use { r ->
             if (r.code != 206) return false
