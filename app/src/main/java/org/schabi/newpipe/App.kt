@@ -80,6 +80,7 @@ open class App :
 
         instance = this
         runCatching { org.schabi.newpipe.backtube.BtOffline.init(this) }
+        runCatching { org.schabi.newpipe.backtube.BtPrefetch.migrate(this) }
 
         if (ProcessPhoenix.isPhoenixProcess(this)) {
             Log.i(TAG, "This is a phoenix process! Aborting initialization of App[onCreate]")

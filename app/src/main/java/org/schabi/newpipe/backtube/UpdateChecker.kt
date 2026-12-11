@@ -221,6 +221,86 @@ object UpdateChecker {
         // 예전 업데이트 파일만 지운다 (영상 다운로드는 다른 곳에 있어 건드리지 않음)
         dir.listFiles { f -> f.name.startsWith("backtube-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
         val file = File(dir, "backtube-$code.apk")
+        // 여러 갈래로 나눠 동시에 받기 (깃허브는 한 줄로 받으면 느림). 안 되면 원래 방식(DownloadManager)으로
+        Thread {
+            val ok = runCatching { fastDownload(apk, file) { pct -> a.runOnUiThread { onState("받는 중… $pct%", false) } } }
+                .onFailure { Log.w(TAG, "fast download failed", it) }.getOrDefault(false)
+            a.runOnUiThread {
+                if (ok) {
+                    onState("업데이트하기", true)
+                    runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(a, a.packageName + ".provider", file)
+                        a.startActivity(
+                            Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure { Toast.makeText(a, "설치 화면을 열지 못했어요", Toast.LENGTH_LONG).show() }
+                } else {
+                    file.delete()
+                    slowDownload(a, apk, file, onState)
+                }
+            }
+        }.start()
+        return true
+    }
+
+    private val dl = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    /** 4갈래 동시 받기. 성공하면 true */
+    private fun fastDownload(url: String, out: File, onPct: (Int) -> Unit): Boolean {
+        // 크기와 실제 주소(깃허브 → 저장소 서버로 넘어감) 알아내기
+        val (total, real) = dl.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").build()).execute().use { r ->
+            if (r.code != 206) return false
+            val t = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: return false
+            t to r.request.url.toString()
+        }
+        if (total < 1_000_000) return false
+        val parts = 4
+        val size = (total + parts - 1) / parts
+        val got = java.util.concurrent.atomic.AtomicLong(0)
+        java.io.RandomAccessFile(out, "rw").use { it.setLength(total) }
+        val errors = java.util.concurrent.atomic.AtomicInteger(0)
+        var lastPct = -1
+        val threads = (0 until parts).map { i ->
+            Thread {
+                val from = i * size
+                val to = minOf(total, from + size) - 1
+                var pos = from
+                var tries = 0
+                while (pos <= to && errors.get() == 0) {
+                    try {
+                        dl.newCall(Request.Builder().url(real).header("Range", "bytes=$pos-$to").build()).execute().use { r ->
+                            if (r.code != 206) throw java.io.IOException("HTTP ${r.code}")
+                            java.io.RandomAccessFile(out, "rw").use { raf ->
+                                raf.seek(pos)
+                                val buf = ByteArray(64 * 1024)
+                                val ins = r.body.byteStream()
+                                while (true) {
+                                    val n = ins.read(buf)
+                                    if (n < 0) break
+                                    raf.write(buf, 0, n)
+                                    pos += n
+                                    val pct = (got.addAndGet(n.toLong()) * 100 / total).toInt()
+                                    if (pct != lastPct) { lastPct = pct; onPct(pct) }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (++tries >= 3) { errors.incrementAndGet(); Log.w(TAG, "part $i", e) }
+                    }
+                }
+            }.apply { start() }
+        }
+        threads.forEach { it.join() }
+        return errors.get() == 0 && got.get() == total && out.length() == total
+    }
+
+    /** 예전 방식: DownloadManager 한 줄 받기 */
+    private fun slowDownload(a: Activity, apk: String, file: File, onState: (String, Boolean) -> Unit) {
         val dm = a.getSystemService(DownloadManager::class.java)
         val id = dm.enqueue(
             DownloadManager.Request(Uri.parse(apk))
@@ -270,6 +350,5 @@ object UpdateChecker {
                 }
             }
         }.start()
-        return true
     }
 }

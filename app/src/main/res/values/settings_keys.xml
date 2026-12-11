@@ -1402,7 +1402,8 @@
     <!-- Limit mobile data usage  -->
     <string name="limit_mobile_data_usage_key">limit_mobile_data_usage</string>
     <string name="limit_data_usage_none_key">limit_data_usage_none</string>
-    <string name="limit_mobile_data_usage_value">@string/limit_data_usage_none_key</string>
+    <!-- 귤튜브: 모바일 데이터에서는 기본 720p (유튜브 앱처럼 데이터를 덜 씀). 예전 기본(제한 없음)은 한 번 720p 로 옮김 -->
+    <string name="limit_mobile_data_usage_value" translatable="false">720p</string>
     <string-array name="limit_data_usage_values_list">
         <item>@string/limit_data_usage_none_key</item>
         <item>1080p60</item>

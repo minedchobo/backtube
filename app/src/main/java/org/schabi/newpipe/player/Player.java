@@ -380,7 +380,13 @@ public final class Player implements PlaybackListener, Listener {
                     if (newQueue == null) {
                         return;
                     }
-                    playQueue.append(newQueue.getStreams());
+                    if (playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+                        // 귤튜브: 자동 믹스 곡들 앞(내 곡들 맨 뒤)에
+                        ((org.schabi.newpipe.player.playqueue.MusicPlayQueue) playQueue)
+                                .appendUser(newQueue.getStreams());
+                    } else {
+                        playQueue.append(newQueue.getStreams());
+                    }
                     return;
                 }
 
@@ -1635,6 +1641,17 @@ public final class Player implements PlaybackListener, Listener {
             case ERROR_CODE_IO_UNSPECIFIED:
             case ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
             case ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
+                // 귤튜브: 이동 중·망 전환으로 잠깐 끊김 → 오류 창 없이 '불러오는 중'으로 두고
+                // 잠시 뒤(점점 길게) 그 자리부터 다시 (저장해 둔 곡이면 인터넷 없이도 이어짐)
+                isCatchableException = true;
+                setRecovery();
+                onBuffering();
+                org.schabi.newpipe.backtube.BtOffline.retryPlayback(() -> {
+                    if (!exoPlayerIsNull() && playQueue != null) {
+                        reloadPlayQueueManager();
+                    }
+                });
+                break;
             case ERROR_CODE_UNSPECIFIED:
                 // Reload playback on unexpected errors:
                 setRecovery();

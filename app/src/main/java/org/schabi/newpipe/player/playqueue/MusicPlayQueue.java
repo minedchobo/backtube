@@ -20,6 +20,52 @@ public final class MusicPlayQueue extends PlayQueue {
         this.key = key;
     }
 
+    /** 자동 믹스로 붙인 곡이 시작되는 자리 (-1 = 없음). 내가 '맨 끝에 추가'한 곡은 이 앞에 들어감 */
+    private int autoFrom = -1;
+
+    public int getAutoFrom() {
+        return autoFrom;
+    }
+
+    public void setAutoFrom(final int i) {
+        autoFrom = i;
+    }
+
+    /**
+     * 내가 추가한 곡: 자동 믹스 곡들 바로 앞(= 내 곡들 맨 뒤)에 넣음.
+     * 자동 믹스가 없거나 이미 다 지나갔으면 그냥 맨 끝.
+     */
+    public synchronized void appendUser(@NonNull final List<PlayQueueItem> items) {
+        final int at = autoFrom;
+        final int before = size();
+        append(items);
+        if (at < 0 || at >= before || isShuffled() || at <= getIndex()) {
+            return;
+        }
+        for (int k = 0; k < items.size(); k++) {
+            move(before + k, at + k);
+        }
+        autoFrom = at + items.size();
+    }
+
+    @Override
+    public void enqueueNext(@NonNull final PlayQueueItem item, final boolean skipIfSame) {
+        final int before = size();
+        final int at = getIndex() + 1;
+        super.enqueueNext(item, skipIfSame);
+        if (size() > before && autoFrom >= 0 && at <= autoFrom) {
+            autoFrom++;
+        }
+    }
+
+    @Override
+    public synchronized void remove(final int index) {
+        if (index >= 0 && index < autoFrom) {
+            autoFrom--;
+        }
+        super.remove(index);
+    }
+
     /** 어떤 재생목록인지 (이어 듣기 저장과 맞춰 보는 값). */
     @NonNull
     public String getKey() {

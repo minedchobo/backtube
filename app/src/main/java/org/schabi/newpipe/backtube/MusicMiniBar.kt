@@ -47,6 +47,28 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
     private val bar = View(a)
     private val barBg = View(a)
     private var shownUrl: String? = null
+    private var shownDev: String? = null
+    private var devShown: Boolean? = null
+
+    /** 둘째 줄: 기기 이름이면 초록색 + 블루투스·이어폰 아이콘 */
+    private fun deviceLine(d: BtOutput.Device?) {
+        val on = d != null
+        if (devShown == on && (!on || artist.tag == d!!.bluetooth)) return
+        devShown = on
+        artist.tag = d?.bluetooth
+        if (d != null) {
+            val green = 0xFF1ED760.toInt()
+            artist.setTextColor(green)
+            val ic = androidx.core.content.ContextCompat.getDrawable(a, if (d.bluetooth) R.drawable.ic_bt_bluetooth else R.drawable.ic_headset)?.mutate()
+            ic?.setTint(green)
+            ic?.setBounds(0, 0, dp(13), dp(13))
+            artist.setCompoundDrawablesRelative(ic, null, null, null)
+            artist.compoundDrawablePadding = dp(3)
+        } else {
+            artist.setTextColor(0xB3FFFFFF.toInt())
+            artist.setCompoundDrawablesRelative(null, null, null, null)
+        }
+    }
 
     init {
         visibility = GONE
@@ -251,17 +273,24 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         // 바로 보이게 (서서히 나타나는 0.15초 동안 밑의 영상 패널이 비쳐 보이고 눌렸음)
         if (visibility != VISIBLE || alpha < 1f) { animate().cancel(); visibility = VISIBLE; alpha = 1f }
         val it = q!!.item!!
-        if (it.url != shownUrl) {
+        // 이어폰·스피커가 연결돼 있으면 (스포티파이처럼) 둘째 줄에 초록색으로 그 기기 이름, 가수는 제목 옆으로
+        val dev = BtOutput.current(a)
+        val devKey = dev?.name ?: ""
+        if (it.url != shownUrl || devKey != shownDev) {
+            shownDev = devKey
             shownUrl = it.url
-            title.text = BtLyrics.displayTitle(it.title)
-            artist.text = it.uploader
+            title.text = if (dev != null && !it.uploader.isNullOrBlank()) "${BtLyrics.displayTitle(it.title)} • ${it.uploader}" else BtLyrics.displayTitle(it.title)
             CoilHelper.loadThumbnail(art, it.thumbnails)
             paintPlus(YtApi.videoIdFromUrl(it.url))
         }
         play.setImageResource(if (BtAudio.wantsPlay(p!!)) R.drawable.ic_pause else R.drawable.ic_play_arrow)
         val lm = BtAudio.loadingMs(p)
         spin.visibility = if (lm > 600) VISIBLE else GONE
-        artist.text = if (lm > 1500) BtAudio.loadingText(a) else it.uploader
+        when {
+            lm > 1500 -> { artist.text = BtAudio.loadingText(a); deviceLine(null) }
+            dev != null -> { artist.text = dev.name; deviceLine(dev) }
+            else -> { artist.text = it.uploader; deviceLine(null) }
+        }
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L
         bar.scaleX = if (d > 0) ((exo?.currentPosition ?: 0L).toFloat() / d).coerceIn(0f, 1f) else 0f

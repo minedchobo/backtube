@@ -712,8 +712,12 @@ public final class ListHelper {
                     PreferenceManager.getDefaultSharedPreferences(context);
             final String defValue = context.getString(R.string.limit_data_usage_none_key);
             final String value = preferences.getString(
-                    context.getString(R.string.limit_mobile_data_usage_key), defValue);
+                    context.getString(R.string.limit_mobile_data_usage_key),
+                    context.getString(R.string.limit_mobile_data_usage_value));
             resolutionLimit = defValue.equals(value) ? null : value;
+            // 귤튜브 '데이터 아끼기': 모바일 데이터에서 480p 까지
+            resolutionLimit = org.schabi.newpipe.backtube.BtPrefetch.capForSaver(context,
+                    resolutionLimit);
         }
         return resolutionLimit;
     }

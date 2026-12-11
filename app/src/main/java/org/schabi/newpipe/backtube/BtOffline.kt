@@ -165,6 +165,25 @@ object BtOffline {
         }, "bt-offline-probe").start()
     }
 
+    private var retryN = 0
+    private var retryLast = 0L
+    private var retryTask: Runnable? = null
+
+    /** 재생이 인터넷 문제로 끊겼을 때: 1초 → 2초 → 4초 … (최대 30초) 뒤 다시. 1분 넘게 조용했으면 처음부터 */
+    @JvmStatic
+    fun retryPlayback(r: Runnable) {
+        val now = System.currentTimeMillis()
+        if (now - retryLast > 60_000) retryN = 0
+        retryLast = now
+        val wait = minOf(30_000L, 1000L shl minOf(retryN, 5))
+        retryN++
+        retryTask?.let { main.removeCallbacks(it) }
+        probe()
+        val t = Runnable { retryTask = null; runCatching { r.run() } }
+        retryTask = t
+        main.postDelayed(t, wait)
+    }
+
     /** 영상 정보 받기가 인터넷 문제로 실패했을 때 (ExtractorHelper) */
     @JvmStatic
     fun netError(e: Throwable?) {
@@ -371,7 +390,9 @@ object BtOffline {
         if (audioName == null) {
             val auds = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             val orig = auds.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { auds }
-            val a = orig.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
+            // 취침 영상은 길어서 낮은 음질로 (3시간에 60MB → 약 20MB)
+            val m4a = orig.filter { it.format == MediaFormat.M4A }
+            val a = (if (reason == SLEEP) m4a.minByOrNull { it.averageBitrate } else m4a.maxByOrNull { it.averageBitrate })
                 ?: orig.maxByOrNull { it.averageBitrate } ?: return false
             val ext = if (a.format == MediaFormat.M4A) "m4a" else "webm"
             audioName = "${v.id}.$ext"

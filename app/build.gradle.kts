@@ -51,11 +51,15 @@ configure<ApplicationExtension> {
         }
 
         // 귤튜브 자체 버전 (업데이트할 때마다 올린다)
-        versionCode = 2076
-        versionName = "1.8.6"
+        versionCode = 2077
+        versionName = "1.8.7"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // 귤튜브: 쓰는 폰·태블릿(갤럭시 A32·S23 울트라·탭 S10+)은 모두 arm64 → 다른 CPU용 라이브러리를 빼서
+        // 앱 파일을 85MB → 약 35MB 로 (업데이트 받기가 훨씬 빨라짐)
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     signingConfigs {

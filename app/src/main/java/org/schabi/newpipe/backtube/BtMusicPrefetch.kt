@@ -46,6 +46,8 @@ object BtMusicPrefetch {
         val k = "${System.identityHashCode(queue)}:${queue.index}"
         if (k == aheadKey) return
         aheadKey = k
+        // 자동 믹스가 거의 끝나 가면 더 붙임
+        if (queue is org.schabi.newpipe.player.playqueue.MusicPlayQueue) runCatching { BtMix.extendIfNeeded(c, queue) }
         for (i in queue.index + 1..queue.index + 3) {
             val it = queue.getItem(i) ?: break
             video(c, org.schabi.newpipe.ytaccount.YtApi.videoIdFromUrl(it.url), force = i == queue.index + 1)
@@ -60,7 +62,7 @@ object BtMusicPrefetch {
             val a = lm.findFirstVisibleItemPosition()
             val b = lm.findLastVisibleItemPosition()
             if (a < 0 || b < a) return@Runnable
-            for (i in a..minOf(b, a + 9)) runCatching { video(c, idAt(i)) }
+            for (i in a..minOf(b, a + maxRows(c) - 1)) runCatching { video(c, idAt(i)) }
         }
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -83,6 +85,7 @@ object BtMusicPrefetch {
 
     /** 스크롤 화면의 곡 줄들: 보이는 곡 미리 받기 */
     fun visibleRows(c: Context, rows: List<Pair<View, String>>, max: Int = 10) {
+        val max = minOf(max, maxRows(c))
         val r = Rect()
         var n = 0
         for ((v, id) in rows) {
@@ -100,6 +103,11 @@ object BtMusicPrefetch {
             }
         }
     }
+
+    /** 모바일 데이터에선 보이는 곡 중 위쪽 3곡만 (곡 정보 하나가 수백 KB) */
+    private fun maxRows(c: Context) = if (runCatching {
+            (c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+        }.getOrDefault(true)) 3 else 10
 
     fun later(r: Runnable, ms: Long) { main.removeCallbacks(r); main.postDelayed(r, ms) }
 }

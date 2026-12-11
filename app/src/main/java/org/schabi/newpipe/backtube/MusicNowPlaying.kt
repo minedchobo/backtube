@@ -1614,6 +1614,14 @@ class MusicNowPlaying private constructor(
         // 작은 음악 패널(높이 16dp)보다 위에 그려지게 + 패널은 바로 숨김 (올릴 때 패널이 앞에 겹쳐 깜빡였음)
         root.elevation = dp(24).toFloat()
         MusicMiniBar.hideForOpen()
+        // 검색 화면의 키보드가 음악 화면 위에 남지 않게
+        runCatching {
+            a.currentFocus?.let { f ->
+                (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                    .hideSoftInputFromWindow(f.windowToken, 0)
+                f.clearFocus()
+            }
+        }
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         dragBase = barTop(content)
         root.translationY = dragBase

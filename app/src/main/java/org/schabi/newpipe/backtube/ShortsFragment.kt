@@ -495,7 +495,9 @@ class ShortsFragment : BaseFragment() {
 
     private fun buildPlayer(tex: TextureView): ExoPlayer {
         val load = com.google.android.exoplayer2.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1_000, 20_000, 250, 600)
+            // 이동 중(망이 자주 흔들림)에도 안 끊기게: 쇼츠는 짧으니 15초치 이상 늘 쌓아 둠
+            // (예전엔 1초치까지 비어야 다시 받기 시작 → 신호가 잠깐 약해지면 바로 멈췄음). 시작은 0.4초치면 바로
+            .setBufferDurationsMs(15_000, 40_000, 400, 1_500)
             .build()
         // 오디오 포커스를 받아야 음악·영상(메인 플레이어)이 쇼츠를 틀 때 멈추고, 음악을 다시 틀면 쇼츠가 멈춤
         // (예전엔 둘이 같이 소리 났음)
@@ -509,8 +511,19 @@ class ShortsFragment : BaseFragment() {
         p.repeatMode = Player.REPEAT_MODE_ONE
         p.setVideoTextureView(tex)
         p.addListener(object : Player.Listener {
+            private var retries = 0
             override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
                 android.util.Log.w("BtShorts", "player error", error)
+                // 이동 중 망이 바뀌며 끊김(주소 못 찾음·시간 초과): 멈춘 자리부터 조용히 다시 (점점 천천히, 최대 8번)
+                val net = error.errorCode in 2000..2002
+                if (net && retries < 8) {
+                    val wait = 800L * (1 shl minOf(retries, 4))
+                    retries++
+                    tex.postDelayed({ if (isAdded && (p === player || pre?.player === p)) runCatching { p.prepare() } }, wait)
+                }
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) retries = 0
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (p === player) showPaused(!isPlaying && p.playbackState == Player.STATE_READY)

@@ -22,6 +22,10 @@ import java.util.concurrent.TimeUnit
  *     같은 곡의 다른 버전(라이브·가사 영상 등)은 하나만 남기고, 섞어서 최대 50곡.
  */
 object BtMix {
+    const val KEY_AUTO_MIX = "bt_auto_mix"
+    /** 설정 '자동 믹스' (기본 켜짐): 검색한 곡을 누르면 어울리는 곡을 뒤에 자동으로 */
+    fun autoOn(c: Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(c).getBoolean(KEY_AUTO_MIX, true)
+
     private val pool = BtThreads.pool(6, "mix")
 
     /**
@@ -30,18 +34,43 @@ object BtMix {
      */
     @JvmStatic
     @JvmOverloads
-    fun start(a: Activity, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0) {
+    fun start(a: Activity, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0, openScreen: Boolean = true) {
         val app = a.applicationContext
         val key = "mix:$seedId"
         MusicResume.play(a, key, "${BtLyrics.cleanTitle(title).take(24)} 믹스", thumb,
-            listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, shuffle = false, startMs = startMs)
+            listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, shuffle = false, startMs = startMs, openScreen = openScreen)
         Thread {
             val list = runCatching { build(app, seedId, title, artist, thumb) }.getOrDefault(emptyList())
             Handler(Looper.getMainLooper()).post {
                 // 노래가 아닌 영상(강의·토크 등)은 믹스가 안 만들어짐 → 그 영상만 이어서 (이어 듣기엔 남기지 않음)
                 if (list.size < 2) MusicResume.forgetIfOnly(app, key)
-                else MusicResume.appendToPlaying(app, key, list.drop(1))
+                else {
+                    // 여기부터가 '자동으로 붙인 곡' — 그 사이 내가 넣은 곡은 이 앞(내 곡들 맨 뒤)으로 들어감
+                    (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue
+                        as? org.schabi.newpipe.player.playqueue.MusicPlayQueue)?.takeIf { it.key == key }?.let { q ->
+                        // 플레이어가 스스로 붙인 '다음 추천 곡'(autoQueued)도 자동 곡 쪽으로
+                        q.autoFrom = (q.index + 1 until q.size()).firstOrNull { i -> q.getItem(i)?.isAutoQueued == true } ?: q.size()
+                    }
+                    MusicResume.appendToPlaying(app, key, list.drop(1))
+                }
             }
+        }.start()
+    }
+
+    private val extending = HashSet<String>()
+
+    /** 자동 믹스가 거의 끝나 가면(남은 곡 4곡 이하) 마지막 곡으로 믹스를 더 만들어 뒤에 붙임 — 끝없이 */
+    @JvmStatic
+    fun extendIfNeeded(c: Context, q: org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+        if (q.autoFrom < 0 || q.size() - q.index > 5 || !autoOn(c)) return
+        val last = q.getItem(q.size() - 1) ?: return
+        val seed = YtApi.videoIdFromUrl(last.url) ?: return
+        val key = q.key
+        synchronized(extending) { if (!extending.add("$key:$seed")) return }
+        val app = c.applicationContext
+        Thread {
+            val list = runCatching { build(app, seed, last.title, last.uploader, null) }.getOrDefault(emptyList())
+            Handler(Looper.getMainLooper()).post { if (list.size > 1) MusicResume.appendToPlaying(app, key, list.drop(1)) }
         }.start()
     }
 

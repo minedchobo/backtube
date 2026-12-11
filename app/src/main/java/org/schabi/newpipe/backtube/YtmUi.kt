@@ -316,7 +316,18 @@ class YtmUi(
     /** 곡을 누르면 큰 재생 화면을 띄움 (재생목록·앨범 화면 안에서는 false — 목록 그대로, 아래 작은 플레이어로) */
     var openPlayerOnPlay = true
 
+    /** 검색 화면: 곡을 누르면 그 곡 + 어울리는 곡 믹스를 자동으로 (설정 '자동 믹스') */
+    var autoMix: (() -> Boolean)? = null
+
     fun playSection(sec: YtMusic.Section, from: YtMusic.Item) {
+        val vid = from.videoId
+        if (vid != null && autoMix?.invoke() == true && BtMix.autoOn(act())) {
+            if (!MusicResume.jumpInPlaying("mix:$vid", vid)) {
+                BtMix.start(act(), vid, from.title, from.subtitle.substringBefore(" · ").ifBlank { null }, from.thumb, openScreen = openPlayerOnPlay)
+            }
+            afterPlayed()
+            return
+        }
         if (openMixAsList && Regex("(?i)믹스|mix|ミックス").containsMatchIn(sec.title)) {
             YtmPageFragment.openSection(act().supportFragmentManager, sec)
             return

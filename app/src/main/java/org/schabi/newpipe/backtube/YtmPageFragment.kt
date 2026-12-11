@@ -47,7 +47,7 @@ class YtmPageFragment : BaseFragment() {
             // 목록의 ▶ 표시를 지금 곡으로
             // (새 목록을 틀 땐 플레이어가 늦게 바뀌어 한 번 더)
             for (ms in longArrayOf(900, 2500)) view?.postDelayed({ if (isAdded && view != null) pageData?.let { show(it) } }, ms)
-        }.also { it.openMixAsList = false; it.openPlayerOnPlay = false }
+        }.also { it.openMixAsList = false; it.openPlayerOnPlay = false; it.autoMix = { browseId == null } }
     }
     private val browseId get() = arguments?.getString(ARG_ID)
     private val titleArg get() = arguments?.getString(ARG_TITLE).orEmpty()
@@ -516,7 +516,10 @@ class YtmPageFragment : BaseFragment() {
                             runCatching { youtubeSongs(q) }.getOrDefault(emptyList())
                         }
                         val ytm = runCatching { YtMusic.search(app, q) }.getOrDefault(emptyList())
-                        val songs = runCatching { songsF.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
+                        var songs = runCatching { songsF.get(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
+                        // '팝송'·'발라드'·'드라이브' 같은 큰 장르·분위기: 곡 검색엔 모음 영상(1시간짜리)만 나와 노래가 거의 없음
+                        // → 그 장르 재생목록들에 든 곡을 모아 보여 줌
+                        if (songs.size < 10) songs = songs + runCatching { genreSongs(q, songs.mapNotNull { it.videoId }.toSet()) }.getOrDefault(emptyList())
                         val podcast = Regex("(?i)에피소드|episode|팟캐스트|podcast|エピソード|ポッドキャスト")
                         val rest = ytm.map { sec ->
                             sec.copy(items = sec.items.filter {
@@ -530,6 +533,8 @@ class YtmPageFragment : BaseFragment() {
                         // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 뮤직비디오·음원 영상으로 대신
                         // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 일반 유튜브 검색의 뮤직비디오·음원으로 대신
                         if (items.count { it.videoId != null } < 3 && f == YtMusic.FILTER_SONGS) items = youtubeSongs(q)
+                        if (f == YtMusic.FILTER_SONGS && items.count { it.videoId != null } < 10)
+                            items = items + runCatching { genreSongs(q, items.mapNotNull { it.videoId }.toSet()) }.getOrDefault(emptyList())
                         val title = kinds.firstOrNull { it.second == f }?.first.orEmpty()
                         listOf(YtMusic.Section(if (f == YtMusic.FILTER_SONGS || f == YtMusic.FILTER_VIDEOS) "노래·동영상" else title,
                             items.map { if (it.videoId != null) it.copy(kind = YtMusic.Kind.SONG) else it }))
@@ -566,6 +571,40 @@ class YtmPageFragment : BaseFragment() {
     }
 
     /** 일반 유튜브 검색(영상)으로 노래 찾기 */
+    /** 장르·분위기 검색: 유튜브 재생목록 검색 위쪽 3개의 곡들을 번갈아 섞어 최대 40곡 */
+    private fun genreSongs(q: String, have: Set<String>): List<YtMusic.Item> {
+        val yt = org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId)
+        val h = yt.searchQHFactory.fromQuery(q, listOf("playlists"), "")
+        val pls = org.schabi.newpipe.extractor.search.SearchInfo.getInfo(yt, h).relatedItems
+            .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+            .filter { it.streamCount !in 0..4 }
+            .take(3)
+        if (pls.isEmpty()) return emptyList()
+        val ex = java.util.concurrent.Executors.newFixedThreadPool(pls.size)
+        val lists = try {
+            pls.map { pl -> ex.submit<List<org.schabi.newpipe.extractor.stream.StreamInfoItem>> {
+                runCatching {
+                    org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(yt, pl.url).relatedItems
+                        .filter { it.duration in 90..600 && !BtMix.isTalk(it.name, it.uploaderName) }
+                }.getOrDefault(emptyList())
+            } }.map { runCatching { it.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+        } finally { ex.shutdown() }
+        val seen = HashSet(have)
+        val out = ArrayList<YtMusic.Item>()
+        val maxLen = lists.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) for (l in lists) {
+            val s = l.getOrNull(i) ?: continue
+            val id = YtApi.videoIdFromUrl(s.url) ?: continue
+            if (!seen.add(id)) continue
+            out += YtMusic.Item(
+                s.name, s.uploaderName.orEmpty().removeSuffix(" - Topic") + " · " + org.schabi.newpipe.util.Localization.getDurationString(s.duration),
+                s.thumbnails.lastOrNull()?.url, id, null, null, YtMusic.Kind.SONG,
+            )
+            if (out.size >= 40) return out
+        }
+        return out
+    }
+
     private fun youtubeSongs(q: String): List<YtMusic.Item> {
         val yt = org.schabi.newpipe.extractor.NewPipe.getService(YtAccount.youtubeServiceId)
         val h = yt.searchQHFactory.fromQuery(q, listOf("videos"), "")
