@@ -46,16 +46,20 @@ object BtAutoUpdate {
         if (!canSilent(app)) return false
         if (ready(app, code) != null) { installIfIdle(app); return true }
         if (!unmetered(app)) return false
+        if (!downloading.compareAndSet(false, true)) return true // 이미 받는 중 (두 번 겹치면 파일을 서로 지움)
         Thread {
             dir(app).listFiles()?.forEach { it.delete() }
             val tmp = File(dir(app), "backtube-$code.apk.part")
             val ok = runCatching { download(apk, tmp) }.getOrDefault(false) && tmp.renameTo(File(dir(app), "backtube-$code.apk"))
             if (!ok) tmp.delete()
             Log.i(TAG, "downloaded $code: $ok")
+            downloading.set(false)
             if (ok) android.os.Handler(android.os.Looper.getMainLooper()).post { installIfIdle(app) }
         }.start()
         return true
     }
+
+    private val downloading = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile var foreground = false
 
