@@ -30,6 +30,9 @@ class MainPlayerGestureListener(
     private val playerUi: MainPlayerUi
 ) : BasePlayerGestureListener(playerUi), OnTouchListener {
     private var isMoving = false
+    /** 귤튜브: 전체 화면에서 아래로 끌기 시작하면 (유튜브처럼) 놓을 때 전체 화면을 풂 — 밝기·음량은 위로 끌 때만 */
+    private var exitDrag = false
+    private var exitStartY = 0f
     /** 귤튜브: 꾹 누르는 동안 2배속 (손 떼면 원래 속도) */
     private var boostFrom = -1f
 
@@ -87,6 +90,11 @@ class MainPlayerGestureListener(
         if (event.action == MotionEvent.ACTION_UP && isMoving) {
             isMoving = false
             onScrollEnd(event)
+        }
+        if (event.action == MotionEvent.ACTION_CANCEL && exitDrag) {
+            exitDrag = false
+            isMoving = false
+            binding.surfaceView.animate().translationY(0f).setDuration(180).start()
         }
         return when (event.action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -207,6 +215,14 @@ class MainPlayerGestureListener(
 
     override fun onScrollEnd(event: MotionEvent) {
         super.onScrollEnd(event)
+        if (exitDrag) {
+            exitDrag = false
+            val dy = event.rawY - exitStartY
+            binding.surfaceView.animate().translationY(0f).setDuration(180).start()
+            // 전체 화면 풀기 버튼과 똑같이 (가로로 보던 거면 세로로 돌아감)
+            if (dy > binding.root.height * 0.12f && playerUi.isFullscreen) binding.screenRotationButton.performClick()
+            return
+        }
         if (binding.volumeRelativeLayout.isVisible) {
             binding.volumeRelativeLayout.animate(false, 200, AnimationType.SCALE_AND_ALPHA, 200)
         }
@@ -244,7 +260,19 @@ class MainPlayerGestureListener(
             return false
         }
 
+        if (!isMoving) {
+            // 처음 움직인 쪽으로 정함: 아래 = 전체 화면 풀기, 위 = 밝기·음량
+            exitDrag = movingEvent.y > initialEvent.y
+            exitStartY = initialEvent.rawY
+        }
         isMoving = true
+
+        if (exitDrag) {
+            // 영상이 손가락을 조금 따라 내려옴 (놓으면 제자리로, 충분히 끌었으면 전체 화면이 풀림)
+            val dy = (movingEvent.rawY - exitStartY).coerceAtLeast(0f)
+            binding.surfaceView.translationY = minOf(dy * 0.4f, binding.root.height * 0.15f)
+            return true
+        }
 
         // -- Brightness and Volume control --
         if (getDisplayHalfPortion(initialEvent) == DisplayPortion.RIGHT_HALF) {

@@ -144,6 +144,35 @@ object BtTranslate {
         }
     }
 
+    private val webHttp by lazy {
+        okhttp3.OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    /**
+     * 가사 줄을 [from] → [to] 로 한 번에 (지금 스레드에서 기다림 — 화면 스레드에서 부르지 말 것). 못 하면 null.
+     * 커버 가사 시간 맞추기용 — 폰 안 번역(ML Kit)은 화면의 가사 번역과 같은 모델을 동시에 읽다 앱이 꺼지는 일이 있어서 웹 번역을 씀.
+     */
+    fun translateLinesBlocking(lines: List<String>, from: String, to: String): List<String>? = runCatching {
+        val idx = lines.indices.filter { lines[it].isNotBlank() && lines[it] != "♪" }
+        if (idx.isEmpty()) return null
+        val q = idx.joinToString("\n") { lines[it].replace('\n', ' ') }
+        val body = okhttp3.FormBody.Builder().add("q", q).build()
+        val req = okhttp3.Request.Builder()
+            .url("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=$from&tl=$to")
+            .post(body).build()
+        val arr = webHttp.newCall(req).execute().use { if (it.isSuccessful) org.json.JSONArray(it.body.string()) else null }
+            ?: return null
+        val segs = arr.getJSONArray(0)
+        val sb = StringBuilder()
+        for (i in 0 until segs.length()) segs.optJSONArray(i)?.optString(0)?.takeIf { it != "null" }?.let { sb.append(it) }
+        val got = sb.toString().split('\n')
+        if (got.size != idx.size) return null
+        val out = Array(lines.size) { "" }
+        idx.forEachIndexed { k, i -> out[i] = got[k] }
+        out.toList()
+    }.onFailure { android.util.Log.w("BtTranslate", "web", it) }.getOrNull()
+
     /** 이미 그 언어(로 읽히는) 줄은 번역하지 않는다 — 한국 노래 속 영어 줄을 영어로 '번역'하면 이상해진다. */
     @JvmStatic
     fun alreadyIn(s: String, to: String): Boolean {

@@ -370,6 +370,88 @@ object BtLyricsSync {
     /** 이 가사가 엉뚱한 곡 것인지 */
     fun wrong(text: String, sp: Speech?): Boolean = match(text.lines().map { BtLyrics.Line(-1, it) }, sp)?.wrong == true
 
+    // ---------- 다른 말로 부른 커버 ----------
+
+    private fun bigrams(s: String): HashMap<Int, Int> {
+        val m = HashMap<Int, Int>()
+        for (i in 0 until s.length - 1) {
+            val k = (s[i].code shl 16) or s[i + 1].code
+            m[k] = (m[k] ?: 0) + 1
+        }
+        return m
+    }
+
+    /** 두 글의 글자 짝 겹침 (0~1) */
+    private fun dice(a: HashMap<Int, Int>, an: Int, s: CharArray, from: Int, len: Int): Float {
+        val to = minOf(s.size, from + len)
+        if (to - from < 2 || an < 1) return 0f
+        val b = HashMap<Int, Int>()
+        for (i in from until to - 1) {
+            val k = (s[i].code shl 16) or s[i + 1].code
+            b[k] = (b[k] ?: 0) + 1
+        }
+        var inter = 0
+        for ((k, v) in a) inter += minOf(v, b[k] ?: 0)
+        return 2f * inter / (an + (to - from - 1))
+    }
+
+    /**
+     * 다른 말로 부른 커버(일본 노래를 한국어로 부른 것 등): 원곡 가사(시간 붙음)를 이 영상 자막 말로 번역해 둔 [translated] 를
+     * 원곡 시각 근처(±12초) 자막과 줄마다 견줘, 잘 맞는 줄(글자 짝 절반 이상)을 기준점으로 삼아 원곡 시간을 이 영상에 맞게 옮김.
+     * 실제 한국어 커버에서 잘 맞는 줄은 대개 ±1.5초 안 → 기준점들이 서로 고르지 않으면(다른 편곡·엉뚱한 곡) 못 믿으므로 null.
+     */
+    fun crossFit(l: BtLyrics.Lyrics, translated: List<String>, sp: Speech): BtLyrics.Lyrics? {
+        if (!l.synced || translated.size != l.lines.size) return null
+        val s = sp.chars
+        val anchors = ArrayList<Pair<Int, Long>>() // (줄, 어긋난 ms)
+        for (i in l.lines.indices) {
+            val ms = l.lines[i].ms
+            if (ms < 0) continue
+            val k = String(Normalizer.normalize(translated[i], Normalizer.Form.NFKC).filter { keep(it) }.map { normChar(it) }.toCharArray())
+            if (k.length < 4) continue
+            val a = bigrams(k)
+            val an = k.length - 1
+            var best = 0f
+            var at = -1
+            for (j in s.indices) {
+                if (kotlin.math.abs(sp.times[j] - ms) > 12_000) continue
+                for (len in intArrayOf(k.length * 4 / 5, k.length, k.length * 13 / 10)) {
+                    val d = dice(a, an, s, j, len)
+                    if (d > best) { best = d; at = j }
+                }
+            }
+            if (at >= 0 && best >= 0.5f) anchors += i to (sp.times[at] - ms)
+        }
+        if (anchors.size < maxOf(4, l.lines.count { it.text.isNotBlank() } / 8)) return null
+        val med = anchors.map { it.second }.sorted()[anchors.size / 2]
+        val kept = anchors.filter { kotlin.math.abs(it.second - med) <= 2500 }
+        if (kept.size < 4 || kept.size * 10 < anchors.size * 6) return null
+        // 기준점 사이 줄은 앞뒤 기준점의 어긋남을 시각에 따라 이어 줌 (튀는 값은 이웃 셋의 가운데 값으로 누름)
+        val off = kept.mapIndexed { n, p ->
+            val w = listOfNotNull(kept.getOrNull(n - 1)?.second, p.second, kept.getOrNull(n + 1)?.second).sorted()
+            p.first to w[w.size / 2]
+        }
+        val ms = LongArray(l.lines.size)
+        for (i in l.lines.indices) {
+            val t = l.lines[i].ms
+            val p = off.lastOrNull { it.first <= i }
+            val q = off.firstOrNull { it.first >= i }
+            val d = when {
+                p != null && q != null && p.first != q.first -> {
+                    val t0 = l.lines[p.first].ms
+                    val t1 = l.lines[q.first].ms
+                    if (t1 > t0) p.second + (q.second - p.second) * (t - t0).coerceIn(0, t1 - t0) / (t1 - t0) else p.second
+                }
+                p != null -> p.second
+                else -> q!!.second
+            }
+            ms[i] = (t + d).coerceAtLeast(0)
+        }
+        for (i in 1 until ms.size) if (ms[i] < ms[i - 1]) ms[i] = ms[i - 1]
+        android.util.Log.d("BtLyricsSync", "crossFit anchors ${anchors.size} kept ${kept.size} median $med")
+        return BtLyrics.Lyrics(l.lines.mapIndexed { i, x -> BtLyrics.Line(ms[i], x.text) }, true, l.source, fitted = true, name = l.name)
+    }
+
     /** 글자로 짐작한 말 (ja/ko, 라틴 글자면 "latin", 모르면 null) */
     fun langOf(text: String): String? {
         val kana = text.count { it.code in 0x3040..0x30FF }

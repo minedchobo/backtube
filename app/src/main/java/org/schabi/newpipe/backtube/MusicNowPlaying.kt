@@ -743,7 +743,7 @@ class MusicNowPlaying private constructor(
 
     private fun showItem(q: PlayQueue, it: PlayQueueItem) {
         title.text = BtLyrics.displayTitle(it.title)
-        artist.text = it.uploader
+        artist.text = BtLyrics.displayArtist(it.title, it.uploader)
         CoilHelper.loadThumbnail(art, it.thumbnails)
         setBg(org.schabi.newpipe.util.image.ImageStrategy.choosePreferredImage(it.thumbnails))
         if (embedded) CoilHelper.loadThumbnail(miniArt, it.thumbnails)

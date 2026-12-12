@@ -92,7 +92,9 @@ object BtLyrics {
         val songs = main.songs.filter { sg -> norm(sg).let { n -> n.length < 2 || up.length < 2 || !up.contains(n) } }
         if (r == null) for (sg in songs.take(5)) {
             val a = main.artist
-            if (a != null && norm(a) != norm(sg)) r = runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, sp, needTrack = true, cover = coverish, expect = card) }.getOrNull()
+            // 가수 이름만으로 찾으면 그 가수의 아무 곡이나 붙음 ('YOASOBI - 밤을 달리다' 커버에 '群青' 가사)
+            if (a != null && norm(a) == norm(sg)) continue
+            if (a != null) r =runCatching { lrclibQuery(sg, a, durationSec, !main.cover, meta, sp, needTrack = true, cover = coverish, expect = card) }.getOrNull()
             if (r == null) r = runCatching { lrclibQuery(sg, null, durationSec, !main.cover, meta, sp, cover = coverish, expect = card) }.getOrNull()
             if (r != null) break
         }
@@ -110,6 +112,22 @@ object BtLyrics {
             val s2 = sp()
             if (!l.fitted && s2 != null && BtLyricsSync.usable(s2, l.lines.joinToString("") { it.text })) {
                 runCatching { BtLyricsSync.retime(l, s2) }.getOrNull()?.let { r = it }
+            }
+        }
+        // 다른 말로 부른 커버(일본 노래를 한국어로 등): 원곡 가사(시간 붙음)를 자막 말로 번역해 자막과 견줘 시간을 맞춤
+        r?.let { l ->
+            val s2 = sp()
+            if (l.synced && l.loose && !l.fitted && s2 != null) {
+                val text = l.lines.joinToString("") { it.text }
+                val from = BtLyricsSync.langOf(text)?.let { if (it == "latin") "en" else it }
+                val to = s2.lang.substringBefore('-')
+                if (from != null && from != to && !BtLyricsSync.usable(s2, text) &&
+                    com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(to) != null
+                ) {
+                    BtTranslate.translateLinesBlocking(l.lines.map { it.text }, from, to)?.let { tr ->
+                        runCatching { BtLyricsSync.crossFit(l, tr, s2) }.getOrNull()?.let { r = it }
+                    }
+                }
             }
         }
         // 다른 녹음(커버·길이가 다른 판)의 시간인데 이 영상 소리에 못 맞춰 봤으면 시간을 뗌 — 엉뚱한 줄이 밝아지는 것보다 나음
@@ -177,12 +195,37 @@ object BtLyrics {
         return s.replace(Regex("\\s+"), " ").trim().ifEmpty { t }
     }
 
+    private val segRx = Regex("""\s+\|\s+|\s*[ㅣ│｜]\s*""")
+    private val altSegRx = Regex("""[ㅣ│｜]""")
+    private val koVerRx = Regex(
+        """(?i)(?:한국어\s*(?:커버|버전|ver\.?|cover)|korean\s*(?:cover|ver(?:sion)?\.?))(?:\s*by[.:]?\s*\S.*$)?""" +
+            """|\bkor\.?\s*ver\.?|(?:cover|커버)\s*by[.:]?\s*\S.*$|\bby\.\S.*$"""
+    )
+
+    private fun segsOf(t: String) = t.split(segRx).map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * 제목에서 곡이 적힌 칸. 'Golden | KPop Demon Hunters' 처럼 | 뒤는 대개 프로그램·채널 이름.
+     * 'ㅣ'·'│' 로 나눈 커버 제목은 '가수 - 곡' 이 든 칸, 없으면 커버라고 적힌 칸 ('최애의 흑역사│아이돌 한국어 COVER')
+     */
+    private fun headOf(t: String): String {
+        val segs = segsOf(t)
+        return when {
+            segs.size <= 1 -> t
+            t.contains(" | ") && !t.contains(altSegRx) -> segs.first()
+            else -> segs.firstOrNull { Regex("""\s[-–]\s""").containsMatchIn(it) }
+                ?: segs.firstOrNull { coverRx.containsMatchIn(it) && it.replace(koVerRx, " ").replace(coverRx, " ").isNotBlank() }
+                ?: segs.first()
+        }
+    }
+
     /** 음악 화면에 보일 곡 이름 (스포티파이처럼 '가수 - '·'(Official Video)' 뺌). 이상하면 원래 제목 */
     fun displayTitle(t: String?): String {
         if (t.isNullOrBlank()) return t.orEmpty()
-        // 'Golden | KPop Demon Hunters' 처럼 | 뒤는 대개 프로그램·채널 이름
-        val head = t.substringBefore(" | ").ifBlank { t }
-        var s = cleanTitle(head).trim { it.isWhitespace() || it == '-' || it == '_' || it == '|' || it == '·' }
+        // 'Golden | KPop Demon Hunters' 처럼 | 뒤는 대개 프로그램·채널 이름.
+        // 'ㅣ'·'│' 로 나눈 커버 제목은 '가수 - 곡' 이 든 칸, 없으면 커버라고 적힌 칸 ('최애의 흑역사│아이돌 한국어 COVER')
+        var s = cleanTitle(headOf(t).replace(koVerRx, " ").replace(Regex("""\s+"""), " ").trim())
+            .trim { it.isWhitespace() || it == '-' || it == '_' || it == '|' || it == '·' }
             .replace(Regex("\\s+(['’\"”])"), "$1")
         // '뛰어' / “Golden” 처럼 따옴표로만 싸여 있으면 벗김
         val q = "'‘’\"“”"
@@ -324,7 +367,7 @@ object BtLyrics {
             if (!Regex("""\s[-–]\s""").containsMatchIn(song)) songs += song
             if (a != null && origArtist == null) origArtist = a
         }
-        val head = title.split(" | ", "｜").first()
+        val head = headOf(title).replace(koVerRx, " ")
         Regex("「([^」]+)」|『([^』]+)』").find(head)?.let { songs += (it.groupValues[1].ifEmpty { it.groupValues[2] }).trim() }
         var kArtist: String? = null
         kpopRx.find(head)?.let { m ->
@@ -333,7 +376,9 @@ object BtLyrics {
                 kArtist = m.groupValues[1].replace(Regex("""[(\[（][^)\]）]*[)\]）]"""), "").trim().ifEmpty { null }
             }
         }
-        val s = head.replace(bracketRx, " ").replace(junkRx, " ").replace(quoteRx, " ").replace(Regex("\\s+"), " ").trim()
+        var s = head.replace(bracketRx, " ").replace(junkRx, " ").replace(quoteRx, " ").replace(Regex("\\s+"), " ").trim()
+        // '네 등대가 되어줄게 : Katie Sky - Monsters' 처럼 가사 채널이 앞에 붙인 한 줄 소개는 뗌
+        prefaceRx.find(s)?.let { s = it.groupValues[1].trim() }
         var parts: MutableList<String>? = null   // [곡, 가수]
         if (s.contains(" / ") || s.contains("／")) {
             val p = s.split(" / ", "／"); parts = mutableListOf(p[0].trim(), p.getOrElse(1) { "" }.trim())
@@ -350,6 +395,13 @@ object BtLyrics {
             songs += parts[0]; songs += parts[1]
             artist = parts[1]
         } else if (s.isNotEmpty()) songs += s
+        // '…한국어 커버ㅣ夜に駆ける Korean Coverㅣ…' 처럼 다른 칸에 적힌 원어(일본어 등) 제목도 앞쪽 후보로
+        val hs = headOf(title)
+        for (seg in segsOf(title)) {
+            if (seg == hs || !(kanaRx.containsMatchIn(seg) || hanRx.containsMatchIn(seg))) continue
+            val x = seg.replace(koVerRx, " ").replace(bracketRx, " ").replace(junkRx, " ").replace(Regex("\\s+"), " ").trim()
+            if (x.length >= 2) songs.add(minOf(songs.size, 1), x)
+        }
         origSong?.let { songs.add(0, it) }
         Regex("""【\s*([^】]+?)\s*】""").find(title)?.groupValues?.get(1)
             ?.takeIf { !Regex("""(?i)^(?:mv|m/v|lyrics?|가사|official|lv|ai|cover|커버|playlist|1\s*시간)""").containsMatchIn(it) }
@@ -366,6 +418,22 @@ object BtLyrics {
         val seen = HashSet<String>()
         val uniq = expanded.map { it.trim() }.filter { val k = norm(it); k.isNotEmpty() && seen.add(k) }
         return Parsed(uniq, origArtist ?: artist ?: kArtist ?: if (cover) null else cleanArtist(uploader), cover)
+    }
+
+    private val prefaceRx = Regex("""^.+?\s*[:：]\s+(.+?\s[-–]\s.+)$""")
+
+    /**
+     * 음악 화면·위젯에 보일 가수: 제목이 '가수 - 곡' 이면 그 가수 (가사 채널이 올린 영상에 채널 이름이 가수로 뜨지 않게).
+     * 커버·자동 생성(- Topic) 채널·제목에 가수가 없으면 채널 이름.
+     */
+    fun displayArtist(title: String?, uploader: String?): String {
+        val up = uploader.orEmpty().replace(Regex("""(?i)\s*-\s*topic$"""), "").trim()
+        if (title.isNullOrBlank() || Regex("""(?i)-\s*topic$""").containsMatchIn(uploader.orEmpty())) return up
+        val p = runCatching { parseSong(title, uploader) }.getOrNull() ?: return up
+        if (p.cover) return up
+        val a = p.artist?.trim()?.takeIf { it.length in 1..40 } ?: return up
+        val c = cleanArtist(uploader)
+        return if (c != null && norm(c) == norm(a)) up else a
     }
 
     private val skipVideoRx = Regex("""(?i)1\s*시간|반복|1\s*hour|loop|playlist|모음|연주|inst|가사\s*없는""")
