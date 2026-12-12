@@ -195,6 +195,7 @@ public class MainActivity extends AppCompatActivity {
             // if this is enabled by the user.
             NotificationWorker.initialize(this);
         }
+        org.schabi.newpipe.backtube.BtNotify.onAppStart(this);
         // 귤튜브: 업데이트 확인·안내 팝업 대신, 처음 한 번만 계정 연결을 묻는다
         showAccountPromptOnce();
         org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.checkOnLaunch(this);

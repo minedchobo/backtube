@@ -29,11 +29,12 @@ import org.schabi.newpipe.util.image.ImageStrategy
 import org.schabi.newpipe.ytaccount.YtApi
 
 /**
- * 귤튜브 홈 화면 위젯 (스포티파이처럼 앨범 그림 색을 배경으로). 모양 4가지:
- *  - 큰 위젯(4×2): 그림 · 곡/가수 · 진행 막대(실시간) · 이전/재생/다음/셔플 · 최근 들은 곡 5개
- *  - 작게(4×1): 그림 · 곡/가수 · 재생 · 다음
- *  - 컨트롤(4×1): 그림 · 곡/가수 · 이전/재생/다음
+ * 귤튜브 홈 화면 위젯 (스포티파이처럼 앨범 그림 색을 배경으로).
+ *  - 큰 위젯(4×2) · 컨트롤(4×1): 같은 위젯이 크기에 맞춰 모양을 바꿈 (2026-12-12)
+ *      키워서 높이가 넉넉하면 → 큰 모양(그림 · 곡/가수 · 진행 막대 · 이전/재생/다음/셔플 · 최근 들은 곡)
+ *      낮으면 → 한 줄 컨트롤(그림 · 곡/가수 · 이전/재생/다음), 좁아지면 이전 곡 단추가 빠짐
  *  - 턴테이블(2×2): 동그란 그림 + 재생
+ *  (예전 '작게' 위젯은 컨트롤 위젯이 좁을 때 모양과 같아 뺌)
  * 버튼은 모두 이 앱의 수신기로 와서 플레이어를 바로 움직임 (꺼져 있으면 마지막 재생목록을 소리만 이어서).
  */
 open class BtWidget : AppWidgetProvider() {
@@ -45,6 +46,7 @@ open class BtWidget : AppWidgetProvider() {
     }
 }
 
+/** 예전 '작게' 위젯 — 목록에서 뺐지만 이미 놓인 것은 컨트롤처럼 그림 */
 class BtWidgetSmall : BtWidget()
 class BtWidgetBar : BtWidget()
 class BtWidgetSquare : BtWidget()
@@ -60,7 +62,7 @@ object BtWidgets {
     private class Kind(val cls: Class<*>, val layout: Int, val big: Boolean = false, val round: Boolean = false)
     private val kinds = listOf(
         Kind(BtWidget::class.java, R.layout.bt_widget_big, big = true),
-        Kind(BtWidgetSmall::class.java, R.layout.bt_widget_small),
+        Kind(BtWidgetSmall::class.java, R.layout.bt_widget_bar),
         Kind(BtWidgetBar::class.java, R.layout.bt_widget_bar),
         Kind(BtWidgetSquare::class.java, R.layout.bt_widget_square, round = true)
     )
@@ -162,41 +164,80 @@ object BtWidgets {
         }
         val m = AppWidgetManager.getInstance(c)
         for (k in kinds) {
-            val ids = ids(c, k)
-            if (ids.isEmpty()) continue
-            val v = RemoteViews(c.packageName, k.layout)
-            if (!k.round) {
-                v.setInt(R.id.bt_w_bg, "setColorFilter", bg)
-                v.setTextViewText(R.id.bt_w_title, n.title)
-                v.setTextViewText(R.id.bt_w_artist, n.artist)
-                v.setOnClickPendingIntent(R.id.bt_w_next, cmd(c, NEXT, 3))
+            for (id in ids(c, k)) {
+                val layout = layoutFor(m, id, k)
+                shown[id] = layout
+                val v = build(c, n, k, layout, narrow(m, id), open)
+                runCatching { m.updateAppWidget(id, v) }
             }
-            val a = if (k.round) artRound else art
-            if (a != null) v.setImageViewBitmap(R.id.bt_w_art, a) else v.setImageViewResource(R.id.bt_w_art, R.drawable.bt_w_note)
-            v.setImageViewResource(R.id.bt_w_play, if (n.playing) R.drawable.bt_w_pause_dark else R.drawable.bt_w_play_dark)
-            v.setOnClickPendingIntent(R.id.bt_w_play, cmd(c, PLAY, 2))
-            if (open != null) {
-                v.setOnClickPendingIntent(R.id.bt_w_root, open)
-                v.setOnClickPendingIntent(R.id.bt_w_art, open)
-            }
-            if (k.layout != R.layout.bt_widget_small && !k.round) v.setOnClickPendingIntent(R.id.bt_w_prev, cmd(c, PREV, 1))
-            if (k.big) {
-                v.setInt(R.id.bt_w_shuffle, "setImageAlpha", if (n.shuffle) 255 else 140)
-                v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (n.shuffle) 0xFFFFB74D.toInt() else Color.WHITE)
-                v.setOnClickPendingIntent(R.id.bt_w_shuffle, cmd(c, SHUFFLE, 4))
-                progress(v, n)
-                val cells = listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4)
-                cells.forEachIndexed { i, id ->
-                    val r = recent.getOrNull(i)
-                    if (r?.bmp != null) {
-                        v.setImageViewBitmap(id, r.bmp)
-                        v.setOnClickPendingIntent(id, cmd(c, RECENT, 20 + i) { it.putExtra("id", r.v.id).putExtra("title", r.v.title)
-                            .putExtra("channel", r.v.channel).putExtra("thumb", r.v.thumbnail) })
-                    } else v.setImageViewResource(id, 0)
-                }
-            }
-            runCatching { m.updateAppWidget(ids, v) }
         }
+    }
+
+    /** 위젯마다 지금 그린 모양 (진행 막대를 1초마다 고칠 때 크기를 다시 묻지 않게) */
+    private val shown = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /** 이 위젯 칸 크기 (dp) — 가로·세로 화면 중 작은 쪽 기준 */
+    private fun sizeOf(m: AppWidgetManager, id: Int): Pair<Int, Int> {
+        val o = runCatching { m.getAppWidgetOptions(id) }.getOrNull() ?: return 0 to 0
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            @Suppress("DEPRECATION")
+            val sizes = o.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            if (!sizes.isNullOrEmpty()) return sizes.minOf { it.width }.toInt() to sizes.minOf { it.height }.toInt()
+        }
+        return o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) to o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+    }
+
+    /** 키워서 높이가 넉넉하면 큰 모양, 낮으면 한 줄 컨트롤 */
+    private fun layoutFor(m: AppWidgetManager, id: Int, k: Kind): Int {
+        if (k.round) return k.layout
+        val (w, h) = sizeOf(m, id)
+        if (w <= 0 || h <= 0) return k.layout
+        return if (h >= 120 && w >= 200) R.layout.bt_widget_big else R.layout.bt_widget_bar
+    }
+
+    /** 좁으면 이전 곡 단추를 뺌 (< ‖ > → ‖ >) */
+    private fun narrow(m: AppWidgetManager, id: Int): Boolean {
+        val (w, _) = sizeOf(m, id)
+        return w in 1 until 235
+    }
+
+    private fun build(c: Context, n: Now, k: Kind, layout: Int, narrow: Boolean, open: PendingIntent?): RemoteViews {
+        val v = RemoteViews(c.packageName, layout)
+        val big = layout == R.layout.bt_widget_big
+        if (!k.round) {
+            v.setInt(R.id.bt_w_bg, "setColorFilter", bg)
+            v.setTextViewText(R.id.bt_w_title, n.title)
+            v.setTextViewText(R.id.bt_w_artist, n.artist)
+            v.setOnClickPendingIntent(R.id.bt_w_next, cmd(c, NEXT, 3))
+        }
+        val a = if (k.round) artRound else art
+        if (a != null) v.setImageViewBitmap(R.id.bt_w_art, a) else v.setImageViewResource(R.id.bt_w_art, R.drawable.bt_w_note)
+        v.setImageViewResource(R.id.bt_w_play, if (n.playing) R.drawable.bt_w_pause_dark else R.drawable.bt_w_play_dark)
+        v.setOnClickPendingIntent(R.id.bt_w_play, cmd(c, PLAY, 2))
+        if (open != null) {
+            v.setOnClickPendingIntent(R.id.bt_w_root, open)
+            v.setOnClickPendingIntent(R.id.bt_w_art, open)
+        }
+        if (!k.round) {
+            v.setOnClickPendingIntent(R.id.bt_w_prev, cmd(c, PREV, 1))
+            v.setViewVisibility(R.id.bt_w_prev, if (narrow) android.view.View.GONE else android.view.View.VISIBLE)
+        }
+        if (big) {
+            v.setInt(R.id.bt_w_shuffle, "setImageAlpha", if (n.shuffle) 255 else 140)
+            v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (n.shuffle) 0xFFFFB74D.toInt() else Color.WHITE)
+            v.setOnClickPendingIntent(R.id.bt_w_shuffle, cmd(c, SHUFFLE, 4))
+            progress(v, n)
+            val cells = listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4)
+            cells.forEachIndexed { i, id ->
+                val r = recent.getOrNull(i)
+                if (r?.bmp != null) {
+                    v.setImageViewBitmap(id, r.bmp)
+                    v.setOnClickPendingIntent(id, cmd(c, RECENT, 20 + i) { it.putExtra("id", r.v.id).putExtra("title", r.v.title)
+                        .putExtra("channel", r.v.channel).putExtra("thumb", r.v.thumbnail) })
+                } else v.setImageViewResource(id, 0)
+            }
+        }
+        return v
     }
 
     private fun progress(v: RemoteViews, n: Now) {
@@ -214,13 +255,13 @@ object BtWidgets {
         // 귤튜브 화면을 보고 있는 동안엔 위젯이 안 보이니 건너뜀 (나갈 때 한 번 맞춰 줌 — UpdateChecker.onAppHidden)
         if (BtAutoUpdate.foreground) return
         val app = c.applicationContext
-        val big = kinds[0]
-        val ids = ids(app, big)
+        val m = AppWidgetManager.getInstance(app)
+        val ids = kinds.filter { !it.round }.flatMap { k -> ids(app, k).filter { shown[it] == R.layout.bt_widget_big } }
         if (ids.isEmpty()) return
         if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
-        val v = RemoteViews(app.packageName, big.layout)
+        val v = RemoteViews(app.packageName, R.layout.bt_widget_big)
         progress(v, now(app))
-        runCatching { AppWidgetManager.getInstance(app).partiallyUpdateAppWidget(ids, v) }
+        runCatching { m.partiallyUpdateAppWidget(ids.toIntArray(), v) }
     }
 
     // ───────── 그림·색 ─────────

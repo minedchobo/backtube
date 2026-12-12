@@ -47,6 +47,12 @@ class NotificationsSettingsFragment : BasePreferenceFragment(), OnSharedPreferen
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         val context = context ?: return
+        if (key == org.schabi.newpipe.backtube.BtNotify.KEY) {
+            // 귤튜브: 알림 보여 주기 방식 → 폰 알림 일꾼·종 숫자 맞춤
+            org.schabi.newpipe.backtube.BtNotify.applyMode(context)
+            activity?.invalidateOptionsMenu()
+            return
+        }
         if (key == getString(R.string.streams_notifications_interval_key) ||
             key == getString(R.string.streams_notifications_network_key)
         ) {

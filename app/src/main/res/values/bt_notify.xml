@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 귤튜브 알림 보여 주기 (BtNotify.MODES 와 같은 순서) -->
+    <string-array name="bt_notify_mode_names">
+        <item>종을 눌러야만 보기 (숫자·팝업 없음)</item>
+        <item>종에 새 알림 수 표시</item>
+        <item>새 알림 수 + 폰 알림(팝업)</item>
+        <item>알림 끄기 (종 단추 숨김)</item>
+    </string-array>
+    <string-array name="bt_notify_mode_values" translatable="false">
+        <item>tap</item>
+        <item>badge</item>
+        <item>popup</item>
+        <item>off</item>
+    </string-array>
+</resources>

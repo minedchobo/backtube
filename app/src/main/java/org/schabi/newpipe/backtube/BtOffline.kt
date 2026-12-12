@@ -562,6 +562,9 @@ object BtOffline {
     /** 화질 이름의 숫자 ('720p60' → 720). 와이드 영상은 실제 높이가 534 처럼 작음 */
     private fun res(v: VideoStream) = Regex("[0-9]+").find(v.resolution ?: "")?.value?.toIntOrNull() ?: v.height
 
+    /** 다른 곳(알람음 만들기 등)에서 쓰는 받기 */
+    internal fun downloadTo(url: String, out: File): Boolean = download(url, out)
+
     /** 유튜브 주소를 조각(8MB)씩 받기 — 한 번에 받으면 아주 느려짐 */
     private fun download(url: String, out: File, chunked: Boolean = true, progress: ((Long, Long) -> Unit)? = null): Boolean {
         val tmp = File(out.path + ".part")

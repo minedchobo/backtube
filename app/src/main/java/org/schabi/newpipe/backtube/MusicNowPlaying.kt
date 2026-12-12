@@ -888,6 +888,9 @@ class MusicNowPlaying private constructor(
             body.addView(BtSheet.row(a, R.drawable.ic_file_download, if (savedNow) "오프라인 저장됨 · 지우기" else "오프라인 저장",
                 if (savedNow) "가사와 함께 폰에 저장돼 있어요" else "가사까지 폰에 받아 인터넷 없이 듣기") { d.dismiss(); download() })
             body.addView(BtSheet.row(a, R.drawable.ic_file_download, "파일로 내려받기", "음질·형식을 골라 폰 저장소에") { d.dismiss(); downloadCurrent(a) })
+            body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "알람음으로 쓰기", "시계 앱 알람음 목록에 이 곡을 넣어요") {
+                d.dismiss(); BtAlarmSound.save(a, it.url, it.title)
+            })
             body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머",
                 if (BtAudio.sleepActive()) "남은 시간 ${BtAudio.sleepLabel()}" else "정한 시간이 되면 서서히 꺼짐") { d.dismiss(); BtAudio.showSleepSheet(a) { paintQueueBar() } })
             body.addView(BtSheet.row(a, R.drawable.ic_smart_display, "영상으로 보기", null) { d.dismiss(); showVideo() })

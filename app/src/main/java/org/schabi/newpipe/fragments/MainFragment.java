@@ -129,6 +129,7 @@ public class MainFragment extends BaseFragment
 
     /** 귤튜브: 태블릿 가로 — 위 제목 줄 대신 탭 줄 오른쪽 끝에 검색 단추 */
     private View wideSearchBtn;
+    private android.widget.ImageView wideSearchIcon;
 
     private void addWideSearchButton(final View rootView) {
         if (!(rootView instanceof RelativeLayout)) {
@@ -146,6 +147,33 @@ public class MainFragment extends BaseFragment
         b.setBackgroundResource(tv.resourceId);
         b.setOnClickListener(v -> openSearchForTab());
         final int sz = (int) (48 * getResources().getDisplayMetrics().density);
+        wideSearchIcon = b;
+        if (wideTopTabs()) {
+            // 태블릿: 탭 줄 오른쪽 끝에 [알림] [검색] [계정]
+            final android.widget.LinearLayout row = new android.widget.LinearLayout(requireContext());
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            if (!org.schabi.newpipe.backtube.BtNotify.OFF.equals(
+                    org.schabi.newpipe.backtube.BtNotify.mode(requireContext()))) {
+                row.addView(org.schabi.newpipe.backtube.BtNotify.bellView(requireActivity(),
+                        android.graphics.Color.WHITE), new android.widget.LinearLayout.LayoutParams(sz, sz));
+            }
+            row.addView(b, new android.widget.LinearLayout.LayoutParams(sz,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.addView(org.schabi.newpipe.backtube.BtNotify.accountView(requireActivity(),
+                    android.graphics.Color.WHITE), new android.widget.LinearLayout.LayoutParams(sz, sz));
+            final RelativeLayout.LayoutParams rlp = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.addRule(RelativeLayout.ALIGN_PARENT_END);
+            rlp.addRule(RelativeLayout.ALIGN_TOP, R.id.main_tab_layout);
+            rlp.addRule(RelativeLayout.ALIGN_BOTTOM, R.id.main_tab_layout);
+            rlp.setMarginEnd(pad / 2);
+            row.setElevation(binding.mainTabLayout.getElevation() + 1f);
+            ((RelativeLayout) rootView).addView(row, rlp);
+            wideSearchBtn = row;
+            row.setVisibility(View.GONE);
+            return;
+        }
         // 탭 줄 높이에 맞춰 세로 가운데 (폰은 아이콘 아래 글자라 탭 줄이 더 높음)
         final RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(sz,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -281,6 +309,9 @@ public class MainFragment extends BaseFragment
         inflater.inflate(R.menu.menu_main_fragment, menu);
         searchMenuItem = menu.findItem(R.id.action_search);
         paintSearchIcon();
+        // 귤튜브: 검색 왼쪽에 알림(종), 오른쪽에 계정
+        org.schabi.newpipe.backtube.BtNotify.setupMenu(requireActivity(), menu,
+                org.schabi.newpipe.backtube.BtUi.INSTANCE.textColor(requireContext()));
 
         final ActionBar supportActionBar = activity.getSupportActionBar();
         if (supportActionBar != null) {
@@ -364,9 +395,9 @@ public class MainFragment extends BaseFragment
     private void paintSearchIcon() {
         final int icon = onMusicTab() ? R.drawable.ic_bt_music_search : R.drawable.ic_search;
         final String desc = onMusicTab() ? "음악 검색" : getString(R.string.search);
-        if (wideSearchBtn instanceof android.widget.ImageView) {
-            ((android.widget.ImageView) wideSearchBtn).setImageResource(icon);
-            wideSearchBtn.setContentDescription(desc);
+        if (wideSearchIcon != null) {
+            wideSearchIcon.setImageResource(icon);
+            wideSearchIcon.setContentDescription(desc);
         }
         if (searchMenuItem != null) {
             searchMenuItem.setIcon(icon);
