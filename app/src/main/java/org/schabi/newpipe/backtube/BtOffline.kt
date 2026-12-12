@@ -146,11 +146,18 @@ object BtOffline {
             .execute().use { it.code in 200..399 }
     }.onFailure { android.util.Log.i("BtOffline", "probe $url: ${it.javaClass.simpleName}") }.getOrDefault(false)
 
+    private fun playingNow() = runCatching {
+        org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.let { !it.isStopped && it.isPlaying } == true
+    }.getOrDefault(false)
+
     /** 인터넷이 실제로 되는지 확인 (백그라운드). force 가 아니면 20초 안에 다시 하지 않음 */
     @JvmStatic
     fun probe(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (probing || (!force && now - lastProbe < 20_000)) return
+        // 앱을 나갔고 아무것도 안 틀고 있으면 확인하지 않음 (절전 중엔 인터넷이 막혀 있어 '오프라인'으로 잘못 봄)
+        // → 다시 앱을 열면 화면이 뜰 때 확인함
+        if (!BtAutoUpdate.foreground && !playingNow()) return
         probing = true
         lastProbe = now
         Thread({
@@ -204,7 +211,10 @@ object BtOffline {
         if (offline == off) return
         offline = off
         main.post {
-            app?.let { Toast.makeText(it, if (off) "오프라인 모드: 저장해 둔 곡·영상만 볼 수 있어요" else "다시 연결됐어요", Toast.LENGTH_SHORT).show() }
+            // 앱을 보고 있을 때만 알려 줌 — 앱을 나간 뒤(폰이 절전으로 인터넷을 막을 때)에도 '오프라인 모드'가 떴었음
+            if (BtAutoUpdate.foreground) {
+                app?.let { Toast.makeText(it, if (off) "오프라인 모드: 저장해 둔 곡·영상만 볼 수 있어요" else "다시 연결됐어요", Toast.LENGTH_SHORT).show() }
+            }
             listeners.forEach { runCatching { it() } }
             if (!off) app?.let { autoSync(it) }
         }
@@ -367,8 +377,7 @@ object BtOffline {
                 val d = dir(ctx)
                 val auds = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
                 val orig = auds.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { auds }
-                val a = orig.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
-                    ?: orig.maxByOrNull { it.averageBitrate } ?: return@runCatching
+                val a = orig.maxByOrNull { it.averageBitrate } ?: return@runCatching // 가장 좋은 음질
                 val audioName = "$id.${if (a.format == MediaFormat.M4A) "m4a" else "webm"}"
                 var lastPct = -1
                 var lastAt = 0L
@@ -505,14 +514,14 @@ object BtOffline {
         val d = dir(c)
         val wantVideo = reason in VIDEO_REASONS
         val existing = synchronized(lock) { load(c)[v.id] }
-        // 소리 (원래 언어 트랙, m4a 우선)
+        // 소리 (원래 언어 트랙, 가장 좋은 음질 — 취침 영상만 작은 m4a)
         var audioName = existing?.audio?.takeIf { File(d, it).isFile }
         if (audioName == null) {
             val auds = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             val orig = auds.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { auds }
             // 취침 영상은 길어서 낮은 음질로 (3시간에 60MB → 약 20MB)
             val m4a = orig.filter { it.format == MediaFormat.M4A }
-            val a = (if (reason == SLEEP) m4a.minByOrNull { it.averageBitrate } else m4a.maxByOrNull { it.averageBitrate })
+            val a = (if (reason == SLEEP) m4a.minByOrNull { it.averageBitrate } else orig.maxByOrNull { it.averageBitrate })
                 ?: orig.maxByOrNull { it.averageBitrate } ?: return false
             val ext = if (a.format == MediaFormat.M4A) "m4a" else "webm"
             audioName = "${v.id}.$ext"

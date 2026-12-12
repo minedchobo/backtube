@@ -11,7 +11,7 @@
     android:clickable="true"
     android:focusable="true">
 
-    <ImageView
+    <org.schabi.newpipe.backtube.BtRoundImageView
         android:id="@+id/itemThumbnailView"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -29,7 +29,7 @@
         android:layout_height="wrap_content"
         android:layout_marginEnd="@dimen/spacing_nano"
         android:layout_marginBottom="@dimen/spacing_nano"
-        android:background="@color/duration_background_color"
+        android:background="@drawable/bt_duration_bg"
         android:paddingLeft="@dimen/video_item_search_duration_horizontal_padding"
         android:paddingTop="@dimen/video_item_search_duration_vertical_padding"
         android:paddingRight="@dimen/video_item_search_duration_horizontal_padding"

@@ -47,7 +47,7 @@
     <dimen name="video_item_search_image_right_margin">6dp</dimen>
     <dimen name="video_item_search_duration_vertical_padding">1sp</dimen>
     <dimen name="video_item_search_duration_horizontal_padding">5sp</dimen>
-    <dimen name="video_item_search_duration_margin">2dp</dimen>
+    <dimen name="video_item_search_duration_margin">6dp</dimen>
     <dimen name="channel_item_grid_padding">12dp</dimen>
     <dimen name="comments_horizontal_padding">16dp</dimen>
     <dimen name="comments_vertical_padding">12dp</dimen>
@@ -108,7 +108,7 @@
 
     <!-- Playlist View Dimensions-->
     <dimen name="playlist_item_thumbnail_stream_count_width">60dp</dimen>
-    <dimen name="playlist_ctrl_height">50dp</dimen>
+    <dimen name="playlist_ctrl_height">40dp</dimen>
     <dimen name="playlist_ctrl_separator_margin">10dp</dimen>
     <!-- Text Size -->
     <dimen name="playlist_detail_title_text_size">16sp</dimen>

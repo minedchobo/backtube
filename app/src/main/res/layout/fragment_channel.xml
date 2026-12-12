@@ -128,6 +128,14 @@
                     android:layout_height="wrap_content"
                     android:text="@string/subscribe_button_title"
                     android:textSize="@dimen/channel_rss_title_size"
+                    android:background="@drawable/bt_pill"
+                    android:minHeight="38dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="18dp"
+                    android:layout_marginEnd="12dp"
+                    android:stateListAnimator="@null"
+                    android:textAllCaps="false"
+                    android:textStyle="bold"
                     app:layout_constraintBottom_toBottomOf="parent"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toBottomOf="@+id/channel_banner_image" />
@@ -147,11 +155,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="?attr/colorPrimary"
+            android:paddingHorizontal="8dp"
             app:tabGravity="fill"
-            app:tabIndicatorColor="@color/white"
+            app:tabIndicator="@drawable/bt_tab_pill"
+            app:tabIndicatorColor="#33FFFFFF"
+            app:tabIndicatorGravity="stretch"
+            app:tabIndicatorFullWidth="true"
             app:tabMode="scrollable"
-            app:tabRippleColor="@color/white"
-            app:tabTextColor="@color/white" />
+            app:tabRippleColor="@android:color/transparent"
+            app:tabSelectedTextColor="@color/white"
+            app:tabTextColor="#B3FFFFFF" />
 
         <androidx.viewpager.widget.ViewPager
             android:id="@+id/view_pager"

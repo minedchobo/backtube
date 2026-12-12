@@ -748,9 +748,16 @@ public final class ListHelper {
      */
     private static Comparator<AudioStream> getAudioFormatComparator(
             final @NonNull Context context) {
-        final MediaFormat defaultFormat = getDefaultFormat(context,
-                R.string.default_audio_format_key, R.string.default_audio_format_value);
-        return getAudioFormatComparator(defaultFormat, isLimitingDataUsage(context));
+        final boolean limit = isLimitingDataUsage(context);
+        // 귤튜브: 소리 형식이 기본값(m4a) 그대로면 형식보다 음질(비트레이트)이 먼저
+        // → m4a 128k 대신 opus 160k 같은 더 좋은 소리 (스포티파이와 음질 차이 줄이기).
+        // (앱이 켜질 때 기본값을 설정에 써 넣으므로 '설정에 있나'로는 직접 골랐는지 알 수 없음)
+        final String defVal = context.getString(R.string.default_audio_format_value);
+        final boolean chosen = !defVal.equals(PreferenceManager.getDefaultSharedPreferences(context)
+                .getString(context.getString(R.string.default_audio_format_key), defVal));
+        final MediaFormat defaultFormat = limit || chosen ? getDefaultFormat(context,
+                R.string.default_audio_format_key, R.string.default_audio_format_value) : null;
+        return getAudioFormatComparator(defaultFormat, limit);
     }
 
     /**

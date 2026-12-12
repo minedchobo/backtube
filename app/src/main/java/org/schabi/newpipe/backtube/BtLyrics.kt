@@ -44,30 +44,101 @@ object BtLyrics {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
-    private val cache = HashMap<String, Lyrics?>()
-    private val misses = HashMap<String, Long>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Lyrics>()
+    private val misses = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** 자막에 맞춰 보기 전에 먼저 보여 준 가사 (같은 곡을 미리 받는 중에 화면이 열리면 이것부터) */
+    private val quick = java.util.concurrent.ConcurrentHashMap<String, Lyrics>()
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<Lyrics?>>()
 
     /** '다시 찾기' — 못 찾았다고 기억해 둔 것 지움 */
-    fun forget(videoId: String) { misses.remove(videoId); cache.remove(videoId); BtOffline.dropLyrics(videoId) }
+    fun forget(videoId: String) { misses.remove(videoId); cache.remove(videoId); quick.remove(videoId); BtOffline.dropLyrics(videoId) }
 
-    /** 백그라운드에서. 못 찾으면 null */
-    fun get(c: Context, videoId: String, title: String, artist: String?, durationSec: Long, realTitle: String? = null): Lyrics? {
+    /** 이미 찾아 둔 가사 (폰에 저장된 것 포함) — 바로 */
+    fun cached(videoId: String): Lyrics? = cache[videoId]
+
+    /**
+     * 백그라운드에서. 못 찾으면 null.
+     * [early]: 확실해 보이는 가사(곡 길이·가수·곡 이름이 다 맞는 시간 붙은 가사)를 찾자마자 먼저 알려 줌 —
+     * 영상 자막으로 맞는 곡인지·시간 맞추기(수 초)가 끝나기 전에 가사를 띄우려고. 최종 결과는 돌려주는 값.
+     */
+    fun get(
+        c: Context, videoId: String, title: String, artist: String?, durationSec: Long, realTitle: String? = null,
+        early: ((Lyrics) -> Unit)? = null
+    ): Lyrics? {
         cache[videoId]?.let { return it }
+        // 같은 곡을 이미 찾는 중이면 (다음 곡 미리 받기 등) 그걸 기다림
+        val mine = java.util.concurrent.FutureTask { get0(c, videoId, title, artist, durationSec, realTitle, early) }
+        val f = inflight.putIfAbsent(videoId, mine) ?: mine
+        if (f === mine) {
+            try { mine.run() } finally { inflight.remove(videoId, mine) }
+        } else {
+            quick[videoId]?.let { early?.invoke(it) }
+        }
+        return runCatching { f.get(90, TimeUnit.SECONDS) }.getOrNull()
+    }
+
+    /** 다음 곡 가사 미리 받기 (한 번에 하나씩, 모바일 데이터·오프라인이면 안 함) */
+    private val pre = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "bt-lyrics-pre").apply { priority = Thread.MIN_PRIORITY } }
+    private val preQueued = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    fun prefetch(c: Context, videoId: String, title: String, artist: String?, durationSec: Long) {
+        if (cache.containsKey(videoId) || BtOffline.offline || !preQueued.add(videoId)) return
+        val app = c.applicationContext
+        val metered = runCatching {
+            app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
+        }.getOrDefault(true)
+        if (metered) { preQueued.remove(videoId); return }
+        pre.execute {
+            try {
+                if (!BtOffline.offline) runCatching { get(app, videoId, title, artist, durationSec) }
+            } finally { preQueued.remove(videoId) }
+        }
+    }
+
+    private fun get0(
+        c: Context, videoId: String, title: String, artist: String?, durationSec: Long, realTitle: String?,
+        early: ((Lyrics) -> Unit)?
+    ): Lyrics? {
+        val t0 = System.currentTimeMillis()
         // 찾아 둔 가사는 폰에 저장 → 다시 열 때 바로, 인터넷이 없어도 그대로 (오프라인 모드)
         runCatching { BtOffline.loadLyrics(videoId) }.getOrNull()?.let { cache[videoId] = it; return it }
         // 못 찾은 건 잠깐만 기억 (인터넷이 잠깐 끊겼던 때 못 찾은 게 앱을 끌 때까지 남던 것)
         misses[videoId]?.let { if (System.currentTimeMillis() - it < 90_000) return null }
+        fun <T> bg(name: String, f: () -> T) = java.util.concurrent.FutureTask(f).also { Thread(it, name).start() }
         // 영상 자막(자동 자막 = 소리를 받아 적은 것)을 함께 받아 둠 — 가사가 맞는 곡인지, 이 영상의 몇 초에 부르는지 맞춰 봄
-        val capF = java.util.concurrent.FutureTask { BtLyricsSync.captions(c, videoId) }
-        Thread(capF, "bt-lyrics-cap").start()
+        val capF = bg("bt-lyrics-cap") { BtLyricsSync.captions(c, videoId) }
         // 유튜브가 소리로 알아본 곡 ('이 동영상의 음악' 칸) — 커버·가사 영상·한국어 제목이어도 진짜 곡 이름·가수
-        val cardF = java.util.concurrent.FutureTask { BtLyricsSync.musicCard(videoId) }
-        Thread(cardF, "bt-lyrics-card").start()
+        val cardF = bg("bt-lyrics-card") { BtLyricsSync.musicCard(videoId) }
+        // 유튜브 뮤직 가사·내 언어 곡 이름도 처음부터 같이 (차례로 물으면 그만큼 늦음)
+        val ytmF = bg("bt-lyrics-ytm") { runCatching { YtMusic.lyrics(c, videoId) }.getOrNull() }
+        val koF = if (BtTitles.maybeTranslated(title)) bg("bt-lyrics-ko") { runCatching { BtTitles.song(videoId) }.getOrNull() } else null
         val cap = { runCatching { capF.get(20, TimeUnit.SECONDS) }.getOrNull() }
         val sp = { cap()?.speech }
         // 일본어·한국어 노래면 같은 글자로 된 가사만 (번역 제목 'Heroine' 으로 찾아 영어 노래 가사가 붙던 것)
-        val meta = listOfNotNull(title, artist, realTitle).joinToString(" ")
-        val titles = listOfNotNull(realTitle?.takeIf { it.isNotBlank() }, title).distinct()
+        val ko = runCatching { koF?.get(4, TimeUnit.SECONDS) }.getOrNull()?.takeIf { it.title != title }
+        val meta = listOfNotNull(title, artist, realTitle, ko?.title, ko?.artist).joinToString(" ")
+        val titles = listOfNotNull(realTitle?.takeIf { it.isNotBlank() }, title, ko?.title).distinct()
+        // 먼저 보여 줄 가사: 평범한 곡(커버 아님)을 채널 이름 = 가수로 찾아 길이까지 딱 맞으면 자막을 기다리지 않고 바로
+        if (early != null) {
+            val fast = bg("bt-lyrics-fast") {
+                val sp0 = { if (capF.isDone) runCatching { capF.get() }.getOrNull()?.speech else null }
+                titles.asSequence().filter { coverParts(it) == null && !parseSong(it, artist).cover }.mapNotNull { t ->
+                    runCatching { lrclibQuery(cleanTitle(t), cleanArtist(artist) ?: return@mapNotNull null, durationSec, true, meta, sp0, needTrack = true) }.getOrNull()
+                }.firstOrNull()?.takeIf { l ->
+                    // 가수 이름까지 맞아야 (곡 이름만 같은 다른 노래를 먼저 띄웠다 바꾸면 어색함)
+                    val a = norm(cleanArtist(artist).orEmpty()); val n = norm(l.name?.substringBefore(" - ").orEmpty())
+                    l.synced && !l.loose && a.length >= 2 && n.length >= 2 && (n.contains(a) || a.contains(n))
+                }
+            }
+            Thread({
+                val q = runCatching { fast.get(15, TimeUnit.SECONDS) }.getOrNull() ?: return@Thread
+                if (!cache.containsKey(videoId)) {
+                    quick[videoId] = q
+                    android.util.Log.d("BtLyrics", "early $videoId ${System.currentTimeMillis() - t0}ms ${q.name}")
+                    early(q)
+                }
+            }, "bt-lyrics-early").start()
+        }
         var r: Lyrics? = null
         val parsed = titles.map { parseSong(it, artist) }
         val main = parsed.firstOrNull { it.cover } ?: parsed.first()
@@ -100,7 +171,7 @@ object BtLyrics {
         }
         // 엉뚱한 곡 가사 거르기: 자막을 믿을 만한데 가사 글자가 거의 안 맞으면 버림
         fun ok(text: String) = !BtLyricsSync.wrong(text, sp())
-        if (r == null) r = runCatching { YtMusic.lyrics(c, videoId) }.getOrNull()
+        if (r == null) r = runCatching { ytmF.get(10, TimeUnit.SECONDS) }.getOrNull()
             ?.takeIf { scriptOk(meta, it) && ok(it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
         if (r == null) r = runCatching { fromDescriptions(c, videoId, main, meta) }.getOrNull()
@@ -142,7 +213,9 @@ object BtLyrics {
                 r = Lyrics(plain, false, l.source, name = l.name)
             }
         }
-        if (r != null) { cache[videoId] = r; misses.remove(videoId); runCatching { BtOffline.saveLyrics(videoId, r!!) } } else misses[videoId] = System.currentTimeMillis()
+        quick.remove(videoId)
+        android.util.Log.d("BtLyrics", "done $videoId ${System.currentTimeMillis() - t0}ms ${r?.source} ${r?.name}")
+        if (r != null) { cache[videoId] = r!!; misses.remove(videoId); runCatching { BtOffline.saveLyrics(videoId, r!!) } } else misses[videoId] = System.currentTimeMillis()
         return r
     }
 

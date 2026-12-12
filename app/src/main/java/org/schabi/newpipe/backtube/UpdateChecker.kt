@@ -66,6 +66,8 @@ object UpdateChecker {
      */
     fun onResume(a: Activity) {
         BtAutoUpdate.foreground = true
+        // 앱에 돌아옴 → 오프라인으로 남아 있으면 바로 다시 확인
+        if (BtOffline.offline) BtOffline.probe(force = true)
         if (pending == null) {
             val sp = prefs(a)
             val code = sp.getInt("code", 0)

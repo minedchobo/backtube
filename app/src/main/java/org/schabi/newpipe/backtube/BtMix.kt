@@ -109,7 +109,8 @@ object BtMix {
     }
 
     private fun buildNow(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
-        val l = buildRaw(c, seedId, title, artist, thumb)
+        // 구독한 아티스트 노래는 더 자주 (앞쪽으로 + 그 가수의 다른 노래를 사이사이)
+        val l = buildRaw(c, seedId, title, artist, thumb).let { m -> runCatching { BtArtists.boost(c, m) }.getOrDefault(m) }
         val s = runCatching { BtShorts.shortIds(c, l.drop(1).map { it.id }) }.getOrDefault(emptySet())
         val out = if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
         if (out.size >= 2) synchronized(made) { made[seedId] = System.currentTimeMillis() to out }

@@ -46,6 +46,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
     }
     private val bar = View(a)
     private val barBg = View(a)
+    private var shownName: String? = null
     private var shownUrl: String? = null
     private var shownDev: String? = null
     private var devShown: Boolean? = null
@@ -276,10 +277,15 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         // 이어폰·스피커가 연결돼 있으면 (스포티파이처럼) 둘째 줄에 초록색으로 그 기기 이름, 가수는 제목 옆으로
         val dev = BtOutput.current(a)
         val devKey = dev?.name ?: ""
-        if (it.url != shownUrl || devKey != shownDev) {
+        // 유튜브 뮤직에서 받아 둔 내 언어 곡 이름·가수가 있으면 그것 ('Somehow' → '몇 번의 우연')
+        val ko = BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.takeIf { s -> s.title != it.title }
+        val shownTitle = ko?.title ?: it.title
+        val shownArtist = ko?.artist ?: it.uploader
+        if (it.url != shownUrl || devKey != shownDev || shownTitle != shownName) {
             shownDev = devKey
             shownUrl = it.url
-            title.text = if (dev != null && !it.uploader.isNullOrBlank()) "${BtLyrics.displayTitle(it.title)} • ${it.uploader}" else BtLyrics.displayTitle(it.title)
+            shownName = shownTitle
+            title.text = if (dev != null && !shownArtist.isNullOrBlank()) "${BtLyrics.displayTitle(shownTitle)} • $shownArtist" else BtLyrics.displayTitle(shownTitle)
             CoilHelper.loadThumbnail(art, it.thumbnails)
             paintPlus(YtApi.videoIdFromUrl(it.url))
         }
@@ -289,7 +295,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         when {
             lm > 1500 -> { artist.text = BtAudio.loadingText(a); deviceLine(null) }
             dev != null -> { artist.text = dev.name; deviceLine(dev) }
-            else -> { artist.text = it.uploader; deviceLine(null) }
+            else -> { artist.text = shownArtist; deviceLine(null) }
         }
         val exo = p.exoPlayer
         val d = exo?.duration?.takeIf { it > 0 } ?: 0L

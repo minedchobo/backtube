@@ -761,6 +761,15 @@ class MusicFragment : BaseFragment() {
                 .take(MIX_MAX)
                 .toMutableList()
                 .also { list ->
+                    // 구독한 아티스트 믹스를 맨 앞에 (구독하면 그 가수 노래가 더 자주)
+                    val fol = BtArtists.seeds(app)
+                    if (fol.isNotEmpty()) {
+                        val ids = fol.map { it.id }.toHashSet()
+                        val names = fol.mapNotNull { BtLyrics.cleanArtist(it.channel)?.lowercase() }.toHashSet()
+                        list.removeAll { it.id in ids || (BtLyrics.cleanArtist(it.channel)?.lowercase() in names) }
+                        list.addAll(0, fol)
+                        while (list.size > MIX_MAX) list.removeAt(list.size - 1)
+                    }
                     // 들은 곡이 적어 가수가 몇 명 안 되면: 그 곡들의 유튜브 뮤직 '비슷한 곡'에서 다른 가수 곡으로 채움
                     if (list.isNotEmpty() && list.size < MIX_MAX) {
                         val artists = list.map { (BtLyrics.cleanArtist(it.channel) ?: it.id).lowercase() }.toHashSet()

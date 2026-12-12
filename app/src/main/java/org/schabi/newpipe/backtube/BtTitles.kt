@@ -57,6 +57,80 @@ object BtTitles {
         }.getOrNull()
     }
 
+    /** 노래 이름·가수 (유튜브 뮤직이 내 언어로 주는 것). 없으면 null */
+    data class Song(val title: String, val artist: String?, val artistId: String? = null)
+    private val songs = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Song>>()
+
+    fun songCached(vid: String?): Song? = vid?.let { songs[it]?.orElse(null) }
+
+    /**
+     * 유튜브 뮤직에 내 언어로 물어 곡 이름·가수 이름 ('Somehow' / 'Kim Siwon' → '몇 번의 우연' / '김시원').
+     * 일반 유튜브는 hl=ko 로 물어도 음원 제목을 영어로 주지만, 유튜브 뮤직은 음반사가 넣어 둔 한국어 이름을 줌.
+     * 오래 걸릴 수 있어 백그라운드에서. 결과(없음 포함)는 기억해 둠.
+     */
+    private val songRuns = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<Song?>>()
+
+    fun song(vid: String): Song? {
+        songs[vid]?.let { return it.orElse(null) }
+        // 같은 곡을 여러 곳(제목·가사)에서 동시에 물으면 한 번만
+        val mine = java.util.concurrent.FutureTask { song0(vid) }
+        val f = songRuns.putIfAbsent(vid, mine) ?: mine
+        if (f === mine) try { mine.run() } finally { songRuns.remove(vid, mine) }
+        return runCatching { f.get(15, TimeUnit.SECONDS) }.getOrNull()
+    }
+
+    private fun song0(vid: String): Song? {
+        val body = JSONObject().put("videoId", vid).put(
+            "context",
+            JSONObject().put(
+                "client",
+                JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20251124.01.00")
+                    .put("hl", lang()).put("gl", Locale.getDefault().country.ifEmpty { "KR" })
+            )
+        )
+        val req = Request.Builder().url("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
+            .header("Origin", "https://music.youtube.com")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        val r = runCatching {
+            http.newCall(req).execute().use { if (it.isSuccessful) JSONObject(it.body.string()) else null }
+        }.getOrNull() ?: return null // 망 오류는 기억하지 않음 (다음에 다시)
+        var found: Song? = null
+        fun walk(o: Any?) {
+            if (found != null) return
+            when (o) {
+                is JSONObject -> {
+                    val pv = o.optJSONObject("playlistPanelVideoRenderer")
+                    if (pv != null && pv.optString("videoId") == vid) {
+                        val t = runs(pv.optJSONObject("title"))
+                        val by = pv.optJSONObject("longBylineText")?.optJSONArray("runs")
+                        // 첫 글자 묶음 = 가수 ('김시원 • 앨범 • 2026')
+                        val first = by?.optJSONObject(0)
+                        val artist = first?.optString("text")?.trim()?.takeIf { it.isNotEmpty() && it != "•" }
+                        // 가수 이름에 붙은 아티스트 화면 번호 (이름이 같은 다른 가수로 가지 않게)
+                        val artistId = first?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                            ?.optString("browseId")?.takeIf { it.startsWith("UC") }
+                        if (!t.isNullOrBlank()) found = Song(t, artist, artistId)
+                        return
+                    }
+                    for (k in o.keys()) walk(o.opt(k))
+                }
+                is JSONArray -> for (i in 0 until o.length()) walk(o.opt(i))
+            }
+        }
+        walk(r)
+        songs[vid] = java.util.Optional.ofNullable(found)
+        found?.let { android.util.Log.d("BtTitles", "song $vid -> ${it.title} / ${it.artist}") }
+        return found
+    }
+
+    private fun runs(o: JSONObject?): String? = o?.optJSONArray("runs")?.let { a ->
+        (0 until a.length()).joinToString("") { a.optJSONObject(it)?.optString("text").orEmpty() }
+    } ?: o?.optString("simpleText")?.takeIf { it.isNotEmpty() }
+
+    /** 라틴 글자뿐인 제목이라 내 언어 이름이 따로 있을 수 있음 */
+    fun maybeTranslated(title: String?) = needed() && !title.isNullOrBlank() && latinOnly(title)
+
     private val vidRx = Regex(""""videoId":"([\w-]{11})"""")
 
     /** 응답 안의 모든 영상 → (영상 id, 제목) */

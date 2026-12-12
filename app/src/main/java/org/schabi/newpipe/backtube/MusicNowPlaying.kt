@@ -74,13 +74,16 @@ class MusicNowPlaying private constructor(
         visibility = View.GONE
     }
     private val main = Handler(Looper.getMainLooper())
+    private val tint = View(a)
+    private val bgGrad = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(BASE_BG, BASE_BG, BASE_BG)).apply {
+        if (embedded) cornerRadius = dp(18).toFloat()
+    }
+    private var bgColor = BASE_BG
+    private var bgAnim: android.animation.ValueAnimator? = null
     private val white = Color.WHITE
     private val dim = 0xB3FFFFFF.toInt()
 
     val root = object : FrameLayout(a) {}
-    private val bgArt = ImageView(a)
-    private val bgArt2 = ImageView(a)
-    private var bgFront: ImageView = bgArt
     private var bgUrl: String? = "-"
     private val art = ImageView(a)
     private val artBox = object : FrameLayout(a) {
@@ -191,18 +194,10 @@ class MusicNowPlaying private constructor(
             root.background = BtUi.rounded(0xFF0B0E1A.toInt(), dp(18).toFloat())
             root.clipToOutline = true
         } else root.setBackgroundColor(0xFF0B0E1A.toInt())
-        for (b in listOf(bgArt, bgArt2)) {
-            b.scaleType = ImageView.ScaleType.CENTER_CROP
-            b.alpha = 0f
-            if (Build.VERSION.SDK_INT >= 31) {
-                b.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(40).toFloat(), dp(40).toFloat(), android.graphics.Shader.TileMode.CLAMP))
-            }
-            root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        }
-        root.addView(View(a).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x660B0E1A, 0xCC0B0E1A.toInt(), 0xFF0B0E1A.toInt()))
-        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // 배경: 앨범 그림에서 뽑은 색 → 아래로 갈수록 어두워지는 그라데이션 (스포티파이처럼, 흐린 그림보다 깔끔하고 자연스러움)
+        tint.background = bgGrad
+        paintBg(BASE_BG)
+        root.addView(tint, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         val col = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
@@ -261,7 +256,25 @@ class MusicNowPlaying private constructor(
             BtUi.clickable(miniArt) { if (embedArtFull > 0) animateArt(1f) else showVideo() }
         }
         val tcol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        tcol.addView(title); tcol.addView(artist)
+        tcol.addView(title); tcol.addView(artist, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        // 가수 이름을 누르면 그 아티스트 화면 (스포티파이처럼)
+        BtUi.clickable(artist) {
+            val n = artist.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return@clickable
+            val vid = videoId()
+            // 유튜브 뮤직이 이 곡에 붙여 둔 아티스트로 바로 (이름으로 찾으면 같은 이름의 다른 가수가 열리기도 함)
+            val go = { s: BtTitles.Song? ->
+                close()
+                val id = s?.artistId
+                if (id != null) YtmPageFragment.open(a.supportFragmentManager, id, s.artist ?: n)
+                else YtmPageFragment.openArtistByName(a, BtLyrics.cleanArtist(n) ?: n)
+            }
+            val cached = BtTitles.songCached(vid)
+            if (cached != null || vid == null) go(cached)
+            else Thread {
+                val s = runCatching { BtTitles.song(vid) }.getOrNull()
+                main.post { if (!a.isFinishing) go(s) }
+            }.start()
+        }
         titleRow.addView(tcol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(plusBtn) { togglePlus() }
         titleRow.addView(plusBtn, LinearLayout.LayoutParams(dp(if (embedded) 44 else 52), dp(if (embedded) 44 else 52)))
@@ -540,30 +553,36 @@ class MusicNowPlaying private constructor(
      * 세로로 움직이면 화면 스크롤로 넘김. 넘길 때 새 곡 그림을 먼저 넣고 반대쪽에서 부드럽게 들어옴.
      */
     /** 곡이 바뀌면 뒤 배경(흐린 앨범 그림)을 뚝 바꾸지 않고 천천히 겹쳐 바꿈 */
+
+    /** 위 = 앨범 색, 가운데쯤 어두워져서, 아래 = 바탕색 */
+    private fun paintBg(c: Int) {
+        bgColor = c
+        // 스포티파이처럼 화면 2/3쯤까지 천천히 어두워짐 (반쯤에서 뚝 끊기지 않게)
+        bgGrad.colors = intArrayOf(c, BtUi.blend(c, BASE_BG, 0.3f), BtUi.blend(c, BASE_BG, 0.68f), BtUi.blend(c, BASE_BG, 0.9f), BASE_BG)
+        // 맨 위 상태 표시줄도 같은 색 (어두운 띠가 따로 놀지 않게)
+        if (!embedded && savedStatus != null) runCatching { a.window.statusBarColor = c }
+    }
+
+    private var savedStatus: Int? = null
+    private fun restoreStatus() {
+        savedStatus?.let { runCatching { a.window.statusBarColor = it } }
+        savedStatus = null
+    }
+
     private fun setBg(url: String?) {
         if (url == bgUrl) return
         bgUrl = url
         CoilHelper.loadDrawable(a, url) { d ->
             if (bgUrl != url) return@loadDrawable
-            val front = bgFront
-            val back = if (front === bgArt) bgArt2 else bgArt
-            front.animate().cancel(); back.animate().cancel()
-            if (d == null) { front.animate().alpha(0f).setDuration(500).start(); back.alpha = 0f; return@loadDrawable }
-            back.setImageDrawable(d)
-            bgFront = back
-            val firstTime = front.drawable == null || front.alpha == 0f
-            if (firstTime) {
-                front.alpha = 0f
-                back.alpha = 0f
-                back.animate().alpha(BG_ALPHA).setDuration(350).start()
-            } else if (root.indexOfChild(back) > root.indexOfChild(front)) {
-                // 새 그림이 위: 위에서 서서히 나타난 뒤 아래 것을 치움
-                back.alpha = 0f
-                back.animate().alpha(BG_ALPHA).setDuration(BG_FADE).withEndAction { front.alpha = 0f }.start()
-            } else {
-                // 새 그림이 아래: 깔아 두고 위의 옛 그림을 서서히 걷어 냄
-                back.alpha = BG_ALPHA
-                front.animate().alpha(0f).setDuration(BG_FADE).start()
+            val to = d?.let { runCatching { BtUi.albumColor(it) }.getOrNull() } ?: BASE_BG
+            val from = bgColor
+            if (from == to) return@loadDrawable
+            bgAnim?.cancel()
+            bgAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = BG_FADE
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { v -> paintBg(BtUi.blend(from, to, v.animatedValue as Float)) }
+                start()
             }
         }
     }
@@ -668,6 +687,38 @@ class MusicNowPlaying private constructor(
 
     private fun current(): PlayQueueItem? = player()?.playQueue?.item
 
+    /**
+     * 음원 제목이 영어뿐이면 유튜브 뮤직에 내 언어 이름을 물어 바꿔 보여 줌 ('Somehow' → '몇 번의 우연', 'Kim Siwon' → '김시원').
+     */
+    private fun localName(it: PlayQueueItem) {
+        if (!BtTitles.maybeTranslated(it.title)) return
+        val vid = YtApi.videoIdFromUrl(it.url) ?: return
+        val apply = { s: BtTitles.Song ->
+            if (s.title != it.title && videoId() == vid) {
+                title.text = BtLyrics.displayTitle(s.title)
+                s.artist?.let { ar -> artist.text = ar }
+            }
+        }
+        BtTitles.songCached(vid)?.let { s -> apply(s); return }
+        Thread {
+            val s = BtTitles.song(vid) ?: return@Thread
+            main.post { apply(s) }
+        }.start()
+    }
+
+    /** 다음 곡·그다음 곡 가사를 미리 (와이파이일 때만, 가사 화면을 열면 바로 보이게) */
+    private fun prefetchLyrics(q: PlayQueue) {
+        for (k in 1..2) {
+            val n = q.getItem(q.index + k) ?: break
+            val id = YtApi.videoIdFromUrl(n.url) ?: continue
+            BtLyrics.prefetch(a, id, n.title, n.uploader, n.duration)
+        }
+    }
+
+    /** 목록 줄에 보일 제목 (내 언어 이름을 받아 뒀으면 그것) */
+    private fun shownTitle(it: PlayQueueItem): String =
+        BtLyrics.displayTitle(BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.title ?: it.title)
+
     private fun videoId(): String? = current()?.url?.let { YtApi.videoIdFromUrl(it) }
 
     // ---------------- 주기적으로 상태 읽기 ----------------
@@ -744,6 +795,8 @@ class MusicNowPlaying private constructor(
     private fun showItem(q: PlayQueue, it: PlayQueueItem) {
         title.text = BtLyrics.displayTitle(it.title)
         artist.text = BtLyrics.displayArtist(it.title, it.uploader)
+        localName(it)
+        prefetchLyrics(q)
         CoilHelper.loadThumbnail(art, it.thumbnails)
         setBg(org.schabi.newpipe.util.image.ImageStrategy.choosePreferredImage(it.thumbnails))
         if (embedded) CoilHelper.loadThumbnail(miniArt, it.thumbnails)
@@ -1157,7 +1210,7 @@ class MusicNowPlaying private constructor(
                 val it = qq.getItem(position) ?: return
                 val isCur = position == qq.index
                 h.itemView.findViewById<TextView>(android.R.id.text1).apply {
-                    text = BtLyrics.displayTitle(it.title); setTextColor(if (isCur) BtUi.ACCENT else white)
+                    text = shownTitle(it); setTextColor(if (isCur) BtUi.ACCENT else white)
                 }
                 h.itemView.findViewById<TextView>(android.R.id.text2).text =
                     it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
@@ -1572,11 +1625,21 @@ class MusicNowPlaying private constructor(
         // 목록의 제목이 번역된 제목(영어 등)일 수 있어 실제 영상 제목도 함께 (일본 노래에 영어 가사가 붙던 것)
         val realTitle = player()?.currentStreamInfo?.orElse(null)?.takeIf { YtApi.videoIdFromUrl(it.url) == vid }?.name
         Thread {
-            val l = BtLyrics.get(app, vid, it.title, it.uploader, durS, realTitle)
+            var shownEarly: BtLyrics.Lyrics? = null
+            val l = BtLyrics.get(app, vid, it.title, it.uploader, durS, realTitle) { e ->
+                // 먼저 찾은 가사부터 띄움 (자막으로 시간 맞추기는 뒤에서 계속)
+                main.post {
+                    if (videoId() != vid || lyricScroll !== sv || lyricFor == vid) return@post
+                    shownEarly = e; lyric = e; lastLyricIdx = -1
+                    render(e)
+                }
+            }
             main.post {
                 if (videoId() != vid || lyricScroll !== sv) return@post
-                lyricFor = vid; lyric = l; lastLyricIdx = -1
-                render(l)
+                // 먼저 띄운 것과 같으면 다시 그리지 않음 (보던 자리·번역이 흔들리지 않게)
+                val same = shownEarly != null && l != null && shownEarly!!.lines.map { x -> x.text } == l.lines.map { x -> x.text }
+                lyricFor = vid; lyric = l ?: shownEarly; lastLyricIdx = -1
+                if (!same && !(l == null && shownEarly != null)) render(l)
             }
         }.start()
         return host
@@ -1699,6 +1762,7 @@ class MusicNowPlaying private constructor(
         running = false
         main.removeCallbacksAndMessages(null)
         if (cur?.get() === this) cur = null
+        restoreStatus()
         (root.parent as? ViewGroup)?.removeView(root)
     }
 
@@ -1717,6 +1781,8 @@ class MusicNowPlaying private constructor(
             }
         }
         content.addView(root, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (savedStatus == null) savedStatus = runCatching { a.window.statusBarColor }.getOrNull()
+        paintBg(bgColor)
         dragBase = barTop(content)
         root.translationY = dragBase
         if (animate) root.animate().translationY(0f).setDuration(320).setInterpolator(ease).start()
@@ -1733,13 +1799,14 @@ class MusicNowPlaying private constructor(
         main.removeCallbacksAndMessages(null)
         if (cur?.get() === this) cur = null
         onClosed?.invoke()
+        restoreStatus()
         root.animate().translationY(root.height.toFloat()).setDuration(240).setInterpolator(ease).withEndAction {
             (root.parent as? ViewGroup)?.removeView(root)
         }.start()
     }
 
     companion object {
-        private const val BG_ALPHA = 0.55f
+        private const val BASE_BG = 0xFF0B0E1A.toInt()
         private const val BG_FADE = 700L
         private var cur: WeakReference<MusicNowPlaying>? = null
         private var embeddedCur: WeakReference<MusicNowPlaying>? = null

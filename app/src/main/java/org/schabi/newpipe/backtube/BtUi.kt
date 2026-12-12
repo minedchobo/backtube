@@ -24,6 +24,56 @@ object BtUi {
     /** 귤색 강조 (로고가 귤로 바뀜, 2026-12-03) */
     const val ACCENT = 0xFFFF9500.toInt()
 
+    /** 두 색 사이 (t = 0 → a, 1 → b) */
+    fun blend(a: Int, b: Int, t: Float): Int {
+        val u = t.coerceIn(0f, 1f)
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) * (1 - u) + ((b shr sh) and 0xFF) * u).toInt().coerceIn(0, 255)
+        return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /**
+     * 앨범 그림의 대표 색 (스포티파이 배경처럼): 작게 줄여 색 덩어리별로 세고, 칙칙한 회색·검정·하양보다 색이 있는 쪽을 고름.
+     * 너무 밝거나 진하면 글자가 안 보이므로 어둡고 차분하게 맞춤.
+     */
+    fun albumColor(d: android.graphics.drawable.Drawable): Int {
+        var bmp = (d as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        if (bmp != null && android.os.Build.VERSION.SDK_INT >= 26 && bmp.config == android.graphics.Bitmap.Config.HARDWARE) {
+            bmp = bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        }
+        val small = if (bmp != null) android.graphics.Bitmap.createScaledBitmap(bmp, 32, 32, true) else {
+            android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+                val cv = android.graphics.Canvas(b)
+                d.setBounds(0, 0, 32, 32); d.draw(cv)
+            }
+        }
+        // 색상(hue) 24칸 × 채도 가중 투표
+        val votes = FloatArray(24)
+        val sumH = FloatArray(24); val sumS = FloatArray(24); val sumV = FloatArray(24)
+        val hsv = FloatArray(3)
+        var grayV = 0f; var grayN = 0
+        for (y in 0 until 32) for (x in 0 until 32) {
+            val px = small.getPixel(x, y)
+            if (Color.alpha(px) < 128) continue
+            Color.colorToHSV(px, hsv)
+            if (hsv[1] < 0.18f || hsv[2] < 0.12f) { grayV += hsv[2]; grayN++; continue }
+            val k = ((hsv[0] / 15f).toInt()).coerceIn(0, 23)
+            // 가운데 쪽 + 채도 높은 칸에 가중 (테두리 글자·배경보다 그림 주인공 색)
+            val center = 1f - (kotlin.math.abs(x - 15.5f) + kotlin.math.abs(y - 15.5f)) / 62f
+            val w = hsv[1] * (0.4f + hsv[2]) * (0.6f + center)
+            votes[k] += w; sumH[k] += hsv[0] * w; sumS[k] += hsv[1] * w; sumV[k] += hsv[2] * w
+        }
+        val best = votes.indices.maxByOrNull { i -> votes[i] + (votes[(i + 23) % 24] + votes[(i + 1) % 24]) * 0.5f } ?: -1
+        val colored = best >= 0 && votes[best] > 6f
+        val out = if (colored) {
+            val w = votes[best]
+            floatArrayOf(sumH[best] / w, (sumS[best] / w).coerceIn(0.32f, 0.62f), (sumV[best] / w).coerceIn(0.30f, 0.46f))
+        } else {
+            // 흑백 그림: 살짝 밝은 회색 (완전 검정이면 그라데이션이 안 보임)
+            floatArrayOf(220f, 0.08f, if (grayN > 0) (grayV / grayN).coerceIn(0.20f, 0.34f) else 0.25f)
+        }
+        return Color.HSVToColor(out)
+    }
+
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
     fun textColor(c: Context) = ThemeHelper.resolveColorFromAttr(c, android.R.attr.textColorPrimary)

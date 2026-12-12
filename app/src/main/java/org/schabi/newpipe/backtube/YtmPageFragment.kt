@@ -222,10 +222,34 @@ class YtmPageFragment : BaseFragment() {
                 setTextColor(Color.BLACK); background = BtUi.rounded(Color.WHITE, dp(22).toFloat())
                 setPadding(dp(18), dp(10), dp(18), dp(10))
             }
+            // 이 화면에서 바로 구독 (채널 화면으로 넘어가지 않음). 구독한 아티스트는 믹스·음악 홈에 더 자주
+            val ch = h.channelId ?: browseId
+            var subbed = false
+            fun paintSub() {
+                subBtn.text = if (subbed) "구독중" else "구독  " + (h.subscribers ?: "")
+                subBtn.setTextColor(if (subbed) Color.WHITE else Color.BLACK)
+                subBtn.background = if (subbed) BtUi.rounded(0x00000000, dp(22).toFloat()).apply { setStroke(dp(1), 0x88FFFFFF.toInt()) }
+                    else BtUi.rounded(Color.WHITE, dp(22).toFloat())
+            }
+            val app0 = c.applicationContext
+            if (ch != null) bg {
+                val s = BtArtists.isSubscribed(app0, ch)
+                main.post { if (isAdded) { subbed = s; paintSub() } }
+            }
             BtUi.clickable(subBtn) {
-                val ch = h.channelId ?: browseId ?: return@clickable
-                NavigationHelper.openChannelFragment(requireActivity().supportFragmentManager,
-                    YtAccount.youtubeServiceId, "https://www.youtube.com/channel/$ch", h.title)
+                ch ?: return@clickable
+                subbed = !subbed
+                paintSub()
+                subBtn.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).withEndAction {
+                    subBtn.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                }.start()
+                val on = subbed
+                val song = top?.items?.firstOrNull { it.videoId != null }?.let {
+                    org.schabi.newpipe.ytaccount.YtApi.Video(it.videoId!!, it.title, h.title, it.thumb)
+                }
+                val artist = BtArtists.Artist(ch, h.title, h.thumb, song)
+                Thread { runCatching { BtArtists.setSubscribed(app0, artist, on) } }.start()
+                Toast.makeText(c, if (on) "'${h.title}' 구독했어요. 믹스에 이 아티스트 노래가 더 자주 나와요." else "구독을 취소했어요.", Toast.LENGTH_SHORT).show()
             }
             row.addView(subBtn)
         }
@@ -271,6 +295,11 @@ class YtmPageFragment : BaseFragment() {
                     val sec = YtMusic.Section("인기곡", items)
                     top = sec
                     topBox.addView(ui.shelf(sec))
+                    // 구독한 아티스트면 대표곡을 기억 (음악 홈의 '아티스트 믹스' 카드)
+                    val chId = h.channelId ?: browseId
+                    items.firstOrNull { it.videoId != null }?.let { f ->
+                        if (chId != null) BtArtists.updateSong(app, chId, org.schabi.newpipe.ytaccount.YtApi.Video(f.videoId!!, f.title, h.title, f.thumb))
+                    }
                 }
             }
         }
