@@ -57,7 +57,8 @@ public class LocalPlaylistStreamItemHolder extends LocalItemHolder {
         }
         final PlaylistStreamEntry item = (PlaylistStreamEntry) localItem;
 
-        itemVideoTitleView.setText(item.getStreamEntity().getTitle());
+        org.schabi.newpipe.backtube.BtTitles.bind(itemVideoTitleView,
+                item.getStreamEntity().getUrl(), item.getStreamEntity().getTitle());
         itemAdditionalDetailsView.setText(Localization
                 .concatenateStrings(item.getStreamEntity().getUploader(),
                         ServiceHelper.getNameOfServiceById(item.getStreamEntity().getServiceId())));

@@ -2121,16 +2121,25 @@ public final class Player implements PlaybackListener, Listener {
 
     @NonNull
     public String getVideoTitle() {
-        return currentMetadata == null
-                ? context.getString(R.string.unknown_content)
-                : currentMetadata.getTitle();
+        if (currentMetadata == null) {
+            return context.getString(R.string.unknown_content);
+        }
+        // 귤튜브: 알림·잠금 화면에도 내 언어 곡 이름 ('Somehow' → '몇 번의 우연')
+        final String t = currentMetadata.getTitle();
+        final String url = currentMetadata.getStreamUrl();
+        org.schabi.newpipe.backtube.BtTitles.want(url, t, this::notifyMetadataUpdateToListeners);
+        final String shown = org.schabi.newpipe.backtube.BtTitles.shown(url, t);
+        return shown == null ? t : shown;
     }
 
     @NonNull
     public String getUploaderName() {
-        return currentMetadata == null
-                ? context.getString(R.string.unknown_content)
-                : currentMetadata.getUploaderName();
+        if (currentMetadata == null) {
+            return context.getString(R.string.unknown_content);
+        }
+        final String a = org.schabi.newpipe.backtube.BtTitles.shownArtist(
+                currentMetadata.getStreamUrl(), currentMetadata.getTitle());
+        return a == null ? currentMetadata.getUploaderName() : a;
     }
 
     @Nullable

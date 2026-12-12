@@ -30,6 +30,24 @@ public class MainSettingsFragment extends BasePreferenceFragment {
             defaultPreferences.edit().putBoolean(getString(R.string.update_app_key), false).apply();
         }
 
+        // 귤튜브: 지금 버전 + 눌러서 업데이트 확인
+        final androidx.preference.Preference ver = findPreference("bt_app_version");
+        if (ver != null) {
+            ver.setSummary("지금 버전 " + org.schabi.newpipe.BuildConfig.VERSION_NAME
+                    + " · 눌러서 업데이트 확인");
+            ver.setOnPreferenceClickListener(p -> {
+                org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.checkNow(requireActivity(),
+                        status -> {
+                            if (status != null && isAdded()) {
+                                ver.setSummary("지금 버전 "
+                                        + org.schabi.newpipe.BuildConfig.VERSION_NAME + " · " + status);
+                            }
+                            return kotlin.Unit.INSTANCE;
+                        });
+                return true;
+            });
+        }
+
         // Hide debug preferences in RELEASE build variant
         if (!DEBUG) {
             getPreferenceScreen().removePreference(

@@ -4,6 +4,13 @@
     android:key="general_preferences"
     android:title="@string/settings">
 
+    <Preference
+        android:key="bt_app_version"
+        android:icon="@drawable/ic_info_outline"
+        android:title="귤튜브 버전"
+        android:summary="눌러서 업데이트 확인"
+        app:iconSpaceReserved="false" />
+
     <PreferenceScreen
         android:fragment="org.schabi.newpipe.settings.VideoAudioSettingsFragment"
         android:summary="화질, 데이터 아끼기, 화면 밀어서 밝기·소리"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="bt_audio_q_entries">
+        <item>자동</item>
+        <item>낮음 (약 50kbps)</item>
+        <item>보통 (약 70~96kbps)</item>
+        <item>높음 (약 128kbps)</item>
+        <item>매우 높음 (가장 좋은 소리)</item>
+    </string-array>
+    <string-array name="bt_audio_q_values" translatable="false">
+        <item>auto</item>
+        <item>low</item>
+        <item>normal</item>
+        <item>high</item>
+        <item>very_high</item>
+    </string-array>
+</resources>

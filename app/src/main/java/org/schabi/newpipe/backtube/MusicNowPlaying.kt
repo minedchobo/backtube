@@ -695,7 +695,7 @@ class MusicNowPlaying private constructor(
         val vid = YtApi.videoIdFromUrl(it.url) ?: return
         val apply = { s: BtTitles.Song ->
             if (s.title != it.title && videoId() == vid) {
-                title.text = BtLyrics.displayTitle(s.title)
+                title.text = s.title
                 s.artist?.let { ar -> artist.text = ar }
             }
         }
@@ -712,12 +712,13 @@ class MusicNowPlaying private constructor(
             val n = q.getItem(q.index + k) ?: break
             val id = YtApi.videoIdFromUrl(n.url) ?: continue
             BtLyrics.prefetch(a, id, n.title, n.uploader, n.duration)
+            BtTitles.want(n.url, n.title, null) // 재생목록에 보일 다음 곡 이름도
         }
     }
 
     /** 목록 줄에 보일 제목 (내 언어 이름을 받아 뒀으면 그것) */
     private fun shownTitle(it: PlayQueueItem): String =
-        BtLyrics.displayTitle(BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.title ?: it.title)
+        BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.title?.takeIf { t -> t != it.title } ?: BtLyrics.displayTitle(it.title)
 
     private fun videoId(): String? = current()?.url?.let { YtApi.videoIdFromUrl(it) }
 

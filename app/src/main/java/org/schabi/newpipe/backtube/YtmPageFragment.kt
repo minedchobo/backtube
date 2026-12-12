@@ -711,7 +711,7 @@ class YtmPageFragment : BaseFragment() {
         @JvmStatic
         fun openMix(fm: FragmentManager, v: org.schabi.newpipe.ytaccount.YtApi.Video) =
             open(fm, MIX_PREFIX + listOf(v.id, v.title, v.channel ?: "", v.thumbnail ?: "").joinToString("	"),
-                BtLyrics.cleanTitle(v.title).take(24) + " 믹스")
+                BtLyrics.cleanTitle(BtTitles.shown("https://www.youtube.com/watch?v=" + v.id, v.title) ?: v.title).take(24) + " 믹스")
 
         /** 내 계정 재생목록: ACCOUNT_PREFIX + 재생목록 id */
         const val ACCOUNT_PREFIX = "BT_PL:"

@@ -66,7 +66,7 @@ data class StreamItem(
     }
 
     override fun bind(viewBinding: ListStreamItemBinding, position: Int) {
-        viewBinding.itemVideoTitleView.text = stream.title
+        org.schabi.newpipe.backtube.BtTitles.bind(viewBinding.itemVideoTitleView, stream.url, stream.title)
         viewBinding.itemUploaderView.text = stream.uploader
 
         if (stream.duration > 0) {

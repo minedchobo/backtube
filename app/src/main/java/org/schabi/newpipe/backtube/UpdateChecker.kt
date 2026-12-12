@@ -66,6 +66,19 @@ object UpdateChecker {
      */
     fun onResume(a: Activity) {
         BtAutoUpdate.foreground = true
+        // 새 버전으로 바뀐 뒤 처음 열었으면: '1.9.8(으)로 업데이트됐어요' (알림을 못 봤어도 알 수 있게)
+        val seen = prefs(a).getInt("seen_code", 0)
+        if (seen != BuildConfig.VERSION_CODE) {
+            prefs(a).edit().putInt("seen_code", BuildConfig.VERSION_CODE).apply()
+            // (이 기능 전 버전에서 올라온 경우엔 기록이 없음 → 처음 깐 때와 마지막으로 바뀐 때가 다르면 업데이트)
+            val updated = seen in 1 until BuildConfig.VERSION_CODE || (seen == 0 && runCatching {
+                a.packageManager.getPackageInfo(a.packageName, 0).let { it.lastUpdateTime - it.firstInstallTime > 60_000 }
+            }.getOrDefault(false))
+            if (updated) {
+                Toast.makeText(a, "귤튜브가 ${BuildConfig.VERSION_NAME}(으)로 업데이트됐어요", Toast.LENGTH_LONG).show()
+                BtAutoUpdate.announce(a)
+            }
+        }
         // 앱에 돌아옴 → 오프라인으로 남아 있으면 바로 다시 확인
         if (BtOffline.offline) BtOffline.probe(force = true)
         if (pending == null) {
@@ -98,6 +111,48 @@ object UpdateChecker {
         val json = JSONObject(text)
         val code = json.getInt("versionCode")
         return Pending(code, json.optString("versionName", code.toString()), json.getString("apk"), json.optString("notes", ""))
+    }
+
+    /** 서버의 최신 버전 이름 (못 읽으면 null) */
+    fun latestStatus(): String? = latest()?.let { status(it) }
+
+    /** '최신 버전이에요' / '새 버전 1.9.9 있음' (버전 번호로 비교 — 이름으로 비교하면 1.9.7 이 '새 버전'으로 보였음) */
+    private fun status(l: Pending) = if (l.code <= BuildConfig.VERSION_CODE) "최신 버전이에요" else "새 버전 ${l.name} 있음"
+
+
+    /** 그 버전의 바뀐 점 (릴리스에 함께 올린 version.json) */
+    fun notesOf(versionName: String): String? {
+        val url = "https://github.com/minedchobo/backtube/releases/download/v$versionName/version.json"
+        return http.newCall(Request.Builder().url(url).build()).execute().use {
+            if (!it.isSuccessful) null else JSONObject(it.body.string()).optString("notes").ifBlank { null }
+        }
+    }
+
+    /**
+     * 설정·정보 화면의 '업데이트 확인': 새 버전이면 업데이트 창, 아니면 '최신 버전이에요'.
+     * [done] (화면 스레드): null = 확인 못 함, 아니면 서버 최신 버전 이름
+     */
+    fun checkNow(a: Activity, done: ((String?) -> Unit)? = null) {
+        Toast.makeText(a, "새 버전이 있는지 확인하는 중…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val l = runCatching { latest() }.getOrNull()
+            a.runOnUiThread {
+                if (a.isFinishing) return@runOnUiThread
+                done?.invoke(l?.let { status(it) })
+                when {
+                    l == null -> Toast.makeText(a, "확인하지 못했어요. 인터넷 연결을 확인해 주세요.", Toast.LENGTH_SHORT).show()
+                    l.code <= BuildConfig.VERSION_CODE ->
+                        Toast.makeText(a, "최신 버전이에요 (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show()
+                    else -> {
+                        prefs(a).edit().putInt("code", l.code).putString("name", l.name)
+                            .putString("apk", l.apk).putString("notes", l.notes).apply()
+                        pending = l
+                        snoozed = false
+                        showDialog(a, l.code, l.name, l.apk, l.notes)
+                    }
+                }
+            }
+        }.start()
     }
 
     /** 지금 받는 중인 업데이트 (받는 중엔 창을 바꾸지 않음) */

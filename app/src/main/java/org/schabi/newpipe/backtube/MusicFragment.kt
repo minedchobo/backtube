@@ -413,8 +413,14 @@ class MusicFragment : BaseFragment() {
         val playingThis = p != null && !p.isStopped && p.isPlaying &&
             (p.playQueue as? org.schabi.newpipe.player.playqueue.MusicPlayQueue)?.key == s.key
         texts.addView(BtUi.text(c, if (playingThis) "듣는 중" else "이어 듣기", 20f, bold = true))
-        texts.addView(BtUi.text(c, s.title, 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
-        texts.addView(BtUi.text(c, "${s.index + 1}번째 곡 · ${s.songs[s.index].title}", 13f, alpha = 0.7f, lines = 1))
+        // 영어로 저장된 곡 이름·믹스 이름도 내 언어로 ('Love Expiry Date 믹스' → '이별기한 믹스')
+        val cur = s.songs[s.index]
+        val curUrl = "https://www.youtube.com/watch?v=" + cur.id
+        texts.addView(BtUi.text(c, BtTitles.text(s.title) ?: s.title, 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
+        texts.addView(BtUi.text(c, "${s.index + 1}번째 곡 · ${BtTitles.shown(curUrl, cur.title)}", 13f, alpha = 0.7f, lines = 1))
+        BtTitles.want(curUrl, cur.title) { if (isAdded && view != null) showResume() }
+        // 믹스 이름의 첫 곡(시작 곡)도
+        s.songs.firstOrNull()?.let { f -> BtTitles.want("https://www.youtube.com/watch?v=" + f.id, f.title) { if (isAdded && view != null) showResume() } }
         card.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
         card.addView(
             ImageView(c).apply {
@@ -981,12 +987,15 @@ class MusicFragment : BaseFragment() {
                 android.widget.FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, dp(8), dp(8)) }
             )
             t.addView(sq, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            t.addView(
-                BtUi.text(c, "${BtLyrics.cleanTitle(v.title).take(18)} 믹스", 15f, bold = true, lines = 1).apply {
-                    setPadding(dp(2), dp(8), dp(2), 0)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                }
-            )
+            // 곡 이름이 영어로 왔어도 내 언어로 ('A Love Cliché 믹스' → '흔해 빠진 사랑 노래 믹스')
+            val vUrl = "https://www.youtube.com/watch?v=" + v.id
+            val mixName = { "${BtLyrics.cleanTitle(BtTitles.shown(vUrl, v.title) ?: v.title).take(18)} 믹스" }
+            val nameView = BtUi.text(c, mixName(), 15f, bold = true, lines = 1).apply {
+                setPadding(dp(2), dp(8), dp(2), 0)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            t.addView(nameView)
+            BtTitles.want(vUrl, v.title) { nameView.text = mixName() }
             t.addView(
                 BtUi.text(c, "${BtLyrics.cleanArtist(v.channel) ?: ""} 외", 13f, alpha = 0.65f, lines = 1).apply {
                     setPadding(dp(2), 0, dp(2), 0)

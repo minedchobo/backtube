@@ -281,6 +281,7 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         val ko = BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.takeIf { s -> s.title != it.title }
         val shownTitle = ko?.title ?: it.title
         val shownArtist = ko?.artist ?: it.uploader
+        if (it.url != shownUrl) BtTitles.want(it.url, it.title, null) // 영어 제목이면 내 언어 이름 받아 오기 (오면 다음 갱신 때 바뀜)
         if (it.url != shownUrl || devKey != shownDev || shownTitle != shownName) {
             shownDev = devKey
             shownUrl = it.url

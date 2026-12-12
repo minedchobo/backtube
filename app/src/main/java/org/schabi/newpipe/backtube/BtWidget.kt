@@ -137,14 +137,16 @@ object BtWidgets {
         val item = p?.playQueue?.item
         if (p != null && item != null) {
             val exo = p.exoPlayer
-            return Now(BtLyrics.displayTitle(item.title).ifBlank { item.title }, BtLyrics.displayArtist(item.title, item.uploader),
+            val ko = BtTitles.songCached(YtApi.videoIdFromUrl(item.url))?.takeIf { it.title != item.title }
+            return Now(ko?.title ?: BtLyrics.displayTitle(item.title).ifBlank { item.title }, ko?.artist ?: BtLyrics.displayArtist(item.title, item.uploader),
                 ImageStrategy.choosePreferredImage(item.thumbnails), YtApi.videoIdFromUrl(item.url), true,
                 p.isPlaying, p.playQueue?.isShuffled == true,
                 exo?.currentPosition ?: 0L, exo?.duration?.takeIf { it > 0 } ?: item.duration * 1000)
         }
         val s = runCatching { MusicResume.load(c) }.getOrNull()
         val song = s?.songs?.getOrNull(s.index)
-        return if (song != null) Now(BtLyrics.displayTitle(song.title).ifBlank { song.title }, BtLyrics.displayArtist(song.title, song.channel), song.thumbnail ?: s.thumb,
+        val ko = song?.let { BtTitles.songCached(it.id) }?.takeIf { it.title != song.title }
+        return if (song != null) Now(ko?.title ?: BtLyrics.displayTitle(song.title).ifBlank { song.title }, ko?.artist ?: BtLyrics.displayArtist(song.title, song.channel), song.thumbnail ?: s.thumb,
             song.id, false, false, false, 0, 0)
         else Now("귤튜브", "눌러서 이어 듣기", null, null, false, false, false, 0, 0)
     }

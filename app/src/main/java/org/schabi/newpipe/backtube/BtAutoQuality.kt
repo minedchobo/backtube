@@ -25,6 +25,7 @@ object BtAutoQuality {
     private var playingAt = 0L
     private var playingPos = 0L
     private var lastDownAt = 0L
+    private var playingUrl: String? = null
 
     private fun height(v: VideoStream): Int = v.height.takeIf { it > 0 }
         ?: Regex("""(\d{3,4})p""").find(v.getResolution())?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -74,9 +75,13 @@ object BtAutoQuality {
         val now = System.currentTimeMillis()
         val exo = p.exoPlayer ?: return
         when (state) {
-            Player.STATE_PLAYING -> { playingAt = now; playingPos = exo.currentPosition }
+            Player.STATE_PLAYING -> { playingAt = now; playingPos = exo.currentPosition; playingUrl = p.playQueue?.item?.url }
             Player.STATE_BUFFERING -> {
                 if (prev != Player.STATE_PLAYING || playingAt == 0L) return
+                // 다음 곡으로 넘기면서 받는 건 끊김이 아님 (노래를 넘길 때마다 '인터넷이 느려서' 가 떴음)
+                if (p.playQueue?.item?.url != playingUrl) return
+                // 음악 목록(노래 듣기)은 화질과 상관없음
+                if (p.playQueue is org.schabi.newpipe.player.playqueue.MusicPlayQueue) return
                 // 넘겨 보기(탐색) 때문에 멈춘 건 빼기: 재생 위치가 흘러간 시간만큼만 움직였을 때만 '끊김'
                 val pos = exo.currentPosition
                 val expect = playingPos + (now - playingAt) * exo.playbackParameters.speed
@@ -98,6 +103,9 @@ object BtAutoQuality {
         if (p.playbackQuality != null) return
         val info = p.currentStreamInfo.orElse(null) ?: return
         val cur = p.selectedVideoStream.orElse(null) ?: return
+        // 잰 속도가 지금 화질에 넉넉하면(720Mbps 와이파이 등) 인터넷 탓이 아님 → 안 낮춤
+        val bw = runCatching { meter(p.context).bitrateEstimate }.getOrDefault(0L)
+        if (bw > need(cur) * 3) { android.util.Log.i("BtAutoQuality", "stall but bw=${bw / 1000}kbps is plenty — keep"); return }
         val h = height(cur)
         val lower = (info.videoStreams + info.videoOnlyStreams).map { height(it) }.filter { it in 1 until h }.maxOrNull() ?: return
         capHeight = lower

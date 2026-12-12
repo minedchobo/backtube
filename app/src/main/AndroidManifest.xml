@@ -163,6 +163,7 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".backtube.ChannelListActivity" android:exported="false" />
+        <activity android:name=".backtube.BtAboutActivity" android:exported="false" android:label="귤튜브 정보" />
         <activity
             android:name=".backtube.YtmLoginActivity"
             android:exported="false"

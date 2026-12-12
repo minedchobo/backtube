@@ -4,6 +4,26 @@
     android:title="@string/settings_category_video_audio_title">
 
     <ListPreference
+        android:defaultValue="auto"
+        android:entries="@array/bt_audio_q_entries"
+        android:entryValues="@array/bt_audio_q_values"
+        android:key="bt_audio_q_wifi"
+        android:title="음질 · 와이파이"
+        app:singleLineTitle="false"
+        app:iconSpaceReserved="false"
+        app:useSimpleSummaryProvider="true" />
+
+    <ListPreference
+        android:defaultValue="auto"
+        android:entries="@array/bt_audio_q_entries"
+        android:entryValues="@array/bt_audio_q_values"
+        android:key="bt_audio_q_mobile"
+        android:title="음질 · 모바일 데이터"
+        app:singleLineTitle="false"
+        app:iconSpaceReserved="false"
+        app:useSimpleSummaryProvider="true" />
+
+    <ListPreference
         android:defaultValue="@string/default_resolution_value"
         android:entries="@array/resolution_list_description"
         android:entryValues="@array/resolution_list_values"

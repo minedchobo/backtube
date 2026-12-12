@@ -703,6 +703,12 @@ public final class NavigationHelper {
     }
 
     public static void openAbout(final Context context) {
+        // 귤튜브 정보 화면 (예전엔 NewPipe 정보가 떴음)
+        org.schabi.newpipe.backtube.BtAboutActivity.open(context);
+    }
+
+    /** NewPipe 원래 정보 화면 (오픈소스 라이선스 목록) */
+    public static void openLicenses(final Context context) {
         ContextKt.navigateTo(context, Destination.About.INSTANCE);
     }
 

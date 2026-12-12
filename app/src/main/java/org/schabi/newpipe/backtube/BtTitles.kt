@@ -26,7 +26,9 @@ object BtTitles {
     fun put(url: String, title: String) { YtApi.videoIdFromUrl(url)?.let { map[it] = title } }
 
     @JvmStatic
-    fun display(url: String?, fallback: String?): String? = YtApi.videoIdFromUrl(url)?.let { map[it] } ?: fallback
+    fun display(url: String?, fallback: String?): String? = YtApi.videoIdFromUrl(url)?.let { id ->
+        songCached(id)?.title?.takeIf { it != fallback } ?: map[id]
+    } ?: fallback
 
     private val http = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
     private val tabParams = mapOf(
@@ -120,6 +122,7 @@ object BtTitles {
         }
         walk(r)
         songs[vid] = java.util.Optional.ofNullable(found)
+        dirty()
         found?.let { android.util.Log.d("BtTitles", "song $vid -> ${it.title} / ${it.artist}") }
         return found
     }
@@ -129,6 +132,114 @@ object BtTitles {
     } ?: o?.optString("simpleText")?.takeIf { it.isNotEmpty() }
 
     /** 라틴 글자뿐인 제목이라 내 언어 이름이 따로 있을 수 있음 */
+    // ---------- 모든 목록에 내 언어 곡 이름 (한 곳에서) ----------
+    // 영상 목록 줄(홈·검색·채널·다음 영상·기록·재생목록·구독 피드)이 그려질 때 [shown] 으로 이름을 정하고,
+    // 아직 모르는 라틴 글자 제목이면 [want] 로 유튜브 뮤직에 물어 오면 그 줄만 다시 씀. 받은 이름은 폰에 저장.
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val lookPool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "bt-title-ytm").apply { isDaemon = true } }
+    private val pending = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    /** 원래 제목 → 내 언어 제목 (믹스 이름 'Love Expiry Date 믹스' 같은 글자에도 쓰려고) */
+    private val byTitle = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private var store: java.io.File? = null
+
+    /** 앱 시작 때: 저장해 둔 이름 읽기 (백그라운드) */
+    @JvmStatic
+    fun init(c: android.content.Context) {
+        val f = java.io.File(c.filesDir, "bt_song_names.tsv")
+        store = f
+        Thread {
+            runCatching {
+                if (!f.isFile) return@runCatching
+                f.forEachLine { line ->
+                    val p = line.split('\t')
+                    if (p.size < 2 || p[0].length != 11) return@forEachLine
+                    val t = p[1]
+                    songs.putIfAbsent(p[0], java.util.Optional.ofNullable(
+                        if (t.isEmpty()) null else Song(t, p.getOrNull(2)?.ifEmpty { null }, p.getOrNull(3)?.ifEmpty { null })
+                    ))
+                    val orig = p.getOrNull(4).orEmpty()
+                    if (orig.isNotEmpty() && t.isNotEmpty() && orig != t) byTitle[orig] = t
+                }
+            }
+        }.start()
+    }
+
+    private val saver = Runnable {
+        val f = store ?: return@Runnable
+        Thread {
+            runCatching {
+                val clean = { x: String? -> x.orEmpty().replace('\t', ' ').replace('\n', ' ') }
+                // 원래 제목 거꾸로 찾기용
+                val rev = byTitle.entries.associate { it.value to it.key }
+                val lines = songs.entries.toList().takeLast(4000).joinToString("\n") { (id, o) ->
+                    val sg = o.orElse(null)
+                    listOf(id, clean(sg?.title), clean(sg?.artist), clean(sg?.artistId), clean(sg?.title?.let { rev[it] })).joinToString("\t")
+                }
+                val tmp = java.io.File(f.path + ".tmp")
+                tmp.writeText(lines)
+                tmp.renameTo(f)
+            }
+        }.start()
+    }
+
+    private fun dirty() { main.removeCallbacks(saver); main.postDelayed(saver, 3000) }
+
+    /** 목록에 보일 제목: 받아 둔 내 언어 이름이 있으면 그것 */
+    @JvmStatic
+    fun shown(url: String?, name: String?): String? {
+        if (name.isNullOrEmpty() || !needed()) return name
+        val id = YtApi.videoIdFromUrl(url) ?: return name
+        songCached(id)?.title?.let { if (it != name) { byTitle.putIfAbsent(name, it); return it } }
+        return map[id] ?: name
+    }
+
+    /** 알림 등에 보일 가수: 내 언어 곡 이름을 받아 둔 곡이면 그 가수 이름 ('Kim Siwon - Topic' → '김시원') */
+    @JvmStatic
+    fun shownArtist(url: String?, name: String?): String? {
+        val sg = songCached(YtApi.videoIdFromUrl(url)) ?: return null
+        return sg.artist?.takeIf { sg.title != name }
+    }
+
+    /** 원래 제목이 들어간 글자(믹스 이름 등)를 내 언어로: 'Love Expiry Date 믹스' → '이별기한 믹스' */
+    @JvmStatic
+    fun text(s: String?): String? {
+        if (s.isNullOrEmpty() || byTitle.isEmpty()) return s
+        byTitle[s]?.let { return it }
+        for (suf in listOf(" 믹스", " 라디오")) if (s.endsWith(suf)) byTitle[s.removeSuffix(suf)]?.let { return it + suf }
+        return s
+    }
+
+    /**
+     * 아직 모르는 라틴 글자 제목이면 유튜브 뮤직에 물어봄(한 곡 0.3초쯤, 4개씩 동시에). 이름이 바뀌면 [onChanged] (화면 스레드).
+     */
+    @JvmStatic
+    fun want(url: String?, name: String?, onChanged: Runnable?) {
+        if (!maybeTranslated(name)) return
+        val id = YtApi.videoIdFromUrl(url) ?: return
+        if (songs.containsKey(id) || !pending.add(id)) return
+        lookPool.execute {
+            try {
+                val sg = runCatching { song(id) }.getOrNull()
+                if (sg != null && sg.title != name) {
+                    byTitle[name!!] = sg.title
+                    dirty()
+                    if (onChanged != null) main.post(onChanged)
+                }
+            } finally { pending.remove(id) }
+        }
+    }
+
+    /** 목록 줄 제목 칸에: 지금 아는 이름을 쓰고, 모르면 물어서 오면(그 줄이 아직 같은 영상이면) 바꿈 */
+    @JvmStatic
+    fun bind(v: android.widget.TextView, url: String?, name: String?) {
+        v.text = shown(url, name)
+        v.setTag(org.schabi.newpipe.R.id.itemVideoTitleView, url)
+        want(url, name) {
+            if (v.getTag(org.schabi.newpipe.R.id.itemVideoTitleView) == url) v.text = shown(url, name)
+        }
+    }
+
     fun maybeTranslated(title: String?) = needed() && !title.isNullOrBlank() && latinOnly(title)
 
     private val vidRx = Regex(""""videoId":"([\w-]{11})"""")

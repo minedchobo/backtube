@@ -108,13 +108,34 @@ object BtAutoUpdate {
     /** 새 버전으로 바뀐 뒤 처음 (MY_PACKAGE_REPLACED) */
     internal fun onReplaced(c: Context) {
         dir(c).listFiles()?.forEach { it.delete() }
-        val sp = prefs(c)
-        if (sp.getInt("code", 0) != BuildConfig.VERSION_CODE) return
-        val notes = sp.getString("notes", "").orEmpty()
-        val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
-            PendingIntent.getActivity(c, 8, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        announce(c)
+    }
+
+    /**
+     * '귤튜브가 1.9.8(으)로 업데이트됐어요' 알림 — 어떻게 깔았든(자동·업데이트 창·직접) 새 버전마다 한 번.
+     * 바뀐 점은 받아 둔 것, 없으면 그 버전의 version.json 을 받아서.
+     */
+    @JvmStatic
+    fun announce(c: Context) {
+        val app = c.applicationContext
+        val sp = app.getSharedPreferences("gyul_updated", Context.MODE_PRIVATE)
+        if (sp.getInt("announced", 0) >= BuildConfig.VERSION_CODE) return
+        sp.edit().putInt("announced", BuildConfig.VERSION_CODE).apply()
+        Thread {
+            val notes = localNotes(app) ?: runCatching { UpdateChecker.notesOf(BuildConfig.VERSION_NAME) }.getOrNull()
+            val open = app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
+                PendingIntent.getActivity(app, 8, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+            notify(app, "귤튜브가 ${BuildConfig.VERSION_NAME}(으)로 업데이트됐어요", notes?.ifBlank { null } ?: "눌러서 새 버전을 써 보세요", open)
+        }.start()
+    }
+
+    private fun localNotes(c: Context): String? {
+        for (name in listOf("gyul_update")) {
+            val p = c.getSharedPreferences(name, Context.MODE_PRIVATE)
+            if (p.getInt("code", 0) == BuildConfig.VERSION_CODE) p.getString("notes", null)?.takeIf { it.isNotBlank() }?.let { return it }
         }
-        notify(c, "귤튜브가 ${BuildConfig.VERSION_NAME}(으)로 바뀌었어요", notes.ifBlank { "새 기능과 고친 점이 적용됐어요" }, open)
+        return null
     }
 
     private fun notify(c: Context, title: String, text: String, tap: PendingIntent?) {

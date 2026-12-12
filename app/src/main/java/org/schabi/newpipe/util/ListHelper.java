@@ -126,8 +126,34 @@ public final class ListHelper {
 
     public static int getDefaultAudioFormat(final Context context,
                                             final List<AudioStream> audioStreams) {
-        return getAudioIndexByHighestRank(audioStreams,
+        final int idx = getAudioIndexByHighestRank(audioStreams,
                 getAudioTrackComparator(context).thenComparing(getAudioFormatComparator(context)));
+        // 귤튜브: 설정의 '음질 · 와이파이/모바일 데이터' — 같은 소리 트랙에서 정한 비트레이트 이하 중 가장 좋은 것
+        final int target = org.schabi.newpipe.backtube.BtAudioQuality.targetKbps(context);
+        if (idx < 0 || target <= 0) {
+            return idx;
+        }
+        final String track = audioStreams.get(idx).getAudioTrackId();
+        int pick = -1;
+        int pickBr = -1;
+        int low = -1;
+        int lowBr = Integer.MAX_VALUE;
+        for (int i = 0; i < audioStreams.size(); i++) {
+            final AudioStream s = audioStreams.get(i);
+            final int br = s.getAverageBitrate();
+            if (br <= 0 || !java.util.Objects.equals(s.getAudioTrackId(), track)) {
+                continue;
+            }
+            if (br <= target && br > pickBr) {
+                pick = i;
+                pickBr = br;
+            }
+            if (br < lowBr) {
+                low = i;
+                lowBr = br;
+            }
+        }
+        return pick >= 0 ? pick : (low >= 0 ? low : idx);
     }
 
     public static int getDefaultAudioTrackGroup(final Context context,

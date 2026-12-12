@@ -37,7 +37,7 @@ object BtMix {
     fun start(a: Context, seedId: String, title: String, artist: String?, thumb: String?, startMs: Long = 0, openScreen: Boolean = true, background: Boolean = false) {
         val app = a.applicationContext
         val key = "mix:$seedId"
-        MusicResume.play(a, key, "${BtLyrics.cleanTitle(title).take(24)} 믹스", thumb,
+        MusicResume.play(a, key, "${BtLyrics.cleanTitle(BtTitles.shown("https://www.youtube.com/watch?v=$seedId", title) ?: title).take(24)} 믹스", thumb,
             listOf(YtApi.Video(seedId, title, artist, thumb)), start = 0, shuffle = false, startMs = startMs, openScreen = openScreen, background = background)
         Thread {
             val list = runCatching { build(app, seedId, title, artist, thumb) }.getOrDefault(emptyList())
