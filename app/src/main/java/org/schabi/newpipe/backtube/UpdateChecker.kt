@@ -87,26 +87,40 @@ object UpdateChecker {
         }
     }
 
+    /** 서버의 가장 최신 버전 (못 읽으면 null) */
+    private fun latest(): Pending? {
+        val text = http.newCall(Request.Builder().url(VERSION_URL + "?t=" + System.currentTimeMillis()).header("Cache-Control", "no-cache").build()).execute().use {
+            if (!it.isSuccessful) return null
+            it.body.string()
+        }
+        val json = JSONObject(text)
+        val code = json.getInt("versionCode")
+        return Pending(code, json.optString("versionName", code.toString()), json.getString("apk"), json.optString("notes", ""))
+    }
+
+    /** 지금 받는 중인 업데이트 (받는 중엔 창을 바꾸지 않음) */
+    @Volatile private var downloading = false
+
     fun checkOnLaunch(activity: Activity) {
         Thread {
             try {
-                val text = http.newCall(Request.Builder().url(VERSION_URL + "?t=" + System.currentTimeMillis()).header("Cache-Control", "no-cache").build()).execute().use {
-                    if (!it.isSuccessful) return@Thread
-                    it.body.string()
-                }
-                val json = JSONObject(text)
-                val code = json.getInt("versionCode")
+                val l = latest() ?: return@Thread
+                val (code, name, apk, notes) = l
                 if (code <= BuildConfig.VERSION_CODE) return@Thread
-                val name = json.optString("versionName", code.toString())
-                val apk = json.getString("apk")
-                val notes = json.optString("notes", "")
                 activity.runOnUiThread {
                     prefs(activity).edit().putInt("code", code).putString("name", name)
                         .putString("apk", apk).putString("notes", notes).apply()
+                    // 앱을 켜자마자 예전에 기억해 둔 버전(건너뛴 옛 업데이트)으로 창이 떠 있었으면 최신 버전으로 바꿈
+                    // (예전엔 그 옛 버전을 깔고 → 다음에 또 업데이트… 하나씩 올라가야 했음)
+                    val stale = dialog?.isShowing == true && pending != null && pending?.code != code && !downloading
                     // 조용한 자동 업데이트가 되는 폰이면 창 없이 뒤에서 받아 두고, 앱을 나가면 알아서 설치
-                    if (BtAutoUpdate.prepare(activity, code, apk) { u, f -> fastDownload(u, f) {} }) return@runOnUiThread
-                    pending = Pending(code, name, apk, notes)
-                    if (!snoozed && !activity.isFinishing && (dialog?.isShowing != true || dialogOwner !== activity)) {
+                    if (BtAutoUpdate.prepare(activity, code, apk) { u, f -> fastDownload(u, f) {} }) {
+                        if (stale) { runCatching { dialog?.dismiss() }; pending = null }
+                        return@runOnUiThread
+                    }
+                    if (downloading) return@runOnUiThread
+                    pending = l
+                    if (!snoozed && !activity.isFinishing && (stale || dialog?.isShowing != true || dialogOwner !== activity)) {
                         showDialog(activity, code, name, apk, notes)
                     }
                 }
@@ -226,12 +240,22 @@ object UpdateChecker {
         val dir = a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: a.filesDir
         // 예전 업데이트 파일만 지운다 (영상 다운로드는 다른 곳에 있어 건드리지 않음)
         dir.listFiles { f -> f.name.startsWith("backtube-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
-        val file = File(dir, "backtube-$code.apk")
+        downloading = true
         // 여러 갈래로 나눠 동시에 받기 (깃허브는 한 줄로 받으면 느림). 안 되면 원래 방식(DownloadManager)으로
         Thread {
-            val ok = runCatching { fastDownload(apk, file) { pct -> a.runOnUiThread { onState("받는 중… $pct%", false) } } }
+            // 누르는 순간 한 번 더 물어 가장 최신 버전을 받음 (창이 옛 버전으로 떠 있었어도 한 번에 최신으로)
+            val newest = runCatching { latest() }.getOrNull()?.takeIf { it.code > code }
+            if (newest != null) {
+                pending = newest
+                prefs(a).edit().putInt("code", newest.code).putString("name", newest.name)
+                    .putString("apk", newest.apk).putString("notes", newest.notes).apply()
+            }
+            val useApk = newest?.apk ?: apk
+            val file = File(dir, "backtube-${newest?.code ?: code}.apk")
+            val ok = runCatching { fastDownload(useApk, file) { pct -> a.runOnUiThread { onState("받는 중… $pct%", false) } } }
                 .onFailure { Log.w(TAG, "fast download failed", it) }.getOrDefault(false)
             a.runOnUiThread {
+                downloading = false
                 if (ok) {
                     onState("업데이트하기", true)
                     runCatching {
@@ -244,7 +268,7 @@ object UpdateChecker {
                     }.onFailure { Toast.makeText(a, "설치 화면을 열지 못했어요", Toast.LENGTH_LONG).show() }
                 } else {
                     file.delete()
-                    slowDownload(a, apk, file, onState)
+                    slowDownload(a, useApk, file, onState)
                 }
             }
         }.start()
