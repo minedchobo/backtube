@@ -47,15 +47,53 @@ class YtmLoginActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 progress.visibility = View.GONE
+                // 고른 계정의 이메일이 채워진 첫 화면이면 '다음'을 대신 눌러 바로 비밀번호(또는 휴대전화 확인)로
+                if (hinted != null && !autoNext && url.contains("/signin/identifier")) {
+                    autoNext = true
+                    view.postDelayed({
+                        view.evaluateJavascript(
+                            "(function(){var b=document.querySelector('#identifierNext button')||document.querySelector('#identifierNext');" +
+                                "if(b)b.click();})()", null
+                        )
+                    }, 500)
+                }
                 if (url.startsWith("https://music.youtube.com")) finishLogin()
             }
         }
-        // 이전 로그인 흔적을 지우고 새로 (다른 계정도 고를 수 있게)
-        CookieManager.getInstance().removeAllCookies {
-            web.loadUrl(
-                "https://accounts.google.com/ServiceLogin?service=youtube&passive=true" +
-                    "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
-            )
+        // 이전 로그인 흔적을 지우고 새로 (다른 계정도 고를 수 있게) → 이 폰의 구글 계정 고르기 창부터
+        CookieManager.getInstance().removeAllCookies { pickAccount() }
+    }
+
+    /**
+     * 이 폰에 로그인된 구글 계정 고르기 → 그 이메일이 채워진 로그인 화면 (이메일을 칠 필요 없음).
+     * 비밀번호는 한 번 쳐야 함: 앱 안 웹 화면은 폰의 구글 로그인을 못 씀
+     * (기기 계정으로 웹 로그인을 대신 받는 길(weblogin·OAuthLogin)은 구글이 구글 앱에만 열어 둠 — 2026-12-12 확인).
+     */
+    private fun pickAccount() {
+        val i = android.accounts.AccountManager.newChooseAccountIntent(
+            null, null, arrayOf("com.google"), null, null, null, null
+        )
+        runCatching { startActivityForResult(i, REQ_PICK) }.onFailure { webLogin(null) }
+    }
+
+    private var hinted: String? = null
+    private var autoNext = false
+
+    private fun webLogin(email: String?) {
+        hinted = email
+        val enc = { v: String -> java.net.URLEncoder.encode(v, "UTF-8") }
+        web.loadUrl(
+            "https://accounts.google.com/ServiceLogin?service=youtube&passive=true&hl=ko&continue=" + enc(CONTINUE) +
+                (email?.let { "&Email=" + enc(it) + "&login_hint=" + enc(it) } ?: "")
+        )
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK) {
+            val name = data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)
+            webLogin(if (resultCode == Activity.RESULT_OK) name else null)
         }
     }
 
@@ -119,6 +157,8 @@ class YtmLoginActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RELOGIN = "relogin"
+        private const val REQ_PICK = 7301
+        private const val CONTINUE = "https://music.youtube.com/"
 
         @JvmStatic
         fun open(a: Activity) = a.startActivity(Intent(a, YtmLoginActivity::class.java))
