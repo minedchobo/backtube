@@ -69,7 +69,7 @@ object BtTitles {
                         ?.optJSONObject("title")?.optString("content")
                     if (id.length == 11 && !t.isNullOrBlank()) out[id] = t
                 }
-                for (k in listOf("videoRenderer", "gridVideoRenderer", "compactVideoRenderer")) {
+                for (k in listOf("videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "playlistVideoRenderer")) {
                     o.optJSONObject(k)?.let { v ->
                         val id = v.optString("videoId")
                         val title = v.optJSONObject("title")
@@ -123,6 +123,24 @@ object BtTitles {
         it.isShortFormContent = o.isShortFormContent
         it.contentAvailability = o.contentAvailability
     }
+
+    /** 영상의 '이어지는 영상' 원래 제목들 (영상 id → 제목). 홈 '기본' 목록용 — 못 받으면 빈 표 */
+    fun relatedTitles(url: String): Map<String, String> = runCatching {
+        if (!needed()) return emptyMap()
+        val id = YtApi.videoIdFromUrl(url) ?: return emptyMap()
+        val r = post("next", JSONObject().put("videoId", id)) ?: return emptyMap()
+        HashMap<String, String>().also { collect(find(r, "secondaryResults") ?: r, it) }
+    }.getOrDefault(emptyMap())
+
+    /** 재생목록 영상들 원래 제목 (홈 '음악' 차트용) */
+    fun playlistTitles(listId: String): Map<String, String> = runCatching {
+        if (!needed()) return emptyMap()
+        val r = post("browse", JSONObject().put("browseId", "VL$listId")) ?: return emptyMap()
+        HashMap<String, String>().also { collect(r, it) }
+    }.getOrDefault(emptyMap())
+
+    /** 제목 표대로 바꾼 목록 (바뀐 게 없으면 그대로) */
+    fun rename(items: List<InfoItem>, titles: Map<String, String>): List<InfoItem> = apply(items, titles) ?: items
 
     /** 채널 탭(동영상·쇼츠·실시간) 첫 화면 */
     @JvmStatic

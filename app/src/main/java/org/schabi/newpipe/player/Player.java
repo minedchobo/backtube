@@ -79,7 +79,6 @@ import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.text.CueGroup;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
-import com.google.android.exoplayer2.upstream.DefaultBandwidthMeter;
 import com.google.android.exoplayer2.video.VideoSize;
 
 import org.schabi.newpipe.MainActivity;
@@ -297,8 +296,9 @@ public final class Player implements PlaybackListener, Listener {
         setupBroadcastReceiver();
 
         trackSelector = new DefaultTrackSelector(context, PlayerHelper.getQualitySelector());
+        // 귤튜브: 속도 재기를 영상끼리 이어서 (자동 화질이 다음 영상부터 바로 맞는 화질을 고르게)
         final PlayerDataSource dataSource = new PlayerDataSource(context,
-                new DefaultBandwidthMeter.Builder(context).build());
+                org.schabi.newpipe.backtube.BtAutoQuality.meter(context));
         loadController = new LoadController();
 
         renderFactory = prefs.getBoolean(
@@ -329,9 +329,11 @@ public final class Player implements PlaybackListener, Listener {
         return new VideoPlaybackResolver.QualityResolver() {
             @Override
             public int getDefaultResolutionIndex(final List<VideoStream> sortedVideos) {
-                return videoPlayerSelected()
+                // 귤튜브: 인터넷 속도로 감당 못 하는 화질이면 낮춤 (자동 화질)
+                return org.schabi.newpipe.backtube.BtAutoQuality.pick(context, sortedVideos,
+                        videoPlayerSelected()
                         ? ListHelper.getDefaultResolutionIndex(context, sortedVideos)
-                        : ListHelper.getPopupDefaultResolutionIndex(context, sortedVideos);
+                        : ListHelper.getPopupDefaultResolutionIndex(context, sortedVideos));
             }
 
             @Override
@@ -1184,6 +1186,7 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "changeState() called with: state = [" + state + "]");
         }
+        org.schabi.newpipe.backtube.BtAutoQuality.onState(this, currentState, state);
         currentState = state;
         switch (state) {
             case STATE_BLOCKED:
@@ -2539,6 +2542,11 @@ public final class Player implements PlaybackListener, Listener {
             }
             return false;
         }
+    }
+
+    @Nullable
+    public String getPlaybackQuality() {
+        return videoResolver.getPlaybackQuality();
     }
 
     public void setPlaybackQuality(@Nullable final String quality) {

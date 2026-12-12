@@ -1422,7 +1422,7 @@ class MusicNowPlaying private constructor(
                 if (out == null && manual) Toast.makeText(a, "가사가 이미 ${trName(lang)}예요", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 paintTrChip()
-                Toast.makeText(a, "번역하지 못했어요. 인터넷을 확인해 주세요 (처음 한 번은 번역 모델을 받아요)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(a, "번역하지 못했어요. 인터넷을 확인해 주세요", Toast.LENGTH_SHORT).show()
             }
         }
     }

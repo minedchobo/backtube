@@ -206,11 +206,13 @@ object BtWidgets {
         v.setTextViewText(R.id.bt_w_dur, if (n.dur > 0) time(n.dur) else "")
     }
 
-    /** 재생 중 진행 막대만 1초마다 (화면이 켜져 있을 때만 — 배터리) */
+    /** 재생 중 진행 막대만 1초마다 (화면이 켜져 있고 귤튜브 밖일 때만 — 배터리) */
     fun onProgress(c: Context) {
         val t = System.currentTimeMillis()
         if (t - lastProgressAt < 1000) return
         lastProgressAt = t
+        // 귤튜브 화면을 보고 있는 동안엔 위젯이 안 보이니 건너뜀 (나갈 때 한 번 맞춰 줌 — UpdateChecker.onAppHidden)
+        if (BtAutoUpdate.foreground) return
         val app = c.applicationContext
         val big = kinds[0]
         val ids = ids(app, big)

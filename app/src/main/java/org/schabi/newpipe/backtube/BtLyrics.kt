@@ -122,7 +122,7 @@ object BtLyrics {
                 val from = BtLyricsSync.langOf(text)?.let { if (it == "latin") "en" else it }
                 val to = s2.lang.substringBefore('-')
                 if (from != null && from != to && !BtLyricsSync.usable(s2, text) &&
-                    com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(to) != null
+                    to.length in 2..3
                 ) {
                     BtTranslate.translateLinesBlocking(l.lines.map { it.text }, from, to)?.let { tr ->
                         runCatching { BtLyricsSync.crossFit(l, tr, s2) }.getOrNull()?.let { r = it }

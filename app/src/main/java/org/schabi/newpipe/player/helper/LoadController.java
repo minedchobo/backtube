@@ -9,13 +9,13 @@ public class LoadController extends DefaultLoadControl {
 
     /**
      * 귤튜브: 처음 재생까지 2.5초치를 모으고 시작하던 것(기본값) → 0.8초치만 모이면 바로 시작,
-     * 끊겼다 다시 시작할 땐 2초치 (영상이 '로딩'으로 멈춰 있는 느낌을 줄임). 뒤로 쌓는 양은 그대로.
+     * 끊겼다 다시 시작할 땐 3초치 (느린 인터넷에서 0.5초마다 멈칫하지 않게) (영상이 '로딩'으로 멈춰 있는 느낌을 줄임). 뒤로 쌓는 양은 그대로.
      */
     public LoadController() {
         super(new com.google.android.exoplayer2.upstream.DefaultAllocator(true,
                         com.google.android.exoplayer2.C.DEFAULT_BUFFER_SEGMENT_SIZE),
                 DEFAULT_MIN_BUFFER_MS, DEFAULT_MAX_BUFFER_MS,
-                800, 2000,
+                800, 3000,
                 DEFAULT_TARGET_BUFFER_BYTES, DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
                 DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME);
     }

@@ -112,12 +112,12 @@ object BtOffline {
         val ctx = c.applicationContext
         app = ctx
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
-        fun has(n: Network?) = n != null && cm.getNetworkCapabilities(n)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        offline = !has(cm.activeNetwork)
-        if (!offline) probe(force = true)
-        // 망이 바뀌는 순간(와이파이 → 데이터)에 잠깐 깜빡이지 않게 0.8초 뒤 실제 상태로 판단
-        // (activeNetwork 는 이 앱이 인터넷을 막힌 경우에도 null)
-        val check = Runnable { if (!has(cm.activeNetwork)) set(true) else probe(force = true) }
+        // 켜질 때는 '연결됨'으로 보고 실제로 닿는지만 확인 (백그라운드로 켜졌을 땐 activeNetwork 가 잠깐 null 이라
+        // 그걸 믿으면 와이파이가 멀쩡한데 오프라인 모드로 굳어 버림)
+        probe(force = true)
+        // 망이 바뀌는 순간(와이파이 → 데이터)에 잠깐 깜빡이지 않게 0.8초 뒤 실제로 닿는지 확인
+        // (신호 세기만 바뀌어도 불리므로, 망이 사라졌거나 오프라인일 때만 바로 · 그 외엔 20초에 한 번)
+        val check = Runnable { probe(force = offline || cm.activeNetwork == null) }
         fun later() { main.removeCallbacks(check); main.postDelayed(check, 800) }
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -127,13 +127,7 @@ object BtOffline {
                 override fun onBlockedStatusChanged(network: Network, blocked: Boolean) = later()
             })
         }
-        // 화면이 떠 있는 동안 45초마다 확인 (와이파이는 붙어 있는데 인터넷만 안 되는 때)
-        main.postDelayed(object : Runnable {
-            override fun run() {
-                if (frames.any { it.isShown }) probe()
-                main.postDelayed(this, 45_000)
-            }
-        }, 45_000)
+        // (따로 주기적으로 확인하지 않음 — 받기 실패(netError)·재생 끊김 때만 확인해서 배터리·데이터 아낌)
         // 켜질 때 한 번: 취침 영상 채우기 등
         main.postDelayed({ autoSync(ctx) }, 20_000)
     }
@@ -141,10 +135,16 @@ object BtOffline {
     // 와이파이는 붙어 있는데 인터넷이 안 되는 때(공유기 고장·로그인 필요한 와이파이·앱만 막힘)도 있어서
     // 유튜브에 직접 닿는지 확인. 오프라인인 동안엔 15초마다 다시 확인 → 돌아오면 원래 화면
     private val probeHttp = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
     @Volatile private var probing = false
     @Volatile private var lastProbe = 0L
     private val reprobe = Runnable { probe(force = true) }
+    private fun shown() = frames.any { it.isShown }
+
+    private fun reach(url: String) = runCatching {
+        probeHttp.newCall(Request.Builder().url(url).header("User-Agent", DownloaderImpl.USER_AGENT).build())
+            .execute().use { it.code in 200..399 }
+    }.onFailure { android.util.Log.i("BtOffline", "probe $url: ${it.javaClass.simpleName}") }.getOrDefault(false)
 
     /** 인터넷이 실제로 되는지 확인 (백그라운드). force 가 아니면 20초 안에 다시 하지 않음 */
     @JvmStatic
@@ -154,15 +154,21 @@ object BtOffline {
         probing = true
         lastProbe = now
         Thread({
-            val ok = runCatching {
-                probeHttp.newCall(Request.Builder().url("https://www.youtube.com/generate_204")
-                    .header("User-Agent", DownloaderImpl.USER_AGENT).build()).execute().use { it.code in 200..399 }
-            }.onFailure { android.util.Log.i("BtOffline", "probe: ${it.javaClass.simpleName}") }.getOrDefault(false)
+            // 한 번 늦었다고 오프라인으로 바꾸지 않음: 유튜브 → 구글 연결 확인 → 2초 뒤 유튜브 다시, 셋 다 안 될 때만
+            // (망이 아예 없으면 셋 다 바로 실패해서 2초 남짓이면 판단)
+            val ok = reach(YT_204) || reach(GOOGLE_204) || run { Thread.sleep(2000); reach(YT_204) }
             probing = false
             set(!ok)
             main.removeCallbacks(reprobe)
-            if (!ok) main.postDelayed(reprobe, 15_000)
+            // 오프라인인 동안 화면이 떠 있으면 10초마다 다시 (안 보이면 쉬었다가 화면이 다시 뜰 때 확인)
+            if (!ok && shown()) main.postDelayed(reprobe, 10_000)
         }, "bt-offline-probe").start()
+    }
+
+    /** 앱 어디서든 서버 응답을 받았으면 인터넷은 되는 것 → 오프라인 모드를 바로 풂 (DownloaderImpl) */
+    @JvmStatic
+    fun sawResponse() {
+        if (offline) set(false)
     }
 
     private var retryN = 0
@@ -683,6 +689,8 @@ object BtOffline {
     }
 
     const val KEY_AUTO = "bt_offline_auto"
+    private const val YT_204 = "https://www.youtube.com/generate_204"
+    private const val GOOGLE_204 = "https://connectivitycheck.gstatic.com/generate_204"
     fun enabled(c: Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(c).getBoolean(KEY_AUTO, true)
 
     // ───────────── 화면: 오프라인일 때 음악·홈 탭 위에 덮는 목록 ─────────────
@@ -701,9 +709,11 @@ object BtOffline {
             }
         }
         frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) { listeners.add(refresh); frames.add(frame); refresh(); probe() }
+            override fun onViewAttachedToWindow(v: View) { listeners.add(refresh); frames.add(frame); refresh(); probe(force = offline) }
             override fun onViewDetachedFromWindow(v: View) { listeners.remove(refresh); frames.remove(frame) }
         })
+        // 다른 앱에 갔다가 돌아왔을 때 오프라인으로 남아 있으면 바로 다시 확인
+        frame.viewTreeObserver.addOnWindowFocusChangeListener { has -> if (has && offline) probe(force = true) }
         return frame
     }
 

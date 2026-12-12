@@ -47,6 +47,12 @@ public final class DownloaderImpl extends Downloader {
                 .readTimeout(30, TimeUnit.SECONDS)
 //                .cache(new Cache(new File(context.getExternalCacheDir(), "okhttp"),
 //                        16 * 1024 * 1024))
+                // 귤튜브: 서버가 답했으면 인터넷은 됨 → 잘못 켜진 오프라인 모드를 바로 풂
+                .addNetworkInterceptor(chain -> {
+                    final okhttp3.Response r = chain.proceed(chain.request());
+                    org.schabi.newpipe.backtube.BtOffline.sawResponse();
+                    return r;
+                })
                 .addInterceptor(new CompressionInterceptor(
                         Brotli.INSTANCE,
                         Gzip.INSTANCE))

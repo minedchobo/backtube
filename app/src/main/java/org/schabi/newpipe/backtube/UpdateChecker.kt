@@ -275,12 +275,18 @@ object UpdateChecker {
         return true
     }
 
+    // HTTP/1.1 고정: HTTP/2 면 갈래들이 연결 하나에 같이 실려서 나눠 받아도 빨라지지 않음
     private val dl = OkHttpClient.Builder()
+        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** 4갈래 동시 받기. 성공하면 true */
+    /**
+     * 여러 갈래 동시 받기. 성공하면 true.
+     * 파일을 2MB 조각으로 나눠 6갈래가 차례로 가져감 — 한 갈래가 느려도 나머지가 남은 조각을 받아서
+     * (예전처럼 4등분이면 가장 느린 한 줄을 끝까지 기다려야 했음) 끝까지 고르게 빠름.
+     */
     internal fun fastDownload(url: String, out: File, onPct: (Int) -> Unit): Boolean {
         // 크기와 실제 주소(깃허브 → 저장소 서버로 넘어감) 알아내기
         val (total, real) = dl.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").build()).execute().use { r ->
@@ -289,44 +295,47 @@ object UpdateChecker {
             t to r.request.url.toString()
         }
         if (total < 1_000_000) return false
-        val parts = 4
-        val size = (total + parts - 1) / parts
+        val chunk = 2L * 1024 * 1024
+        val next = java.util.concurrent.atomic.AtomicLong(0)
         val got = java.util.concurrent.atomic.AtomicLong(0)
         java.io.RandomAccessFile(out, "rw").use { it.setLength(total) }
-        val errors = java.util.concurrent.atomic.AtomicInteger(0)
-        var lastPct = -1
-        val threads = (0 until parts).map { i ->
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lastPct = java.util.concurrent.atomic.AtomicInteger(-1)
+        val threads = (0 until 6).map { i ->
             Thread {
-                val from = i * size
-                val to = minOf(total, from + size) - 1
-                var pos = from
-                var tries = 0
-                while (pos <= to && errors.get() == 0) {
-                    try {
-                        dl.newCall(Request.Builder().url(real).header("Range", "bytes=$pos-$to").build()).execute().use { r ->
-                            if (r.code != 206) throw java.io.IOException("HTTP ${r.code}")
-                            java.io.RandomAccessFile(out, "rw").use { raf ->
-                                raf.seek(pos)
-                                val buf = ByteArray(64 * 1024)
-                                val ins = r.body.byteStream()
-                                while (true) {
-                                    val n = ins.read(buf)
-                                    if (n < 0) break
-                                    raf.write(buf, 0, n)
-                                    pos += n
-                                    val pct = (got.addAndGet(n.toLong()) * 100 / total).toInt()
-                                    if (pct != lastPct) { lastPct = pct; onPct(pct) }
+                java.io.RandomAccessFile(out, "rw").use { raf ->
+                    val buf = ByteArray(64 * 1024)
+                    while (!failed.get()) {
+                        val from = next.getAndAdd(chunk)
+                        if (from >= total) break
+                        val to = minOf(total, from + chunk) - 1
+                        var pos = from
+                        var tries = 0
+                        while (pos <= to && !failed.get()) {
+                            try {
+                                dl.newCall(Request.Builder().url(real).header("Range", "bytes=$pos-$to").build()).execute().use { r ->
+                                    if (r.code != 206) throw java.io.IOException("HTTP ${r.code}")
+                                    raf.seek(pos)
+                                    val ins = r.body.byteStream()
+                                    while (pos <= to) {
+                                        val n = ins.read(buf, 0, minOf(buf.size.toLong(), to - pos + 1).toInt())
+                                        if (n < 0) break
+                                        raf.write(buf, 0, n)
+                                        pos += n
+                                        val pct = (got.addAndGet(n.toLong()) * 100 / total).toInt()
+                                        if (lastPct.getAndSet(pct) != pct) onPct(pct)
+                                    }
                                 }
+                            } catch (e: Exception) {
+                                if (++tries >= 4) { failed.set(true); Log.w(TAG, "part $i", e) }
                             }
                         }
-                    } catch (e: Exception) {
-                        if (++tries >= 3) { errors.incrementAndGet(); Log.w(TAG, "part $i", e) }
                     }
                 }
             }.apply { start() }
         }
         threads.forEach { it.join() }
-        return errors.get() == 0 && got.get() == total && out.length() == total
+        return !failed.get() && got.get() == total && out.length() == total
     }
 
     /** 예전 방식: DownloadManager 한 줄 받기 */

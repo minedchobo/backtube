@@ -1,25 +1,23 @@
 package org.schabi.newpipe.backtube
 
+import android.os.Handler
+import android.os.Looper
 import android.widget.TextView
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.languageid.LanguageIdentification
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
+import java.util.concurrent.Executors
 
 /**
- * 귤튜브: 댓글 번역 (폰 안에서 — Google ML Kit, 무료·오프라인).
+ * 귤튜브: 댓글·가사 번역 (구글 웹 번역).
  * 한국어가 아닌 댓글 아래에 '번역하기' → 누르면 한국어로, 다시 누르면 원문.
- * 처음 쓰는 언어는 번역 모델(약 30MB)을 한 번 받음.
+ * 예전엔 폰 안 번역(ML Kit)이었는데 앱이 16MB 커지고 언어마다 모델(약 30MB)을 받아야 하고
+ * 가끔 꺼져서(두 곳에서 동시에 모델을 읽으면) 웹 번역으로 바꿈 (2026-12-12) — 번역 품질도 더 좋음.
  */
 object BtTranslate {
-    private val translators = HashMap<String, Translator>()
     /** 원문 → 번역 */
-    private val done = HashMap<String, String>()
+    private val done = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** 지금 번역문을 보여 주는 원문들 (목록이 다시 그려져도 유지) */
     private val showing = HashSet<String>()
-    private val identifier by lazy { LanguageIdentification.getClient() }
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = Executors.newFixedThreadPool(2) { r -> Thread(r, "bt-translate").apply { isDaemon = true } }
 
     /** 번역 버튼을 보여 줄 만한 글인지: 글자가 있고 한글이 거의 없음 */
     @JvmStatic
@@ -57,107 +55,67 @@ object BtTranslate {
             }
             done[original]?.let { t -> showing.add(original); show(t); button.text = "원문 보기"; return@setOnClickListener }
             button.text = "번역 중…"
-            // 이 앱은 ML Kit 가 저절로 준비되지 않아서 직접 준비 (안 하면 꺼짐)
-            runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(button.context.applicationContext) }
-            try { translate(original, onModel = { if (button.tag == original) button.text = "번역 모델 받는 중… (처음 한 번)" }) { r ->
-                if (button.tag != original) return@translate
-                r.onSuccess { t ->
-                    done[original] = t; showing.add(original)
-                    show(t); button.text = "원문 보기"
-                }.onFailure {
-                    button.text = "번역하지 못했어요 · 다시"
+            pool.execute {
+                val t = web(original, "auto", "ko")?.first
+                main.post {
+                    if (button.tag != original) return@post
+                    if (t != null) {
+                        done[original] = t; showing.add(original)
+                        show(t); button.text = "원문 보기"
+                    } else {
+                        button.text = "번역하지 못했어요 · 다시"
+                    }
                 }
-            } } catch (e: Throwable) {
-                button.text = "번역하지 못했어요 · 다시"
             }
         }
-    }
-
-    private fun translate(text: String, onModel: () -> Unit, cb: (Result<String>) -> Unit) {
-        identifier.identifyLanguage(text)
-            .addOnSuccessListener { tag ->
-                val src = TranslateLanguage.fromLanguageTag(if (tag == "und") "en" else tag) ?: TranslateLanguage.ENGLISH
-                if (src == TranslateLanguage.KOREAN) { cb(Result.success(text)); return@addOnSuccessListener }
-                val tr = translators.getOrPut(src) {
-                    Translation.getClient(TranslatorOptions.Builder()
-                        .setSourceLanguage(src).setTargetLanguage(TranslateLanguage.KOREAN).build())
-                }
-                onModel()
-                tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
-                    .addOnSuccessListener {
-                        tr.translate(text)
-                            .addOnSuccessListener { cb(Result.success(it)) }
-                            .addOnFailureListener { cb(Result.failure(it)) }
-                    }
-                    .addOnFailureListener { cb(Result.failure(it)) }
-            }
-            .addOnFailureListener { cb(Result.failure(it)) }
     }
 
     /** 가사 줄 번역 결과 (원문 줄 → 번역) — 같은 곡을 다시 열어도 바로 */
-    private val lineDone = HashMap<String, String>()
+    private val lineDone = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
-     * 가사 여러 줄을 [to] 언어로 (폰 안에서). 원문이 이미 그 언어면 null.
-     * 처음 쓰는 언어 조합이면 [onModel] 을 부르고 모델(약 30MB)을 한 번 받음. 결과는 화면 스레드에서.
+     * 가사 여러 줄을 [to] 언어로. 원문이 이미 그 언어면 null. 결과는 화면 스레드에서.
+     * ([onModel] 은 예전 폰 안 번역의 '모델 받는 중' 표시용 — 지금은 부르지 않음)
      */
     @JvmStatic
+    @Suppress("UNUSED_PARAMETER")
     fun translateLines(c: android.content.Context, lines: List<String>, to: String, onModel: () -> Unit, cb: (Result<List<String>?>) -> Unit) {
-        runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(c.applicationContext) }
-        val sample = lines.filter { it.isNotBlank() && it != "♪" }.joinToString(" / ").take(800)
-        if (sample.isBlank()) { cb(Result.success(null)); return }
-        try {
-            identifier.identifyLanguage(sample)
-                .addOnSuccessListener { tag ->
-                    val src = TranslateLanguage.fromLanguageTag(if (tag == "und") "en" else tag) ?: TranslateLanguage.ENGLISH
-                    if (src == to) { cb(Result.success(null)); return@addOnSuccessListener }
-                    val tr = translators.getOrPut("$src>$to") {
-                        Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(to).build())
-                    }
-                    onModel()
-                    tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
-                        .addOnSuccessListener {
-                            val out = Array(lines.size) { "" }
-                            var left = lines.size
-                            val finish = { if (--left == 0) cb(Result.success(out.toList())) }
-                            if (left == 0) { cb(Result.success(emptyList())); return@addOnSuccessListener }
-                            lines.forEachIndexed { i, s ->
-                                val key = "$to|$s"
-                                val known = lineDone[key]
-                                when {
-                                    s.isBlank() || s == "♪" || alreadyIn(s, to) -> finish()
-                                    known != null -> { out[i] = known; finish() }
-                                    else -> tr.translate(s)
-                                        .addOnSuccessListener { t0 ->
-                                            val t = if (t0.trim().equals(s.trim(), true)) "" else t0
-                                            out[i] = t; lineDone[key] = t; finish()
-                                        }
-                                        .addOnFailureListener { finish() }
-                                }
-                            }
-                        }
-                        .addOnFailureListener { cb(Result.failure(it)) }
+        val sample = lines.filter { it.isNotBlank() && it != "♪" }
+        if (sample.isEmpty()) { cb(Result.success(null)); return }
+        pool.execute {
+            val r = runCatching {
+                val out = Array(lines.size) { "" }
+                val need = lines.indices.filter { i ->
+                    val s = lines[i]
+                    if (s.isBlank() || s == "♪" || alreadyIn(s, to)) false
+                    else lineDone["$to|$s"]?.let { out[i] = it; false } ?: true
                 }
-                .addOnFailureListener { cb(Result.failure(it)) }
-        } catch (e: Throwable) {
-            cb(Result.failure(e))
+                if (need.isEmpty()) {
+                    if (out.all { it.isEmpty() }) null else out.toList()
+                } else {
+                    val got = translateChunks(need.map { lines[it] }, "auto", to)
+                        ?: throw java.io.IOException("translate failed")
+                    // 원문이 이미 그 말이면 (한국 노래를 한국어로) 번역 없음
+                    if (got.src?.substringBefore('-') == to.substringBefore('-') && out.all { it.isEmpty() }) {
+                        null
+                    } else {
+                        need.forEachIndexed { k, i ->
+                            val s = lines[i]
+                            val t0 = got.lines[k]
+                            val t = if (t0.trim().equals(s.trim(), true)) "" else t0
+                            out[i] = t; lineDone["$to|$s"] = t
+                        }
+                        out.toList()
+                    }
+                }
+            }
+            main.post { cb(r) }
         }
     }
 
-    private val webHttp by lazy {
-        okhttp3.OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
-    }
-
-    /**
-     * 가사 줄을 [from] → [to] 로 한 번에 (지금 스레드에서 기다림 — 화면 스레드에서 부르지 말 것). 못 하면 null.
-     * 커버 가사 시간 맞추기용 — 폰 안 번역(ML Kit)은 화면의 가사 번역과 같은 모델을 동시에 읽다 앱이 꺼지는 일이 있어서 웹 번역을 씀.
-     */
-    fun translateLinesBlocking(lines: List<String>, from: String, to: String): List<String>? = runCatching {
-        val idx = lines.indices.filter { lines[it].isNotBlank() && lines[it] != "♪" }
-        if (idx.isEmpty()) return null
-        val q = idx.joinToString("\n") { lines[it].replace('\n', ' ') }
-        val body = okhttp3.FormBody.Builder().add("q", q).build()
+    /** 글 하나 번역 → (번역, 알아낸 원래 말). 못 하면 null. 지금 스레드에서 기다림 */
+    private fun web(text: String, from: String, to: String): Pair<String, String?>? = runCatching {
+        val body = okhttp3.FormBody.Builder().add("q", text).build()
         val req = okhttp3.Request.Builder()
             .url("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=$from&tl=$to")
             .post(body).build()
@@ -166,12 +124,66 @@ object BtTranslate {
         val segs = arr.getJSONArray(0)
         val sb = StringBuilder()
         for (i in 0 until segs.length()) segs.optJSONArray(i)?.optString(0)?.takeIf { it != "null" }?.let { sb.append(it) }
-        val got = sb.toString().split('\n')
-        if (got.size != idx.size) return null
-        val out = Array(lines.size) { "" }
-        idx.forEachIndexed { k, i -> out[i] = got[k] }
-        out.toList()
+        sb.toString() to arr.optString(2).takeIf { it.isNotBlank() && it != "null" }
     }.onFailure { android.util.Log.w("BtTranslate", "web", it) }.getOrNull()
+
+    private val webHttp by lazy {
+        okhttp3.OkHttpClient.Builder().connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    class Lines(val lines: List<String>, val src: String?)
+
+    /**
+     * 가사 줄을 [from] → [to] 로 한 번에 (지금 스레드에서 기다림 — 화면 스레드에서 부르지 말 것). 못 하면 null.
+     * 줄이 많으면 3000자씩 나눠 보냄. 줄 수가 어긋나면 그 묶음만 한 줄씩 다시.
+     */
+    fun translateLinesBlocking(lines: List<String>, from: String, to: String): List<String>? {
+        val idx = lines.indices.filter { lines[it].isNotBlank() && lines[it] != "♪" }
+        if (idx.isEmpty()) return null
+        val got = translateChunks(idx.map { lines[it] }, from, to) ?: return null
+        val out = Array(lines.size) { "" }
+        idx.forEachIndexed { k, i -> out[i] = got.lines[k] }
+        return out.toList()
+    }
+
+    private fun translateChunks(lines: List<String>, from: String, to: String): Lines? {
+        val out = ArrayList<String>(lines.size)
+        var src: String? = null
+        var i = 0
+        while (i < lines.size) {
+            var j = i
+            var len = 0
+            while (j < lines.size && (j == i || len + lines[j].length < 3000)) { len += lines[j].length + 1; j++ }
+            val chunk = lines.subList(i, j).map { it.replace('\n', ' ') }
+            val r = web(chunk.joinToString("\n"), from, to) ?: return null
+            if (src == null) src = r.second
+            val parts = r.first.split('\n')
+            if (parts.size == chunk.size) {
+                out.addAll(parts)
+            } else {
+                for (s in chunk) out.add(web(s, from, to)?.first ?: return null)
+            }
+            i = j
+        }
+        return Lines(out, src)
+    }
+
+    /** 예전 폰 안 번역(ML Kit)이 받아 둔 모델 파일 지우기 (한 번만, 언어마다 약 30MB) */
+    @JvmStatic
+    fun cleanupOldModels(c: android.content.Context) {
+        val p = c.getSharedPreferences("bt_translate", android.content.Context.MODE_PRIVATE)
+        if (p.getBoolean("mlkit_cleaned", false)) return
+        Thread({
+            runCatching {
+                listOfNotNull(c.noBackupFilesDir, c.filesDir, c.cacheDir, c.filesDir.parentFile?.let { java.io.File(it, "databases") })
+                    .flatMap { d -> d.listFiles()?.toList().orEmpty() }
+                    .filter { it.name.contains("mlkit", true) || it.name.startsWith("com.google.mlkit") }
+                    .forEach { it.deleteRecursively() }
+            }
+            p.edit().putBoolean("mlkit_cleaned", true).apply()
+        }, "bt-tr-clean").apply { priority = Thread.MIN_PRIORITY }.start()
+    }
 
     /** 이미 그 언어(로 읽히는) 줄은 번역하지 않는다 — 한국 노래 속 영어 줄을 영어로 '번역'하면 이상해진다. */
     @JvmStatic
@@ -188,9 +200,9 @@ object BtTranslate {
             }
         }
         return when (to) {
-            TranslateLanguage.ENGLISH -> latin > 0 && hangul + kana + han + other == 0
-            TranslateLanguage.KOREAN -> hangul > 0 && kana + han + other == 0
-            TranslateLanguage.JAPANESE -> kana > 0
+            "en" -> latin > 0 && hangul + kana + han + other == 0
+            "ko" -> hangul > 0 && kana + han + other == 0
+            "ja" -> kana > 0
             else -> false
         }
     }

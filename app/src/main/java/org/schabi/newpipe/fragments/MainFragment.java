@@ -424,8 +424,9 @@ public class MainFragment extends BaseFragment
 
         tabLayout.setLayoutParams(tabParams);
         viewPager.setLayoutParams(pagerParams);
-        // 귤튜브: 아래 탭이면 밀어서 탭 넘기기 끔 (눌러서만)
-        binding.pager.setSwipeEnabled(!bottom && !wideTopTabs());
+        // 귤튜브: 아래 탭(폰)이면 밀어서 탭 넘기기 끔 (눌러서만). 태블릿(위 탭)은 옆으로 밀어 탭 넘기기
+        // (옆으로 넘기는 줄은 그 줄이 끝까지 넘어간 뒤에만 탭이 넘어감 — ViewPager 가 안쪽 줄을 먼저 밀어 줌)
+        binding.pager.setSwipeEnabled(!bottom);
         // 태블릿 가로만 아이콘 옆에 글자 (폰은 칸이 좁아 글자가 '…' 로 잘렸음 → 아이콘 아래 글자)
         tabLayout.setInlineLabel(!bottom && wideTopTabs());
 

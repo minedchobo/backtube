@@ -51,8 +51,8 @@ configure<ApplicationExtension> {
         }
 
         // 귤튜브 자체 버전 (업데이트할 때마다 올린다)
-        versionCode = 2083
-        versionName = "1.9.3"
+        versionCode = 2084
+        versionName = "1.9.4"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -289,9 +289,6 @@ dependencies {
     // HTTP client
     implementation(libs.squareup.okhttp)
     implementation("com.google.android.gms:play-services-auth:21.3.0") // 귤튜브: 구글 계정 연동
-    // 귤튜브: 댓글 번역 (폰 안에서, 무료) — 언어 알아내기 + 번역
-    implementation("com.google.mlkit:language-id:17.0.6")
-    implementation("com.google.mlkit:translate:17.0.3")
     implementation(libs.squareup.okhttp.brotli)
 
     // Media player

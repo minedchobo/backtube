@@ -276,12 +276,6 @@ class BtFeedFragment : Fragment() {
 
         private val yt get() = NewPipe.getService(0)
 
-        /** 폰 언어 (영어면 null = 원래대로) */
-        fun phoneLang(): org.schabi.newpipe.extractor.localization.Localization? {
-            val l = java.util.Locale.getDefault().language
-            return if (l.isNullOrEmpty() || l == "en") null else org.schabi.newpipe.extractor.localization.Localization(l)
-        }
-
         /** 여러 목록을 한 개씩 번갈아 섞고 겹치는 영상은 뺌 */
         private fun interleave(lists: List<List<StreamInfoItem>>, limit: Int = 150): List<InfoItem> {
             val seen = HashSet<String>()
@@ -309,32 +303,13 @@ class BtFeedFragment : Fragment() {
 
         private fun related(url: String): List<StreamInfoItem> {
             // 유튜브 쪽 기본 언어(영국 영어)로 받으면 조회수는 정확하지만 '번역된 영어 제목'이 섞여 나옴.
-            // 폰 언어로도 동시에 받아 제목만 원래 제목(폰 언어)으로 바꿈 (조회수는 영어 쪽이 정확)
-            val lang = phoneLang()
-            val koTitles = lang?.let { l ->
-                titlePool.submit<Map<String, String>> {
-                    runCatching {
-                        val e2 = yt.getStreamExtractor(url)
-                        e2.forceLocalization(l)
-                        e2.fetchPage()
-                        e2.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty().associate { it.url to it.name }
-                    }.getOrDefault(emptyMap())
-                }
-            }
+            // 폰 언어로도 동시에 물어 제목만 원래 제목으로 바꿈 (예전엔 추출기에 언어를 바꿔 물었는데 추출기가 영국 영어만 받아서 소용없었음)
+            val koTitles = titlePool.submit<Map<String, String>> { BtTitles.relatedTitles(url) }
             val ex = yt.getStreamExtractor(url)
             ex.fetchPage()
             val items = ex.relatedItems?.items?.filterIsInstance<StreamInfoItem>().orEmpty()
-            val names = runCatching { koTitles?.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull().orEmpty()
-            return items.map { o ->
-                val n = names[o.url]
-                if (!n.isNullOrBlank() && n != o.name) BtTitles.put(o.url, n)
-                if (n.isNullOrBlank() || n == o.name) o else StreamInfoItem(o.serviceId, o.url, n, o.streamType).apply {
-                    duration = o.duration; uploaderName = o.uploaderName; uploaderUrl = o.uploaderUrl
-                    viewCount = o.viewCount; textualUploadDate = o.textualUploadDate; uploadDate = o.uploadDate
-                    thumbnails = o.thumbnails; uploaderAvatars = o.uploaderAvatars; isShortFormContent = o.isShortFormContent
-                    isUploaderVerified = o.isUploaderVerified; shortDescription = o.shortDescription
-                }
-            }
+            val names = runCatching { koTitles.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull().orEmpty()
+            return BtTitles.rename(items, names).filterIsInstance<StreamInfoItem>()
         }
 
         /** 기본: 최근 본 영상 6개의 '이어지는 영상'을 동시에 받아 섞음. 먼저 온 것부터 partial 로 보여 줌 */
@@ -393,8 +368,10 @@ class BtFeedFragment : Fragment() {
             val songs = pick.map { (id, _) ->
                 pool.submit<List<StreamInfoItem>?> {
                     runCatching {
-                        PlaylistInfo.getInfo(yt, "https://www.youtube.com/playlist?list=$id")
-                            .relatedItems.filterIsInstance<StreamInfoItem>()
+                        val ko = titlePool.submit<Map<String, String>> { BtTitles.playlistTitles(id) }
+                        val l = PlaylistInfo.getInfo(yt, "https://www.youtube.com/playlist?list=$id").relatedItems
+                        BtTitles.rename(l, runCatching { ko.get(15, TimeUnit.SECONDS) }.getOrNull().orEmpty())
+                            .filterIsInstance<StreamInfoItem>()
                     }.getOrNull()
                 }
             }.mapNotNull { runCatching { it.get(20, TimeUnit.SECONDS) }.getOrNull() }.filter { it.isNotEmpty() }
@@ -406,7 +383,7 @@ class BtFeedFragment : Fragment() {
             search(if (Locale.getDefault().language == "ko") "뉴스" else "news")
 
         // ---- 지난 목록을 폰에 저장 (다음에 열 때 바로 보이게) ----
-        private fun file(c: android.content.Context, k: String) = java.io.File(c.cacheDir, "home_$k.bin")
+        private fun file(c: android.content.Context, k: String) = java.io.File(c.cacheDir, "home2_$k.bin") // 2: 원래 제목으로 바꾼 뒤 (영어 제목이 든 옛 목록은 안 씀)
 
         fun loadDisk(c: android.content.Context, k: String): List<InfoItem>? = runCatching {
             val f = file(c, k)
@@ -426,7 +403,9 @@ class BtFeedFragment : Fragment() {
 
         private fun search(q: String): List<InfoItem> {
             val h = yt.searchQHFactory.fromQuery(q, listOf("videos"), "")
-            return SearchInfo.getInfo(yt, h).relatedItems.filterIsInstance<StreamInfoItem>()
+            val info = SearchInfo.getInfo(yt, h)
+            BtTitles.fixSearch(q, listOf("videos"), info)
+            return info.relatedItems.filterIsInstance<StreamInfoItem>()
         }
 
         private fun walk(node: Any?, visit: (String, JSONObject) -> Boolean) {
