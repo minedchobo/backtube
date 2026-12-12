@@ -215,7 +215,7 @@ class BtFeedFragment : Fragment() {
         seeds += shown.filterIsInstance<StreamInfoItem>().map { it.url }
         val span = ((list?.layoutManager as? GridLayoutManager)?.spanCount ?: 1)
         val pick = seeds.filter { usedSeeds.add(it) }.take(if (span > 1) 6 else 4)
-        if (pick.isEmpty()) { loadingMore = false; return }
+        if (pick.isEmpty()) { loadingMore = false; adapter?.showFooter(false); return } // 더 받을 게 없음 → 빙글빙글 뗌
         Thread {
             val lists = pick.map { u -> pool.submit<List<StreamInfoItem>?> { runCatching { related(u) }.getOrNull() } }
                 .mapNotNull { runCatching { it.get(20, TimeUnit.SECONDS) }.getOrNull() }
@@ -255,6 +255,8 @@ class BtFeedFragment : Fragment() {
         items += wait
         ad.clearStreamItemList()
         ad.addInfoItemList(items)
+        // 맨 끝에 빙글빙글 (더 불러오는 중인 걸 알 수 있게 — 끝없이 이어지는 목록이라 늘 붙여 둠)
+        ad.showFooter(items.isNotEmpty())
         // 첫 목록이 짧으면(태블릿은 몇 줄 안 됨) 내리기 전에 미리 더 받아 둠
         list?.post { maybeLoadMore() }
         skel?.visibility = View.GONE

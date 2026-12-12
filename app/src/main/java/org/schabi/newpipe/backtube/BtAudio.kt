@@ -269,7 +269,12 @@ object BtAudio {
     @JvmStatic
     fun shortsTakingOver() {
         val p = PlayerHolder.getInstance().playerOrNull
-        if (p != null && !p.isStopped && (p.isPlaying || p.exoPlayer?.playWhenReady == true)) resumeAfterShorts = true
+        if (p != null && !p.isStopped && (p.isPlaying || p.exoPlayer?.playWhenReady == true)) {
+            resumeAfterShorts = true
+            // 직접 멈춤: 예전엔 쇼츠가 소리 차례(오디오 포커스)를 가져가면 저절로 멈추는 것에 기댔는데
+            // 태블릿에선 그게 안 일어나 음악과 쇼츠 소리가 겹쳤음
+            runCatching { p.pause() }
+        }
     }
 
     /** 쇼츠 탭에서 다른 탭(음악·홈 등)으로 옴 → 듣던 것 이어서 */

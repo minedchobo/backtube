@@ -1014,8 +1014,54 @@ class MusicNowPlaying private constructor(
     private var qShuffle: TextView? = null
     private var qRepeat: TextView? = null
     private var qTimer: TextView? = null
-    /** 오른쪽 칸: 아래 믹스·셔플·반복·타이머 칸을 펼쳤는지 */
-    private var queueBarOpen = false
+    /** 오른쪽 칸: 믹스·셔플·반복·타이머 줄이 보이는지 (목록을 올리면 숨고 살짝 내리면 나옴 — 홈의 분류 칸처럼) */
+    private var queueBarShown = true
+    private var queueBarAnim: android.animation.ValueAnimator? = null
+
+    private fun showQueueBar(bar: View, show: Boolean, animate: Boolean = true) {
+        if (queueBarShown == show && queueBarAnim == null && (bar.visibility == View.VISIBLE) == show) return
+        queueBarShown = show
+        queueBarAnim?.cancel()
+        val lp = bar.layoutParams ?: return
+        val w = (bar.parent as? View)?.width ?: 0
+        bar.measure(
+            if (w > 0) View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY) else View.MeasureSpec.UNSPECIFIED,
+            View.MeasureSpec.UNSPECIFIED
+        )
+        val full = bar.measuredHeight
+        val from = if (bar.visibility == View.VISIBLE) (if (bar.height > 0) bar.height else full) else 0
+        val to = if (show) full else 0
+        if (!animate || full <= 0) {
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            bar.alpha = 1f
+            bar.visibility = if (show) View.VISIBLE else View.GONE
+            bar.layoutParams = lp
+            return
+        }
+        bar.visibility = View.VISIBLE
+        queueBarAnim = android.animation.ValueAnimator.ofInt(from, to).apply {
+            duration = 220
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                lp.height = it.animatedValue as Int
+                bar.alpha = if (full > 0) lp.height / full.toFloat() else 1f
+                bar.layoutParams = lp
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cancelled = false
+                override fun onAnimationCancel(an: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(an: android.animation.Animator) {
+                    if (cancelled) return
+                    queueBarAnim = null
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    bar.alpha = 1f
+                    bar.visibility = if (show) View.VISIBLE else View.GONE
+                    bar.layoutParams = lp
+                }
+            })
+            start()
+        }
+    }
 
     private fun box(icon: Int, label: String): TextView = BtUi.text(a, label, 13f, bold = true).apply {
         gravity = Gravity.CENTER
@@ -1064,42 +1110,8 @@ class MusicNowPlaying private constructor(
         }
         names.addView(hTitle); names.addView(hSub)
         head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        val editBtn = BtUi.text(a, if (editMode) "완료" else "수정", if (embedded) 13f else 14f, bold = true).apply {
-            setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat())
-            if (embedded) setPadding(dp(12), dp(6), dp(12), dp(6)) else setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        BtUi.clickable(editBtn) { editMode = !editMode; picked.clear(); refreshQueue() }
-        if (!editMode) {
-            // 지우기 = 지금 곡 뒤의 곡을 모두 뺌
-            val clearBtn = BtUi.text(a, "지우기", if (embedded) 13f else 14f, bold = true).apply {
-                setTextColor(white); background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat())
-                if (embedded) setPadding(dp(12), dp(6), dp(12), dp(6)) else setPadding(dp(16), dp(8), dp(16), dp(8))
-            }
-            BtUi.clickable(clearBtn) {
-                val qq = q ?: return@clickable
-                val n = qq.size() - qq.index - 1
-                if (n <= 0) return@clickable
-                for (i in qq.size() - 1 downTo qq.index + 1) qq.remove(i)
-                Toast.makeText(a, "다음 곡 ${n}개를 지웠어요", Toast.LENGTH_SHORT).show()
-                queueEdited()
-                refreshQueue()
-            }
-            head.addView(clearBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
-        }
-        head.addView(editBtn)
-        // 오른쪽 칸: 믹스·셔플·반복·타이머 칸은 ⋯ 를 눌렀을 때만 (좁은 칸에서 목록을 가리지 않게)
+        // (지우기·수정 버튼은 뺌 — 곡은 옆으로 밀어 빼기·다음에 재생, 길게 눌러 끌어 순서 바꾸기로 충분)
         var barRef: View? = null
-        if (embedded && !editMode) {
-            val dots = ctl(R.drawable.ic_more_horiz, 24).apply {
-                imageTintList = ColorStateList.valueOf(if (queueBarOpen) BtUi.ACCENT else white)
-            }
-            BtUi.clickable(dots) {
-                queueBarOpen = !queueBarOpen
-                dots.imageTintList = ColorStateList.valueOf(if (queueBarOpen) BtUi.ACCENT else white)
-                barRef?.visibility = if (queueBarOpen) View.VISIBLE else View.GONE
-            }
-            head.addView(dots, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(2) })
-        }
         wrap.addView(head)
 
         val rv = RecyclerView(a)
@@ -1269,12 +1281,22 @@ class MusicNowPlaying private constructor(
         q?.let { (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it.index, 0) }
         if (embedded) {
             // 오른쪽 칸: 재생목록을 손으로 내리면 큰 그림을 접어 목록을 넓게, 맨 위로 올리면 다시 펼침
+            // 믹스·셔플·반복·타이머 줄: 목록을 올리면(손가락 위로) 숨고, 살짝 내리면(손가락 아래로) 다시 나옴
+            var acc = 0
             rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
                     if (r.scrollState == RecyclerView.SCROLL_STATE_DRAGGING && dy > dp(4)) animateArt(0f)
+                    if (dy == 0 || r.scrollState == RecyclerView.SCROLL_STATE_IDLE) return
+                    acc = if ((acc > 0) == (dy > 0)) acc + dy else dy
+                    val bar = barRef ?: return
+                    if (acc > dp(16)) showQueueBar(bar, false)
+                    else if (acc < -dp(8)) showQueueBar(bar, true)
                 }
                 override fun onScrollStateChanged(r: RecyclerView, st: Int) {
-                    if (st == RecyclerView.SCROLL_STATE_IDLE && !r.canScrollVertically(-1)) animateArt(1f)
+                    if (st == RecyclerView.SCROLL_STATE_IDLE && !r.canScrollVertically(-1)) {
+                        animateArt(1f)
+                        barRef?.let { showQueueBar(it, true) }
+                    }
                 }
             })
         }
@@ -1333,11 +1355,14 @@ class MusicNowPlaying private constructor(
             qShuffle = sh; qRepeat = rp; qTimer = tm
             paintQueueBar()
         }
-        wrap.addView(bar)
         if (embedded && !editMode) {
+            // 오른쪽 칸: 홈의 분류 칸처럼 목록 위에 두고, 목록을 올리면 숨김
             barRef = bar
-            bar.setPadding(dp(10), dp(6), dp(10), dp(10))
-            bar.visibility = if (queueBarOpen) View.VISIBLE else View.GONE
+            bar.setPadding(dp(10), dp(2), dp(10), dp(8))
+            wrap.addView(bar, 1)
+            showQueueBar(bar, queueBarShown, animate = false)
+        } else {
+            wrap.addView(bar)
         }
         return wrap
     }
