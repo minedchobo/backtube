@@ -65,6 +65,15 @@ object BtPlayerSettings {
                 LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
                     topMargin = dp(4); bottomMargin = dp(4)
                 })
+            // 다음 영상 자동 재생 (유튜브 '자동재생'): 끄면 이 영상이 끝나면 멈춤 (직접 넣은 대기열은 그대로)
+            body.addView(toggle(a, R.drawable.ic_bt_queue_next, "다음 영상 자동 재생", "영상이 끝나면 관련 영상을 이어서 재생",
+                org.schabi.newpipe.player.helper.PlayerHelper.isAutoQueueEnabled(a)) { on ->
+                PreferenceManager.getDefaultSharedPreferences(a).edit()
+                    .putBoolean(a.getString(R.string.auto_queue_key), on).apply()
+                if (on) runCatching { player.autoQueueNextStreamIfNeeded() }
+                Toast.makeText(a, if (on) "영상이 끝나면 다음 영상을 이어서 재생해요" else "영상이 끝나면 멈춰요",
+                    Toast.LENGTH_SHORT).show()
+            })
             // 반복 재생: 이 영상을 끝나면 처음부터 다시
             body.addView(toggle(a, R.drawable.ic_bt_repeat_one, "반복 재생", "이 영상이 끝나면 처음부터 다시",
                 player.repeatMode == REPEAT_MODE_ONE) { on ->

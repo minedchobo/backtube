@@ -236,6 +236,9 @@ public final class Player implements PlaybackListener, Listener {
      * minimized to background and will change to the original player type automatically.
      */
     private boolean isAudioOnly = false;
+    /** 귤튜브: '다음 영상 자동 재생'으로 붙인 관련 영상 (끄면 여기서 멈춤) */
+    @Nullable
+    private PlayQueueItem btAutoQueuedItem = null;
     private boolean isPrepared = false;
 
     /*//////////////////////////////////////////////////////////////////////////
@@ -2164,9 +2167,16 @@ public final class Player implements PlaybackListener, Listener {
         // auto queue when starting playback on the last item when not repeating
         final PlayQueue autoQueue = PlayerHelper.autoQueueOf(info,
                 playQueue.getStreams());
-        if (autoQueue != null) {
+        if (autoQueue != null && !autoQueue.getStreams().isEmpty()) {
+            btAutoQueuedItem = autoQueue.getStreams().get(0);
             playQueue.append(autoQueue.getStreams());
         }
+    }
+
+    /** 귤튜브: 자동 재생으로 붙인 다음 영상 (없으면 null) */
+    @Nullable
+    public PlayQueueItem getBtAutoQueuedItem() {
+        return btAutoQueuedItem;
     }
 
     /** Re-evaluate auto-queue immediately when the user enables it during playback. */

@@ -184,6 +184,13 @@ object BtAudio {
     @JvmStatic
     fun onEndOfItem(p: org.schabi.newpipe.player.Player): Boolean {
         val exo = p.exoPlayer ?: return false
+        // '다음 영상 자동 재생' 꺼짐: 자동으로 붙은 관련 영상은 빼고 이 영상에서 끝냄 (다시 보기 화면)
+        if (stopBeforeAutoNext(p)) {
+            val pq = p.playQueue ?: return false
+            runCatching { pq.remove(pq.index + 1) }
+            main.post { runCatching { exo.play() } }
+            return true
+        }
         val q = p.playQueue as? MusicPlayQueue ?: return false
         cancelGap()
         gapIndex = q.index
@@ -197,6 +204,20 @@ object BtAudio {
         gapRun = r
         main.postDelayed(r, GAP_MS)
         return true
+    }
+
+    /**
+     * 영상(음악 아님)에서 '다음 영상 자동 재생'을 껐고, 바로 다음 영상이 자동으로 붙인 관련 영상이면 true.
+     * (내가 직접 대기열에 넣은 영상·재생목록은 그대로 이어서 — 유튜브 자동재생과 같음)
+     */
+    private fun stopBeforeAutoNext(p: org.schabi.newpipe.player.Player): Boolean {
+        val c = app ?: return false
+        val q = p.playQueue ?: return false
+        if (q is MusicPlayQueue || p.repeatMode != com.google.android.exoplayer2.Player.REPEAT_MODE_OFF) return false
+        if (org.schabi.newpipe.player.helper.PlayerHelper.isAutoQueueEnabled(c)) return false
+        val auto = p.btAutoQueuedItem ?: return false
+        val next = q.getItem(q.index + 1) ?: return false
+        return next === auto
     }
 
     /** 수면 타이머: 멈출 시각 (0 = 꺼짐) */
@@ -309,7 +330,12 @@ object BtAudio {
     private fun tick(): Boolean {
         val p = PlayerHolder.getInstance().playerOrNull ?: return false
         val exo = p.exoPlayer ?: return false
-        if (p.isMuted) return false
+        if (p.isMuted) {
+            // 음소거여도 '다음 영상 자동 재생' 끄기는 지킴
+            val stop = stopBeforeAutoNext(p)
+            if (exo.pauseAtEndOfMediaItems != stop) runCatching { exo.pauseAtEndOfMediaItems = stop }
+            return false
+        }
         if (skipFading || pausing != null) return true
         val q = p.playQueue
         val dur = exo.duration.takeIf { it > 0 } ?: 0L
@@ -323,7 +349,8 @@ object BtAudio {
         val gapOn = c != null && q is MusicPlayQueue && crossfadeOn(c) && !sleepEndOfTrack &&
             rep != com.google.android.exoplayer2.Player.REPEAT_MODE_ONE &&
             (q.index < q.size() - 1 || rep == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL)
-        if (exo.pauseAtEndOfMediaItems != gapOn) runCatching { exo.pauseAtEndOfMediaItems = gapOn }
+        val wantPause = gapOn || stopBeforeAutoNext(p)
+        if (exo.pauseAtEndOfMediaItems != wantPause) runCatching { exo.pauseAtEndOfMediaItems = wantPause }
         // 다음 곡들 정보를 미리 받아 둠 (넘어가자마자 나오게)
         if (c != null && q is MusicPlayQueue) runCatching { BtMusicPrefetch.ahead(c, q) }
         // 음악 재생 기록 (10초 넘게 들은 곡) → 음악 탭 '최근 들은 음악'
