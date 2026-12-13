@@ -718,7 +718,7 @@ class MusicNowPlaying private constructor(
 
     /** 목록 줄에 보일 제목 (내 언어 이름을 받아 뒀으면 그것) */
     private fun shownTitle(it: PlayQueueItem): String =
-        BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.title?.takeIf { t -> t != it.title } ?: BtLyrics.displayTitle(it.title)
+        BtLyrics.displayTitle(BtTitles.songCached(YtApi.videoIdFromUrl(it.url))?.title?.takeIf { t -> t != it.title } ?: it.title)
 
     private fun videoId(): String? = current()?.url?.let { YtApi.videoIdFromUrl(it) }
 

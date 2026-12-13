@@ -94,6 +94,11 @@ object BtAutoUpdate {
     internal fun onResult(c: Context, i: Intent) {
         val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         Log.i(TAG, "status $status ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+        if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            // 조용한 설치가 막힘(Play 프로텍트 검사 등) → 다음에 앱을 열면 받아 둔 파일로 바로 설치 화면 (UpdateChecker)
+            prefs(c).edit().putBoolean("silent_refused_${BuildConfig.VERSION_CODE}", true).apply()
+            return
+        }
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             // 이 폰은 처음엔 물어봄 → 알림으로 한 번 눌러 설치 (다음부터는 조용히)
             prefs(c).edit().putBoolean("silent_refused_${BuildConfig.VERSION_CODE}", true).apply()

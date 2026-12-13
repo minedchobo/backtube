@@ -61,6 +61,44 @@ object UpdateChecker {
     }
     private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)
 
+    private fun apkFile(a: Activity, code: Int) =
+        File(a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: a.filesDir, "backtube-$code.apk")
+
+    /** 다 받은 파일이라고 적어 둠 (다음에 '업데이트하기'를 누르면 다시 받지 않고 바로 설치 화면) */
+    private fun markDownloaded(a: Activity, code: Int, f: File) {
+        prefs(a).edit().putInt("dl_code", code).putLong("dl_size", f.length()).apply()
+    }
+
+    /**
+     * 이 버전을 이미 다 받아 뒀으면 그 파일. 뒤에서 조용히 받아 둔 것([BtAutoUpdate])도 씀
+     * (Play 프로텍트 검사 창을 실수로 닫았거나 조용한 설치가 막혔을 때 처음부터 다시 받지 않게).
+     */
+    private fun downloaded(a: Activity, code: Int): File? {
+        val f = apkFile(a, code)
+        val sp = prefs(a)
+        if (sp.getInt("dl_code", 0) == code && f.isFile && f.length() > 1_000_000 && f.length() == sp.getLong("dl_size", -1)) return f
+        val silent = BtAutoUpdate.ready(a, code) ?: return null
+        return runCatching {
+            silent.copyTo(f, overwrite = true)
+            markDownloaded(a, code, f)
+            f
+        }.getOrNull()
+    }
+
+    /** 마지막으로 설치 화면을 저절로 띄운 때 (설치 창을 닫고 바로 돌아오면 또 띄우지 않게) */
+    private var autoOpenedAt = 0L
+
+    private fun openInstaller(a: Activity, file: File) {
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(a, a.packageName + ".provider", file)
+            a.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { Toast.makeText(a, "설치 화면을 열지 못했어요", Toast.LENGTH_LONG).show() }
+    }
+
     /**
      * 화면으로 돌아올 때마다 (MainActivity.onResume):
      *  - 업데이트가 남아 있는데 창이 없으면 다시 띄우고 (설정 갔다 오면서 화면이 새로 만들어진 경우)
@@ -101,6 +139,17 @@ object UpdateChecker {
             waitingPermission = false
             prefs(a).edit().putBoolean("waiting", false).apply()
             start?.invoke()
+            return
+        }
+        // 이미 다 받아 둔 새 버전 → 버튼을 다시 누를 필요 없이 바로 설치 화면
+        // (방금 띄웠던 설치·검사 창을 닫고 곧장 돌아온 거면 창만 두고 한 번 눌러서)
+        if (!downloading && a.packageManager.canRequestPackageInstalls()) {
+            val f = downloaded(a, p.code) ?: return
+            val now = System.currentTimeMillis()
+            if (now - autoOpenedAt > 30_000) {
+                autoOpenedAt = now
+                openInstaller(a, f)
+            }
         }
     }
 
@@ -221,7 +270,8 @@ object UpdateChecker {
             setPadding(0, dp(8), 0, 0)
         })
         val button = TextView(a).apply {
-            text = "업데이트하기"
+            // 이미 받아 둔 버전이면 누르자마자 설치 화면
+            text = if (downloaded(a, code) != null) "설치하기" else "업데이트하기"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setTypeface(typeface, Typeface.BOLD)
@@ -296,6 +346,13 @@ object UpdateChecker {
             return false
         }
 
+        // 이미 다 받아 뒀으면 다시 받지 않고 바로 설치 화면
+        downloaded(a, code)?.let { f ->
+            autoOpenedAt = System.currentTimeMillis()
+            onState("설치하기", true)
+            openInstaller(a, f)
+            return false
+        }
         val dir = a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: a.filesDir
         // 예전 업데이트 파일만 지운다 (영상 다운로드는 다른 곳에 있어 건드리지 않음)
         dir.listFiles { f -> f.name.startsWith("backtube-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
@@ -316,18 +373,13 @@ object UpdateChecker {
             a.runOnUiThread {
                 downloading = false
                 if (ok) {
-                    onState("업데이트하기", true)
-                    runCatching {
-                        val uri = androidx.core.content.FileProvider.getUriForFile(a, a.packageName + ".provider", file)
-                        a.startActivity(
-                            Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(uri, "application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }.onFailure { Toast.makeText(a, "설치 화면을 열지 못했어요", Toast.LENGTH_LONG).show() }
+                    markDownloaded(a, newest?.code ?: code, file)
+                    autoOpenedAt = System.currentTimeMillis()
+                    onState("설치하기", true)
+                    openInstaller(a, file)
                 } else {
                     file.delete()
-                    slowDownload(a, useApk, file, onState)
+                    slowDownload(a, useApk, file, newest?.code ?: code, onState)
                 }
             }
         }.start()
@@ -398,7 +450,7 @@ object UpdateChecker {
     }
 
     /** 예전 방식: DownloadManager 한 줄 받기 */
-    private fun slowDownload(a: Activity, apk: String, file: File, onState: (String, Boolean) -> Unit) {
+    private fun slowDownload(a: Activity, apk: String, file: File, code: Int, onState: (String, Boolean) -> Unit) {
         val dm = a.getSystemService(DownloadManager::class.java)
         val id = dm.enqueue(
             DownloadManager.Request(Uri.parse(apk))
@@ -423,7 +475,9 @@ object UpdateChecker {
                     when (status) {
                         DownloadManager.STATUS_SUCCESSFUL -> {
                             a.runOnUiThread {
-                                onState("업데이트하기", true)
+                                if (file.isFile) markDownloaded(a, code, file)
+                                autoOpenedAt = System.currentTimeMillis()
+                                onState("설치하기", true)
                                 val uri = dm.getUriForDownloadedFile(id)
                                 a.startActivity(
                                     Intent(Intent.ACTION_VIEW)

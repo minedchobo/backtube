@@ -138,7 +138,7 @@ object BtWidgets {
         if (p != null && item != null) {
             val exo = p.exoPlayer
             val ko = BtTitles.songCached(YtApi.videoIdFromUrl(item.url))?.takeIf { it.title != item.title }
-            return Now(ko?.title ?: BtLyrics.displayTitle(item.title).ifBlank { item.title }, ko?.artist ?: BtLyrics.displayArtist(item.title, item.uploader),
+            return Now(BtLyrics.displayTitle(ko?.title ?: item.title).ifBlank { item.title }, ko?.artist ?: BtLyrics.displayArtist(item.title, item.uploader),
                 ImageStrategy.choosePreferredImage(item.thumbnails), YtApi.videoIdFromUrl(item.url), true,
                 p.isPlaying, p.playQueue?.isShuffled == true,
                 exo?.currentPosition ?: 0L, exo?.duration?.takeIf { it > 0 } ?: item.duration * 1000)
@@ -146,7 +146,7 @@ object BtWidgets {
         val s = runCatching { MusicResume.load(c) }.getOrNull()
         val song = s?.songs?.getOrNull(s.index)
         val ko = song?.let { BtTitles.songCached(it.id) }?.takeIf { it.title != song.title }
-        return if (song != null) Now(ko?.title ?: BtLyrics.displayTitle(song.title).ifBlank { song.title }, ko?.artist ?: BtLyrics.displayArtist(song.title, song.channel), song.thumbnail ?: s.thumb,
+        return if (song != null) Now(BtLyrics.displayTitle(ko?.title ?: song.title).ifBlank { song.title }, ko?.artist ?: BtLyrics.displayArtist(song.title, song.channel), song.thumbnail ?: s.thumb,
             song.id, false, false, false, 0, 0)
         else Now("귤튜브", "눌러서 이어 듣기", null, null, false, false, false, 0, 0)
     }
@@ -178,16 +178,58 @@ object BtWidgets {
                 shown[id] = layout
                 val v = build(c, n, k, layout, room(m, id, layout), open)
                 if (layout == R.layout.bt_widget_big) {
-                    val (w, _) = sizeOf(m, id)
+                    val (w, h) = sizeOf(m, id)
                     if (w > 0) {
                         val aw = artWidth(w, 0)
-                        if (aw < 120 && android.os.Build.VERSION.SDK_INT >= 31)
-                            v.setViewLayoutWidth(R.id.bt_w_art, aw.toFloat(), android.util.TypedValue.COMPLEX_UNIT_DIP)
+                        if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            if (!scaleBig(c, v, w, h) && aw < 120)
+                                v.setViewLayoutWidth(R.id.bt_w_art, aw.toFloat(), android.util.TypedValue.COMPLEX_UNIT_DIP)
+                        }
                     }
                 }
                 runCatching { m.updateAppWidget(id, v) }
             }
         }
+    }
+
+    /**
+     * 태블릿처럼 큰 위젯을 크게 늘리면 그림·글자·단추가 작은 채로 가운데 떠 있어 휑했음 →
+     * 위젯 크기에 맞춰 함께 키움 (폰의 보통 크기는 그대로). 키웠으면 true.
+     */
+    @androidx.annotation.RequiresApi(31)
+    private fun scaleBig(c: Context, v: RemoteViews, w: Int, h: Int): Boolean {
+        if (h <= 0) return false
+        val dip = android.util.TypedValue.COMPLEX_UNIT_DIP
+        // 아래 최근 곡 줄도 조금 키움
+        val rs = ((h - 200) / 260f + 1f).coerceIn(1f, 1.7f)
+        val top = h - 68 * rs - 20 // 윗칸 높이
+        val art = minOf(top - 8, w * 0.36f).coerceAtMost(340f)
+        // 글자·단추 배율: 윗칸 높이와 남은 너비 둘 다에 맞게 (◀ ‖ ▶ ⤨ 한 줄 ≈ 190dp)
+        val sc = minOf(top / 118f, (w - 26 - art - 14) / 220f, art / 110f).coerceIn(1f, 2.2f)
+        if (sc < 1.08f && rs < 1.05f) return false
+        v.setViewLayoutWidth(R.id.bt_w_art, art, dip)
+        v.setViewLayoutHeight(R.id.bt_w_art, art, dip)
+        v.setTextViewTextSize(R.id.bt_w_title, dip, 16f * sc)
+        v.setTextViewTextSize(R.id.bt_w_artist, dip, 13f * sc)
+        v.setTextViewTextSize(R.id.bt_w_pos, dip, 10f * minOf(sc, 1.6f))
+        v.setTextViewTextSize(R.id.bt_w_dur, dip, 10f * minOf(sc, 1.6f))
+        v.setViewLayoutHeight(R.id.bt_w_progress, 4f * minOf(sc, 1.5f), dip)
+        v.setViewLayoutMargin(R.id.bt_w_progress, RemoteViews.MARGIN_TOP, 8f * sc, dip)
+        for (b in listOf(R.id.bt_w_prev, R.id.bt_w_next, R.id.bt_w_shuffle)) {
+            v.setViewLayoutWidth(b, 40f * sc, dip); v.setViewLayoutHeight(b, 40f * sc, dip)
+        }
+        v.setViewLayoutWidth(R.id.bt_w_play, 44f * sc, dip); v.setViewLayoutHeight(R.id.bt_w_play, 44f * sc, dip)
+        val px = c.resources.displayMetrics.density
+        val pad = (10 * sc * px).toInt()
+        v.setViewPadding(R.id.bt_w_play, pad, pad, pad, pad)
+        v.setViewLayoutMargin(R.id.bt_w_play, RemoteViews.MARGIN_START, 6f * sc, dip)
+        v.setViewLayoutMargin(R.id.bt_w_play, RemoteViews.MARGIN_END, 6f * sc, dip)
+        v.setViewLayoutWidth(R.id.bt_w_logo, 34f * minOf(sc, 1.6f), dip)
+        v.setViewLayoutHeight(R.id.bt_w_logo, 34f * minOf(sc, 1.6f), dip)
+        v.setViewLayoutHeight(R.id.bt_w_recent, 68f * rs, dip)
+        for (r in listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4))
+            v.setViewLayoutHeight(r, 52f * rs, dip)
+        return true
     }
 
     /** 위젯마다 지금 그린 모양 (진행 막대를 1초마다 고칠 때 크기를 다시 묻지 않게) */

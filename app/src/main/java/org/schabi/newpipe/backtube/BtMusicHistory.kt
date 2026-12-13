@@ -30,7 +30,7 @@ object BtMusicHistory {
             (0 until a.length()).mapNotNull { i ->
                 val o = a.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optString("id").takeIf { it.length == 11 } ?: return@mapNotNull null
-                Entry(id, o.optString("t"), o.optString("a").ifEmpty { null }, o.optString("th").ifEmpty { null }, o.optLong("at"))
+                Entry(id, BtLyrics.displayTitle(o.optString("t")), o.optString("a").ifEmpty { null }, o.optString("th").ifEmpty { null }, o.optLong("at"))
             }
         }.getOrDefault(emptyList()).toMutableList()
         cache = l
@@ -44,8 +44,8 @@ object BtMusicHistory {
         if (id == lastId) return
         lastId = id
         val url = item.url
-        // 이름은 받아 둔 한국어 이름으로 (Somehow → 몇 번의 우연)
-        val title = BtTitles.shown(url, item.title) ?: item.title
+        // 이름은 받아 둔 한국어 이름으로 (Somehow → 몇 번의 우연), 'OO | 부제 | 채널' 은 재생 화면처럼 곡 이름만
+        val title = BtLyrics.displayTitle(BtTitles.shown(url, item.title) ?: item.title)
         val artist = BtTitles.channelName(url, item.uploader)
         val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: item.thumbnails.lastOrNull()?.url
         add(c, Entry(id, title, artist, thumb, System.currentTimeMillis()))
