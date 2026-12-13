@@ -206,6 +206,13 @@ object BtWidgets {
         val art = minOf(top - 8, w * 0.36f).coerceAtMost(340f)
         // 글자·단추 배율: 윗칸 높이와 남은 너비 둘 다에 맞게 (◀ ‖ ▶ ⤨ 한 줄 ≈ 190dp)
         val sc = minOf(top / 118f, (w - 26 - art - 14) / 220f, art / 110f).coerceIn(1f, 2.2f)
+        // 넓으면 최근 곡을 5개 → 6~7개 (칸 너비에 맞춰)
+        val count = ((w - 20) / (52f * rs + 18f)).toInt().coerceIn(5, CELLS.size)
+        CELLS.forEachIndexed { i, id -> if (i >= 5) v.setViewVisibility(id, if (i < count) android.view.View.VISIBLE else android.view.View.GONE) }
+        // 재생 막대 아래 자리가 넉넉하면 ◀ ‖ ▶ ⤨ 를 막대 너비에 고르게 벌림 (붙어 있어 좁아 보이던 것)
+        val col = w - 26 - art - 14
+        if (col > 176f * sc + 90f)
+            for (sp in listOf(R.id.bt_w_s0, R.id.bt_w_s1, R.id.bt_w_s2, R.id.bt_w_s3, R.id.bt_w_s4)) v.setViewVisibility(sp, android.view.View.VISIBLE)
         if (sc < 1.08f && rs < 1.05f) return false
         v.setViewLayoutWidth(R.id.bt_w_art, art, dip)
         v.setViewLayoutHeight(R.id.bt_w_art, art, dip)
@@ -227,10 +234,11 @@ object BtWidgets {
         v.setViewLayoutWidth(R.id.bt_w_logo, 34f * minOf(sc, 1.6f), dip)
         v.setViewLayoutHeight(R.id.bt_w_logo, 34f * minOf(sc, 1.6f), dip)
         v.setViewLayoutHeight(R.id.bt_w_recent, 68f * rs, dip)
-        for (r in listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4))
-            v.setViewLayoutHeight(r, 52f * rs, dip)
+        for (r in CELLS) v.setViewLayoutHeight(r, 52f * rs, dip)
         return true
     }
+
+    private val CELLS = listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4, R.id.bt_w_r5, R.id.bt_w_r6)
 
     /** 위젯마다 지금 그린 모양 (진행 막대를 1초마다 고칠 때 크기를 다시 묻지 않게) */
     private val shown = java.util.concurrent.ConcurrentHashMap<Int, Int>()
@@ -315,8 +323,7 @@ object BtWidgets {
             v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (n.shuffle) 0xFFFFB74D.toInt() else Color.WHITE)
             v.setOnClickPendingIntent(R.id.bt_w_shuffle, cmd(c, SHUFFLE, 4))
             progress(v, n)
-            val cells = listOf(R.id.bt_w_r0, R.id.bt_w_r1, R.id.bt_w_r2, R.id.bt_w_r3, R.id.bt_w_r4)
-            cells.forEachIndexed { i, id ->
+            CELLS.forEachIndexed { i, id ->
                 val r = recent.getOrNull(i)
                 if (r?.bmp != null) {
                     v.setImageViewBitmap(id, r.bmp)
@@ -378,7 +385,12 @@ object BtWidgets {
     private fun loadRecent(c: Context, current: String?) {
         recentFor = current
         Thread {
-            val list = runCatching {
+            // 음악 재생 기록(노래만)에서 — 예전엔 영상 시청 기록이라 예능·강의 영상도 섞였음
+            val music = runCatching {
+                BtMusicHistory.list(c).asSequence().filter { it.id != current }
+                    .map { YtApi.Video(it.id, it.title, it.artist, it.thumb) }.take(CELLS.size).toList()
+            }.getOrDefault(emptyList())
+            val list = music.ifEmpty { runCatching {
                 NewPipeDatabase.getInstance(c).streamHistoryDAO().history.blockingFirst()
                     .asSequence()
                     .map { it.streamEntity }
@@ -386,7 +398,7 @@ object BtWidgets {
                     .filter { it.id != current }
                     .distinctBy { it.id }
                     .take(5).toList()
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList()) }
             val out = list.map { v ->
                 Recent(v, v.thumbnail?.let { u ->
                     runCatching { CoilHelper.loadBitmapBlocking(c, u)?.let { rounded(square(soft(it), 104), 16f) } }.getOrNull()

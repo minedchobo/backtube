@@ -119,11 +119,18 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:layout_width="wrap_content"
+                    android:id="@+id/bt_w_ctrl"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/bt_w_s0"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="0.5"
+                android:visibility="gone" />
             <ImageView
                 android:id="@+id/bt_w_prev"
                 android:layout_width="40dp"
@@ -132,6 +139,12 @@
                 android:contentDescription="이전 곡"
                 android:padding="7dp"
                 android:src="@drawable/bt_w_prev" />
+            <FrameLayout
+                android:id="@+id/bt_w_s1"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1"
+                android:visibility="gone" />
             <ImageView
                 android:id="@+id/bt_w_play"
                 android:layout_width="44dp"
@@ -142,6 +155,12 @@
                 android:contentDescription="재생/일시정지"
                 android:padding="10dp"
                 android:src="@drawable/bt_w_play_dark" />
+            <FrameLayout
+                android:id="@+id/bt_w_s2"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1"
+                android:visibility="gone" />
             <ImageView
                 android:id="@+id/bt_w_next"
                 android:layout_width="40dp"
@@ -150,6 +169,12 @@
                 android:contentDescription="다음 곡"
                 android:padding="7dp"
                 android:src="@drawable/bt_w_next" />
+            <FrameLayout
+                android:id="@+id/bt_w_s3"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1"
+                android:visibility="gone" />
             <ImageView
                 android:id="@+id/bt_w_shuffle"
                 android:layout_width="40dp"
@@ -158,6 +183,12 @@
                 android:contentDescription="셔플"
                 android:padding="10dp"
                 android:src="@drawable/bt_w_shuffle" />
+            <FrameLayout
+                android:id="@+id/bt_w_s4"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="0.5"
+                android:visibility="gone" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
@@ -221,6 +252,28 @@
                 android:layout_weight="1"
                 android:contentDescription="최근 들은 곡"
                 android:scaleType="fitCenter" />
+
+            <ImageView
+                android:id="@+id/bt_w_r5"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:contentDescription="최근 들은 곡"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/bt_w_r6"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:contentDescription="최근 들은 곡"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

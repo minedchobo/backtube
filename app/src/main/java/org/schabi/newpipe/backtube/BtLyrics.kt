@@ -174,7 +174,7 @@ object BtLyrics {
         if (r == null) r = runCatching { ytmF.get(10, TimeUnit.SECONDS) }.getOrNull()
             ?.takeIf { scriptOk(meta, it) && ok(it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
-        if (r == null) r = runCatching { fromDescriptions(c, videoId, main, meta) }.getOrNull()
+        if (r == null) r = runCatching { fromDescriptions(c, videoId, main, meta, sp) }.getOrNull()
             ?.takeIf { l -> ok(l.lines.joinToString("\n") { it.text }) }
         // 영상에 같은 말 가사 자막이 있으면 그 자막 시간으로 (이 영상에 딱 맞음). 찾은 가사가 없으면 자막 글을 가사로
         cap()?.let { cp -> runCatching { BtLyricsSync.officialCaptions(cp, r, meta) }.getOrNull() }?.let { r = it }
@@ -511,10 +511,16 @@ object BtLyrics {
 
     private val skipVideoRx = Regex("""(?i)1\s*시간|반복|1\s*hour|loop|playlist|모음|연주|inst|가사\s*없는""")
 
-    private fun fromDescriptions(c: Context, videoId: String, p: Parsed, meta: String): Lyrics? {
+    private fun fromDescriptions(c: Context, videoId: String, p: Parsed, meta: String, sp: () -> BtLyricsSync.Speech? = { null }): Lyrics? {
         fun fromVideo(id: String, song: String): Lyrics? {
             val d = YtMusic.videoDescription(c, id) ?: return null
             val t = descriptionLyrics(d, song)?.takeIf { scriptOk(meta, it) } ?: return null
+            // 다른 영상 설명의 가사는 이 영상 자막과 '맞아야' 씀 (안 맞는 정도로는 부족 — 같은 제목 다른 곡 가사가 붙던 것,
+            // 진영&최유리 '생각을 멈추다 보면'). 자막이 넉넉한데 겹치는 데가 적으면 버림.
+            if (id != videoId) {
+                val m = BtLyricsSync.match(t.lines().map { Line(-1, it) }, sp())
+                if (m != null && m.asr >= 60 && m.short < 0.2f) return null
+            }
             return Lyrics(t.lines().map { Line(-1, it) }, false, "영상 설명")
         }
         // 1) 지금 트는 영상  2) '가수 곡' 으로 찾은 영상들 (곡 이름이 제목에 있는 것만, 가수 채널·커버 아닌 것 먼저)
