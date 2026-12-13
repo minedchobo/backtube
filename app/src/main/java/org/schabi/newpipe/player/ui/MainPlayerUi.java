@@ -173,6 +173,11 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
         }));
         binding.queueButton.setOnClickListener(v -> onQueueClicked());
         binding.segmentsButton.setOnClickListener(v -> onSegmentsClicked());
+        // 귤튜브: ⚙ 설정 (화질·속도·자막·반복 재생·이어보기·수면 타이머)
+        binding.btSettingsButton.setVisibility(View.VISIBLE);
+        binding.btSettingsButton.setOnClickListener(makeOnClickListener(() ->
+                getParentActivity().ifPresent(a -> org.schabi.newpipe.backtube.BtPlayerSettings
+                        .show(a, player, binding))));
 
         binding.addToPlaylistButton.setOnClickListener(v ->
                 getParentActivity().map(FragmentActivity::getSupportFragmentManager)
@@ -224,6 +229,7 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
 
         binding.queueButton.setOnClickListener(null);
         binding.segmentsButton.setOnClickListener(null);
+        binding.btSettingsButton.setOnClickListener(null);
         binding.addToPlaylistButton.setOnClickListener(null);
 
         context.getContentResolver().unregisterContentObserver(settingsContentObserver);

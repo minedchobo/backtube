@@ -1424,9 +1424,21 @@ class MusicNowPlaying private constructor(
                         false
                     }
                 }
+                // 옆으로 밀다 만 손짓(빼기에 못 미치게 짧게 밀었거나 지금 곡을 밀었을 때)이 '누름'으로 처리돼
+                // 그 곡으로 넘어가거나 멈추던 문제 → 손가락이 움직였으면 누른 것으로 치지 않음
+                var downX = 0f; var downY = 0f; var moved = false
+                val rowSlop = android.view.ViewConfiguration.get(a).scaledTouchSlop
+                h.itemView.setOnTouchListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; moved = false }
+                        MotionEvent.ACTION_MOVE -> if (abs(e.rawX - downX) > rowSlop || abs(e.rawY - downY) > rowSlop) moved = true
+                    }
+                    false
+                }
                 h.itemView.setOnClickListener {
                     val p = h.bindingAdapterPosition
                     if (p < 0) return@setOnClickListener
+                    if (moved) { moved = false; return@setOnClickListener }
                     if (editMode) {
                         if (p == qq.index) return@setOnClickListener
                         val item = qq.getItem(p) ?: return@setOnClickListener

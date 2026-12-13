@@ -77,11 +77,18 @@ object BtAudio {
     /** 재생 직전: 멈추던 중이면 취소, 음악 중간에서 다시 틀면 조용히 시작해 서서히 커짐 (곡 첫머리는 제 소리로) */
     @JvmStatic
     fun onPlay(p: org.schabi.newpipe.player.Player) {
+        val wasPausing = pausing != null
         pausing?.let { main.removeCallbacks(it) }
         pausing = null
         cancelGap()
         val exo = p.exoPlayer ?: return
         if (!musicFadeOk(p)) return
+        // 이미 소리가 나는 중에 또 불린 경우 (영상을 대기열에 넣을 때 플레이어가 play() 를 한 번 더 부름) —
+        // 소리를 0으로 내렸다 키우면 노래가 잠깐 끊긴 것처럼 들림 → 그대로 둠. 멈추던 중이었으면 그 자리에서 다시 커짐
+        if (exo.isPlaying) {
+            if (wasPausing) playAt = System.currentTimeMillis() - (PLAY_FADE_MS * exo.volume.coerceIn(0f, 1f)).toLong()
+            return
+        }
         if (exo.currentPosition < 1500) { runCatching { exo.volume = 1f }; applied = false; return }
         playAt = System.currentTimeMillis()
         runCatching { exo.volume = 0f }
