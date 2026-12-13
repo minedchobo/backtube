@@ -76,7 +76,8 @@ object UpdateChecker {
     private fun downloaded(a: Activity, code: Int): File? {
         val f = apkFile(a, code)
         val sp = prefs(a)
-        if (sp.getInt("dl_code", 0) == code && f.isFile && f.length() > 1_000_000 && f.length() == sp.getLong("dl_size", -1)) return f
+        if (sp.getInt("dl_code", 0) == code && f.isFile && f.length() > 1_000_000 && f.length() == sp.getLong("dl_size", -1) &&
+            BtAutoUpdate.isVersion(a, f, code)) return f
         val silent = BtAutoUpdate.ready(a, code) ?: return null
         return runCatching {
             silent.copyTo(f, overwrite = true)

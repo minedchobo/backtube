@@ -282,6 +282,19 @@ object BtUi {
         setPadding(dp(c, 18), dp(c, 22), dp(c, 18), dp(c, 8))
     }
 
+    /** 굵은 섹션 제목 ........ 더보기 (오른쪽 주황 글자, 누르면 [onMore]) */
+    fun sectionWithMore(c: Context, title: String, onMore: () -> Unit): LinearLayout {
+        val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(section(c, title), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val more = text(c, "더보기", 15f, bold = true).apply {
+            setTextColor(ACCENT)
+            setPadding(dp(c, 14), dp(c, 22), dp(c, 18), dp(c, 8))
+        }
+        clickable(more, onMore)
+        head.addView(more)
+        return head
+    }
+
     /** [아이콘] 제목/부제목 ............ [>] 한 줄. */
     fun navRow(c: Context, @DrawableRes ic: Int, title: String, sub: String?, onClick: () -> Unit): LinearLayout {
         val row = LinearLayout(c).apply {

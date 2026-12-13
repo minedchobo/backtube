@@ -35,6 +35,8 @@ class LibraryFragment : BaseFragment() {
     private lateinit var accountSub: TextView
     private lateinit var recentBox: LinearLayout
     private lateinit var recentRow: LinearLayout
+    private lateinit var musicHint: LinearLayout
+    private lateinit var musicHintTitle: TextView
     private lateinit var playlistBox: LinearLayout
     private var shownPlaylistsFor: String? = null
 
@@ -78,7 +80,8 @@ class LibraryFragment : BaseFragment() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        recentBox.addView(BtUi.section(c, "최근 본 동영상"))
+        // 더보기 → 내가 본 동영상 전체 (기록)
+        recentBox.addView(BtUi.sectionWithMore(c, "최근 본 동영상") { NavigationHelper.openStatisticFragment(fm()) })
         recentRow = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(12), 0, dp(12), 0)
@@ -86,6 +89,25 @@ class LibraryFragment : BaseFragment() {
         recentBox.addView(BtHScroll(c).apply {
             isHorizontalScrollBarEnabled = false
             addView(recentRow)
+        })
+        // 음악을 '최근 본 동영상'에서 찾는 사람에게: 들은 노래는 '최근 들은 음악'에 따로 모여 있다고 알려 줌
+        musicHint = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = BtUi.rounded(0x22FF9500, dp(14).toFloat())
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            visibility = View.GONE
+        }
+        musicHint.addView(BtUi.icon(c, R.drawable.ic_music_note, 26, BtUi.ACCENT), LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) })
+        val hintTexts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        musicHintTitle = BtUi.text(c, "최근 들은 음악", 15f, bold = true)
+        hintTexts.addView(musicHintTitle)
+        hintTexts.addView(BtUi.text(c, "들은 노래만 모아 봤어요 · 누르면 바로 음악으로 재생", 13f, alpha = 0.7f))
+        musicHint.addView(hintTexts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        musicHint.addView(BtUi.icon(c, R.drawable.ic_chevron_right, 24).apply { alpha = 0.6f })
+        BtUi.clickable(musicHint) { YtmPageFragment.openHistory(requireActivity().supportFragmentManager) }
+        recentBox.addView(musicHint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(16), dp(10), dp(16), dp(2))
         })
         list.addView(recentBox)
 
@@ -151,25 +173,42 @@ class LibraryFragment : BaseFragment() {
                     .sortedByDescending { it.accessDate }
                     .distinctBy { it.streamId }
                     .take(15)
-                    .map { it.streamEntity }
+                    .map { it.streamEntity to it.accessDate.toInstant().toEpochMilli() }
             }.getOrDefault(emptyList())
             view?.post { showRecent(items) }
         }.start()
     }
 
-    private fun showRecent(items: List<StreamEntity>) {
+    private fun showRecent(items: List<Pair<StreamEntity, Long>>) {
         if (!isAdded) return
         val c = requireContext()
         recentRow.removeAllViews()
         recentBox.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         val w = if (tablet) 260 else 180
-        for (s in items) {
+        // 음악 탭(노래 모드)에서 들은 곡 → 누르면 영상 화면이 아니라 바로 음악으로
+        val music = BtMusicHistory.list(c).associateBy { it.id }
+        var musicCount = 0
+        for ((s, seenAt) in items) {
+            val vid = YtApi.videoIdFromUrl(s.url)
+            // 마지막으로 튼 게 음악 탭(노래 모드)일 때만 — 그 뒤에 영상으로 다시 봤으면 영상 화면으로
+            // (음악 기록은 10초 들은 뒤 남고, 시청 기록은 틀 때 남음 → 음악 기록이 시청 기록보다 앞서면 영상으로 본 것)
+            val song = vid?.let { music[it] }?.takeIf { it.at >= seenAt - 5_000 }
+            if (song != null) musicCount++
             val card = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(6), 0, dp(6), dp(4))
             }
             val (box, img, _) = BtUi.thumbBox(c, w, playlist = false)
             CoilHelper.loadThumbnail(img, s.thumbnailUrl)
+            if (song != null) {
+                // 왼쪽 위 작은 ♪ 표시: 음악으로 열림
+                box.addView(BtUi.icon(c, R.drawable.ic_music_note, 16, android.graphics.Color.WHITE).apply {
+                    background = BtUi.rounded(0xCC000000.toInt(), dp(12).toFloat())
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                }, android.widget.FrameLayout.LayoutParams(dp(24), dp(24), Gravity.START or Gravity.TOP).apply {
+                    setMargins(dp(6), dp(6), 0, 0)
+                })
+            }
             card.addView(box)
             val tv = BtUi.text(c, s.title, 15f, lines = 2).apply { setPadding(0, dp(6), 0, 0) }
             val uv = BtUi.text(c, s.uploader, 13f, alpha = 0.65f, lines = 1)
@@ -177,13 +216,21 @@ class LibraryFragment : BaseFragment() {
             card.addView(tv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
             card.addView(uv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
             BtUi.clickable(card) {
-                NavigationHelper.openVideoDetailFragment(
-                    c, requireActivity().supportFragmentManager,
-                    s.serviceId, s.url, s.title, null, false
-                )
+                if (song != null && vid != null) {
+                    BtMix.start(requireActivity(), vid, song.title, song.artist, song.thumb ?: s.thumbnailUrl)
+                } else {
+                    NavigationHelper.openVideoDetailFragment(
+                        c, requireActivity().supportFragmentManager,
+                        s.serviceId, s.url, s.title, null, false
+                    )
+                }
             }
             recentRow.addView(card)
         }
+        // 최근 본 것 중 노래가 여럿이면 '최근 들은 음악'으로 안내
+        val total = BtMusicHistory.list(c).size
+        musicHint.visibility = if (musicCount >= 2 && total > 0) View.VISIBLE else View.GONE
+        musicHintTitle.text = "최근 들은 음악 ${total}곡"
     }
 
     // ---------- 내 재생목록 (유튜브 계정) ----------

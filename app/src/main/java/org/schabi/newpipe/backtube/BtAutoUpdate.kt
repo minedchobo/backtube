@@ -38,7 +38,22 @@ object BtAutoUpdate {
         c.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
     }.getOrDefault(false)
 
-    fun ready(c: Context, code: Int): File? = File(dir(c), "backtube-$code.apk").takeIf { it.isFile && it.length() > 1_000_000 }
+    fun ready(c: Context, code: Int): File? = File(dir(c), "backtube-$code.apk").takeIf { it.isFile && it.length() > 1_000_000 && isVersion(c, it, code) }
+
+    /** 받은 APK 파일 속 버전 번호 (못 읽으면 -1) */
+    fun apkCode(c: Context, f: File): Long = runCatching {
+        c.packageManager.getPackageArchiveInfo(f.path, 0)?.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }
+    }.getOrNull() ?: -1L
+
+    /**
+     * 받아 둔 파일이 정말 그 버전인지. 이름만 보고 쓰면, 잘못 올라간 파일(2.1.4 이름에 2.1.3 내용)을 받아 둔 폰이
+     * 고친 파일이 올라와도 옛 파일만 계속 설치해 '업데이트 → 또 업데이트' 를 끝없이 반복했음. 다르면 지움.
+     */
+    fun isVersion(c: Context, f: File, code: Int): Boolean {
+        if (apkCode(c, f) == code.toLong()) return true
+        runCatching { f.delete() }
+        return false
+    }
 
     /** 새 버전 발견 → 뒤에서 받아 둠. 받기 시작했으면(또는 이미 있으면) true → 업데이트 창은 안 띄움 */
     fun prepare(c: Context, code: Int, apk: String, download: (String, File) -> Boolean): Boolean {

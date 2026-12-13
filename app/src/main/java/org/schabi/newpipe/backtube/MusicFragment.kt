@@ -684,7 +684,11 @@ class MusicFragment : BaseFragment() {
         val mixBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         body.addView(mixBox)
         // 내 보관함에 있는 음악: 음악이 든 재생목록만 (사진 4장 모음)
-        body.addView(BtUi.section(c, "내 보관함에 있는 음악"))
+        // 더보기 → 음악 재생목록 전체를 바둑판으로
+        body.addView(BtUi.sectionWithMore(c, "내 보관함에 있는 음악") {
+            val m = musicLists
+            showAllLibraryMusic(tiles.filter { t -> t.third == null || (m != null && m.containsKey(t.first)) }, m)
+        })
         val w = if (resources.configuration.smallestScreenWidthDp >= 600) 180 else 150
         val strip = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1076,8 +1080,63 @@ class MusicFragment : BaseFragment() {
         o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) } } }
     }.getOrNull()
 
+    /** '내 보관함에 있는 음악 · 더보기' 로 연 전체 화면 (곡 목록을 열거나 재생하면 닫음) */
+    private var moreDialog: android.app.Dialog? = null
+
+    /** '내 보관함에 있는 음악' 전체: 위 줄과 같은 칸을 바둑판으로 (유튜브 뮤직 보관함처럼) */
+    private fun showAllLibraryMusic(list: List<Triple<String, String, YtApi.Playlist?>>, music: Map<String, List<String>>?) {
+        val a = activity ?: return
+        moreDialog?.dismiss()
+        val d = android.app.Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val bg = org.schabi.newpipe.util.ThemeHelper.resolveColorFromAttr(a, android.R.attr.colorBackground)
+            .takeIf { it != 0 } ?: BtSheet.bg(a)
+        val root = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            // 앱 화면과 같은 바탕 (테마 색을 그대로 쓰면 회색으로 떠 보였음)
+            val appBg = a.window?.decorView?.background?.constantState?.newDrawable()
+            if (appBg != null) background = appBg else setBackgroundColor(bg)
+        }
+        // 맨 위: ← 내 보관함에 있는 음악
+        val bar = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(16), dp(6))
+        }
+        val back = BtUi.icon(a, R.drawable.ic_arrow_back, 26).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        BtUi.clickable(back) { d.dismiss() }
+        bar.addView(back, LinearLayout.LayoutParams(dp(50), dp(50)))
+        bar.addView(BtUi.text(a, "내 보관함에 있는 음악", 20f, bold = true).apply { setPadding(dp(8), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        root.addView(bar)
+        val grid = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), dp(24)) }
+        val sw = resources.configuration.screenWidthDp
+        val cols = (sw / 180).coerceIn(2, 6)
+        var row: LinearLayout? = null
+        list.forEachIndexed { i, t ->
+            if (i % cols == 0) {
+                row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+                grid.addView(row)
+            }
+            row!!.addView(tile(t.first, t.second, t.third, music?.get(t.first)), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        val rest = (cols - list.size % cols) % cols
+        repeat(rest) { row?.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
+        if (music == null) {
+            grid.addView(BtUi.text(a, "음악 재생목록을 확인하는 중이에요. 잠시 뒤 다시 열면 더 보여요.", 14f, alpha = 0.6f).apply {
+                setPadding(dp(10), dp(12), dp(10), 0)
+            })
+        }
+        root.addView(ScrollView(a).apply { addView(grid) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        d.setContentView(root)
+        d.window?.setLayout(MATCH_PARENT, MATCH_PARENT)
+        a.window?.statusBarColor?.let { d.window?.statusBarColor = it }
+        d.setOnDismissListener { if (moreDialog === d) moreDialog = null }
+        moreDialog = d
+        d.show()
+    }
+
     /** 재생목록 화면 열기 (바로 틀지 않고 곡 목록 · ▶ 로 시작) */
     private fun openList(id: String, title: String) {
+        moreDialog?.dismiss()
         val fm = requireActivity().supportFragmentManager
         when (id) {
             YtmPageFragment.LIKED_ID -> YtmPageFragment.openLiked(fm)
@@ -1173,6 +1232,7 @@ class MusicFragment : BaseFragment() {
     }
 
     private fun playList(id: String, title: String, thumb: String?) {
+        moreDialog?.dismiss()
         if (busy) return
         busy = true
         val c = requireContext()
