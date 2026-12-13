@@ -225,8 +225,18 @@ public class MainFragment extends BaseFragment
         // 폰은 탭이 폭을 꽉 채우므로 오른쪽에 검색 단추 자리를 비움 (태블릿은 탭이 가운데라 필요 없음)
         if (binding != null) {
             final var tp = (RelativeLayout.LayoutParams) binding.mainTabLayout.getLayoutParams();
-            final int me = on && !wideTopTabs()
-                    ? (int) (46 * getResources().getDisplayMetrics().density) : 0;
+            // 태블릿: 오른쪽 '지금 재생 중' 칸이 생겨 탭 줄이 좁아지면 [알림][검색][계정] 이 '보관함' 위에 겹쳤음
+            // → 그 줄 폭만큼 비워 둠 (넓을 땐 탭이 가운데라 거의 그대로)
+            final float dn = getResources().getDisplayMetrics().density;
+            final int me;
+            if (!on) {
+                me = 0;
+            } else if (wideTopTabs()) {
+                me = wideSearchBtn instanceof ViewGroup
+                        ? (int) ((((ViewGroup) wideSearchBtn).getChildCount() * 48 + 6) * dn) : 0;
+            } else {
+                me = (int) (46 * dn);
+            }
             if (tp.getMarginEnd() != me) {
                 tp.setMarginEnd(me);
                 binding.mainTabLayout.setLayoutParams(tp);

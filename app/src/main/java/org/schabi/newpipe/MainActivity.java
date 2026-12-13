@@ -534,6 +534,7 @@ public class MainActivity extends AppCompatActivity {
         org.schabi.newpipe.backtube.UpdateChecker.INSTANCE.onResume(this);
         // 귤튜브: 음악일 땐 아래 작은 플레이어를 스포티파이 모양으로
         org.schabi.newpipe.backtube.MusicMiniBar.attach(this);
+        org.schabi.newpipe.backtube.BtSidePanel.attach(this);
         org.schabi.newpipe.backtube.BtDownloadToast.setHost(this);
         // 귤튜브: 업데이트 전에 로그인한 사용자 → Drive 권한 추가 안내
         org.schabi.newpipe.backtube.BtDrivePrompt.INSTANCE.check(this);

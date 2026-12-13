@@ -255,7 +255,10 @@ object BtLyrics {
     }
 
     /** 영상 제목 → 곡명 */
-    fun cleanTitle(t: String): String {
+    private val underSepRx = Regex("""\s+_\s+""")
+
+    fun cleanTitle(t0: String): String {
+        val t = t0.replace(underSepRx, " - ")
         Regex("「([^」]+)」").find(t)?.let { return it.groupValues[1].trim() }
         Regex("『([^』]+)』").find(t)?.let { return it.groupValues[1].trim() }
         var s = t
@@ -291,6 +294,46 @@ object BtLyrics {
                 ?: segs.first()
         }
     }
+
+    /**
+     * 곡 크레딧: 유튜브 음원 설명("Provided to YouTube by …", "Composer: …", "작사 : …")에서
+     * 역할 → 이름 들을 뽑음. 같은 역할은 한 줄로 합침.
+     */
+    fun parseCredits(desc: String): List<Pair<String, String>> {
+        val names = linkedMapOf(
+            "lyricist" to "작사", "작사" to "작사", "writer" to "작사·작곡", "songwriter" to "작사·작곡",
+            "composer" to "작곡", "작곡" to "작곡", "arranger" to "편곡", "편곡" to "편곡",
+            "producer" to "프로듀서", "프로듀서" to "프로듀서", "executive producer" to "총괄 프로듀서",
+            "featured artist" to "피처링", "associated performer" to "참여 연주·보컬", "vocal" to "보컬", "background vocal" to "코러스", "chorus" to "코러스",
+            "guitar" to "기타", "bass" to "베이스", "piano" to "피아노", "keyboard" to "키보드", "drums" to "드럼", "strings" to "현악",
+            "mixing engineer" to "믹싱", "mixer" to "믹싱", "mix engineer" to "믹싱", "mastering engineer" to "마스터링", "recording engineer" to "녹음",
+            "engineer" to "엔지니어", "studio personnel" to "스튜디오", "music publisher" to "퍼블리셔",
+            "released on" to "발매일", "발매일" to "발매일",
+        )
+        val out = linkedMapOf<String, MutableList<String>>()
+        fun add(k: String, v: String) {
+            val l = out.getOrPut(k) { mutableListOf() }
+            v.split(Regex("\\s*[,/&]\\s*")).map { it.trim() }.filter { it.isNotEmpty() && it !in l }.forEach { l += it }
+        }
+        for (raw in desc.lines()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            Regex("^Provided to YouTube by (.+)$", RegexOption.IGNORE_CASE).find(line)?.let { add("제공", it.groupValues[1].trim()); continue }
+            if (line.startsWith("℗")) { out.getOrPut("권리") { mutableListOf() }.add(line.removePrefix("℗").trim()); continue }
+            val m = Regex("^([A-Za-z가-힣 ]{2,24})\\s*[:：]\\s*(.+)$").find(line) ?: continue
+            val key = names[m.groupValues[1].trim().lowercase()] ?: continue
+            add(key, m.groupValues[2].trim())
+        }
+        val order = listOf("작사", "작곡", "작사·작곡", "편곡", "피처링", "프로듀서", "총괄 프로듀서", "보컬", "코러스", "참여 연주·보컬",
+            "기타", "베이스", "피아노", "키보드", "드럼", "현악", "녹음", "믹싱", "마스터링", "엔지니어", "스튜디오", "퍼블리셔", "제공", "권리", "발매일")
+        return out.entries.filter { it.value.isNotEmpty() }
+            .sortedBy { order.indexOf(it.key).let { i -> if (i < 0) 99 else i } }
+            .map { it.key to it.value.take(8).joinToString(", ") }
+    }
+
+    /** 예전에 저장된 'OO | 부제 | 채널 믹스' 같은 믹스 이름도 곡 이름만 ('될지도 모르잖아 믹스') */
+    fun cleanMixName(t: String): String =
+        if (t.endsWith(" 믹스")) displayTitle(t.removeSuffix(" 믹스")) + " 믹스" else t
 
     /** 음악 화면에 보일 곡 이름 (스포티파이처럼 '가수 - '·'(Official Video)' 뺌). 이상하면 원래 제목 */
     fun displayTitle(t: String?): String {
@@ -425,7 +468,9 @@ object BtLyrics {
      *  '[LV] 꿈꾸던 어른이 되었나요? - 머무르 (여자 버전 Cover) | Cover by GEENY' → [꿈꾸던 어른이 되었나요?, 머무르], 머무르
      *  '꿈꾸던 이적이 되었나요 (원곡: 머무르-꿈꾸던 어른이 되었나요)' → [꿈꾸던 어른이 되었나요, …], 머무르
      */
-    fun parseSong(title: String, uploader: String?): Parsed {
+    fun parseSong(title0: String, uploader: String?): Parsed {
+        // '[MV] IU(아이유) _ Blueming(블루밍)' 처럼 ' _ ' 로 가수·곡을 나눈 제목
+        val title = title0.replace(underSepRx, " - ")
         var origArtist: String? = null
         var origSong: String? = null
         origRx.find(title)?.let { m ->

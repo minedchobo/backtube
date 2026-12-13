@@ -209,6 +209,27 @@ object YtMusic {
     private fun ytBrowse(c: Context, browseId: String): JSONObject = ytPost(c, "browse", JSONObject().put("browseId", browseId))
 
     /** 영상 설명란 (가사 찾기용 — 재생이 막힌 영상도 설명은 옴). 없으면 null */
+    /**
+     * 유튜브 뮤직 '노래 크레딧' 창 (browseId MPTC+영상 ID): 역할(실연자·작곡가·작사가·제작자·출처) → 이름들.
+     * 공식 음원이 아니면 404 → null.
+     */
+    fun songCredits(c: Context, videoId: String): List<Pair<String, String>>? = runCatching {
+        val json = post(c, "browse", JSONObject().put("browseId", "MPTC$videoId"))
+        val d = json.optJSONArray("onResponseReceivedActions")?.optJSONObject(0)?.optJSONObject("openPopupAction")
+            ?.optJSONObject("popup")?.optJSONObject("dismissableDialogRenderer") ?: return@runCatching null
+        val secs = d.optJSONArray("sections") ?: return@runCatching null
+        val out = ArrayList<Pair<String, String>>()
+        for (i in 0 until secs.length()) {
+            val sec = secs.optJSONObject(i) ?: continue
+            val r = sec.keys().asSequence().firstOrNull()?.let { sec.optJSONObject(it) } ?: continue
+            val title = runs(r.optJSONObject("title")).trim()
+            val names = runs(r.optJSONObject("subtitle")).ifBlank { runs(r.optJSONObject("description")) }
+                .split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (title.isNotEmpty() && names.isNotEmpty()) out += title to names.joinToString(", ")
+        }
+        out.ifEmpty { null }
+    }.getOrNull()
+
     fun videoDescription(c: Context, videoId: String): String? = runCatching {
         ytPost(c, "player", JSONObject().put("videoId", videoId)).optJSONObject("videoDetails")?.optString("shortDescription")
     }.getOrNull()?.ifBlank { null }

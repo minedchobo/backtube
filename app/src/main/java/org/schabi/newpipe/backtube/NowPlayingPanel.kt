@@ -21,6 +21,9 @@ class NowPlayingPanel(private val a: Activity) {
     /** 곡이 바뀌면 부름 (음악 탭의 '이어 듣기' 카드 새로 그리기) */
     var onSongChanged: (() -> Unit)? = null
 
+    /** 칸이 보이게/숨게 바뀌면 (메인 화면 폭 맞추기) */
+    var onShownChanged: (() -> Unit)? = null
+
     val view: FrameLayout = FrameLayout(a).apply {
         visibility = View.GONE
         addView(np.root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -29,7 +32,7 @@ class NowPlayingPanel(private val a: Activity) {
     init {
         np.onEmpty = { empty ->
             val want = if (empty) View.GONE else View.VISIBLE
-            if (view.visibility != want) view.visibility = want
+            if (view.visibility != want) { view.visibility = want; onShownChanged?.invoke() }
         }
         np.onItemChanged = { onSongChanged?.invoke() }
     }

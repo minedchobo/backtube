@@ -65,6 +65,10 @@ class MusicNowPlaying private constructor(
     private var artTarget = 1f
     private var artAnim: android.animation.ValueAnimator? = null
     private var queueHost: FrameLayout? = null
+    /** 재생목록이 칸 안에 늘 펼쳐져 있는지 (아니면 ≡·'재생목록 열기'로 창에 띄움) */
+    private val inPanelQueue get() = embedded && queueHost != null
+    /** 오른쪽 칸의 '다음 순서' 카드 */
+    private var nextBox: LinearLayout? = null
     private var shownQ: PlayQueue? = null
     private var shownQSize = -1
     private val miniArt = ImageView(a).apply {
@@ -88,7 +92,11 @@ class MusicNowPlaying private constructor(
     private val art = ImageView(a)
     private val artBox = object : FrameLayout(a) {
         override fun onMeasure(w: Int, h: Int) {
-            val maxH = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+            // 넓은 가로 화면: 왼쪽 칸 높이에서 위 줄·제목·진행 줄·조작 단추·아이콘 줄(약 360dp)을 뺀 만큼
+            val maxH = if (wideFull) {
+                val h = if (root.height > 0) root.height else resources.displayMetrics.heightPixels
+                (h - BtUi.dp(a, 360)).coerceAtLeast(BtUi.dp(a, 110))
+            } else (resources.displayMetrics.heightPixels * 0.42f).toInt()
             val side = if (embedded) minOf(MeasureSpec.getSize(w), (embedArtFull.coerceAtLeast(0) * artFrac).toInt())
                 else minOf(MeasureSpec.getSize(w), maxH)
             val spec = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY)
@@ -314,26 +322,9 @@ class MusicNowPlaying private constructor(
         icons.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         ico(R.drawable.ic_share) { share() }
         ico(R.drawable.ic_list) { openSheet(0) }
-        if (!embedded) col.addView(icons)
-        if (embedded) {
-            // [플레이어 | 재생목록 전체] — 그림이 재생목록을 밀어내지 않게 재생목록이 남은 높이를 다 씀
-            col.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
-            val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-            wrap.addView(col, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            val qh = FrameLayout(a)
-            queueHost = qh
-            wrap.addView(qh, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            root.addView(wrap, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            // 칸 높이를 보고 큰 그림 크기 결정: 그림·버튼 아래에 재생목록이 넉넉히(약 4곡) 보이게
-            root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
-                if (b - t == ob - ot && r - l == or2 - ol && embedArtFull >= 0) return@addOnLayoutChangeListener
-                val avail = (b - t) - dp(230) - dp(330)
-                val full = minOf(avail, (r - l) - dp(32), (a.resources.displayMetrics.heightPixels * 0.42f).toInt())
-                embedArtFull = if (full < dp(120)) 0 else full
-                root.post { applyArtFrac(artFrac) }
-            }
-        }
-        if (!embedded) buildFullScreen(col)
+        col.addView(icons)
+        if (embedded) buildPanel(col)
+        if (!embedded) { if (wideFull) buildFullScreenWide(col) else buildFullScreen(col) }
 
         BtUi.clickable(playBtn) { player()?.playPause(); tick() }
         BtUi.clickable(prevBtn) { player()?.playPrevious() }
@@ -354,6 +345,99 @@ class MusicNowPlaying private constructor(
             override fun onStartTrackingTouch(s: SeekBar) { dragging = true }
             override fun onStopTrackingTouch(s: SeekBar) { dragging = false; player()?.seekTo(s.progress.toLong()) }
         })
+    }
+
+    /**
+     * 오른쪽 칸 (스포티파이처럼): [그림 · 제목 · 막대 · 단추 · 아이콘] 아래로 '가사' 카드 · '다음 순서' 카드 —
+     * 칸 전체가 한 번에 위아래로 넘어감. 재생목록 전체는 ≡ 나 '재생목록 열기'로 창에.
+     */
+    private fun buildPanel(col: LinearLayout) {
+        val page = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(16)) }
+        page.addView(col, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        fun card(titleText: String, action: String?, go: (() -> Unit)?): LinearLayout {
+            val c = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                background = BtUi.rounded(0x26FFFFFF, dp(16).toFloat())
+                setPadding(dp(4), dp(10), dp(4), dp(10)); clipToOutline = true
+            }
+            val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(8), dp(2)) }
+            head.addView(BtUi.text(a, titleText, 16f, bold = true).apply { setTextColor(white) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (go != null) {
+                if (action != null) head.addView(BtUi.text(a, action, 13f, bold = true).apply {
+                    setTextColor(BtUi.ACCENT); setPadding(dp(8), dp(6), dp(8), dp(6)); BtUi.clickable(this) { go() }
+                })
+                else head.addView(ctl(R.drawable.ic_fullscreen, 22).apply {
+                    background = BtUi.rounded(0x33000000, dp(20).toFloat()); BtUi.clickable(this) { go() }
+                }, LinearLayout.LayoutParams(dp(38), dp(38)))
+            }
+            c.addView(head)
+            page.addView(c, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(12), dp(4), dp(12), dp(10)) })
+            return c
+        }
+        val lc = card("가사", null) { openSheet(1) }
+        val lb = FrameLayout(a)
+        lc.addView(lb, LinearLayout.LayoutParams(MATCH_PARENT, dp(300)))
+        lyricsBox = lb
+        val nc = card("다음 순서", "재생목록 열기") { openSheet(0) }
+        val nb = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        nc.addView(nb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        nextBox = nb
+        val scroll = ScrollView(a).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(page) }
+        root.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // 그림 크기: 칸 너비에 맞추되 높이의 절반을 넘지 않게 (아래 가사 카드가 조금 보이게)
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+            if (b - t == ob - ot && r - l == or2 - ol && embedArtFull >= 0) return@addOnLayoutChangeListener
+            val full = minOf((r - l) - dp(32), ((b - t) * 0.5f).toInt())
+            embedArtFull = if (full < dp(120)) 0 else full
+            root.post { applyArtFrac(1f) }
+        }
+    }
+
+    /** '다음 순서' 카드: 다음 곡 한 줄 (누르면 그 곡으로) */
+    private fun paintNext(q: PlayQueue?) {
+        val b = nextBox ?: return
+        b.removeAllViews()
+        val n = q?.let { qq -> qq.getItem(qq.index + 1) }
+        if (n == null) {
+            b.addView(BtUi.text(a, "다음 곡이 없어요", 14f).apply { setTextColor(dim); setPadding(dp(14), dp(6), dp(14), dp(6)) })
+            return
+        }
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(6), dp(12), dp(4)) }
+        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = BtUi.rounded(0x33FFFFFF, dp(6).toFloat()); clipToOutline = true }
+        CoilHelper.loadThumbnail(img, n.thumbnails)
+        row.addView(img, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val tc = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        val t1 = BtUi.text(a, shownTitle(n), 15f, bold = true, lines = 1).apply { setTextColor(white); ellipsize = TextUtils.TruncateAt.END }
+        val t2 = BtUi.text(a, BtTitles.channelName(n.url, n.uploader) ?: n.uploader, 13f, lines = 1).apply { setTextColor(dim); ellipsize = TextUtils.TruncateAt.END }
+        tc.addView(t1); tc.addView(t2)
+        row.addView(tc, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        BtUi.clickable(row) { player()?.playNext() }
+        b.addView(row)
+    }
+
+    /** 넓은 가로 화면(태블릿 가로 등)에서 전체 화면: 가운데 좁은 한 줄 대신 [그림·조작 | 가사] 두 칸 (스포티파이처럼) */
+    private val wideFull: Boolean get() =
+        !embedded && a.resources.configuration.let { it.screenWidthDp >= 720 && it.screenWidthDp > it.screenHeightDp }
+
+    private fun buildFullScreenWide(col: LinearLayout) {
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(24), dp(16)) }
+        row.addView(col, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        val card = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = BtUi.rounded(0x26FFFFFF, dp(16).toFloat())
+            setPadding(dp(4), dp(10), dp(4), dp(10)); clipToOutline = true
+        }
+        val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(8), 0) }
+        head.addView(BtUi.text(a, "가사", 17f, bold = true).apply { setTextColor(white) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(ctl(R.drawable.ic_fullscreen, 22).apply {
+            background = BtUi.rounded(0x33000000, dp(20).toFloat()); BtUi.clickable(this) { openSheet(1) }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        card.addView(head)
+        val box = FrameLayout(a)
+        card.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        lyricsBox = box
+        row.addView(card, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.1f).apply { setMargins(dp(20), dp(56), 0, 0) })
+        root.addView(row, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     /** 전체 화면: 한 화면(지금 곡) + 아래로 밀면 가사·관련 항목 카드, 맨 위에서 끌어내리면 닫힘 */
@@ -514,7 +598,7 @@ class MusicNowPlaying private constructor(
 
     /** 재생목록 다시 그리기 (오른쪽 칸 = 아래 칸, 전체 화면 = 아래 창의 재생목록 탭) */
     private fun refreshQueue() {
-        if (embedded) {
+        if (inPanelQueue) {
             val h = queueHost ?: return
             h.removeAllViews()
             queueList = null
@@ -523,7 +607,7 @@ class MusicNowPlaying private constructor(
     }
 
     private fun refreshQueueIfShown() {
-        if (embedded || (sheet != null && sheetTab == 0)) refreshQueue()
+        if (inPanelQueue || (sheet != null && sheetTab == 0)) refreshQueue()
     }
 
     /** 오른쪽 칸: 보이기 시작 */
@@ -750,16 +834,18 @@ class MusicNowPlaying private constructor(
         val p = player()
         val q = p?.playQueue
         val it = q?.item
-        if (p == null || q == null || it == null) { onEmpty?.invoke(true); shownQ = null; return }
+        // 오른쪽 칸은 음악(작은 음악 플레이어가 뜨는 재생)일 때만 — 영상을 보는 중엔 숨김
+        if (p == null || q == null || it == null || (embedded && q !is org.schabi.newpipe.player.playqueue.MusicPlayQueue)) { onEmpty?.invoke(true); shownQ = null; return }
         onEmpty?.invoke(false)
         // 재생목록이 통째로 바뀌었거나(믹스 시작 등) 곡이 늘고 줄면 목록도
-        if (q !== shownQ || (embedded && queueList == null)) {
+        if (q !== shownQ || (inPanelQueue && queueList == null)) {
             if (q !== shownQ) { editMode = false; picked.clear() }
             shownQ = q; shownQSize = q.size()
             refreshQueueIfShown()
         } else if (q.size() != shownQSize) {
             shownQSize = q.size()
             queueList?.takeIf { l -> l.scrollState == RecyclerView.SCROLL_STATE_IDLE && !editMode }?.adapter?.notifyDataSetChanged()
+            paintNext(q)
         }
         pendingId?.let { pid ->
             if (YtApi.videoIdFromUrl(it.url) != pid && System.currentTimeMillis() < pendingUntil) return
@@ -817,11 +903,11 @@ class MusicNowPlaying private constructor(
         // 열려 있는 아래 창도 새 곡으로. 재생목록 탭은 다시 만들지 않고 표시만 바꿈
         // (예전엔 목록을 새로 그리며 고른 곡을 맨 위로 '뚝' 끌어올렸음 → 제자리에서 부드럽게)
         val ql = queueList
-        if ((embedded || (sheet != null && sheetTab == 0)) && ql != null && !editMode) {
+        if ((inPanelQueue || (sheet != null && sheetTab == 0)) && ql != null && !editMode) {
             ql.adapter?.notifyDataSetChanged()
             val lm = ql.layoutManager as? LinearLayoutManager
             val cur = q.index
-            if (embedded && lm != null && ql.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+            if (inPanelQueue && lm != null && ql.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
                 // 오른쪽 칸은 목록이 낮으니 지금 곡을 맨 위로 (다음 곡들이 바로 아래 보이게)
                 ql.post {
                     lm.startSmoothScroll(object : androidx.recyclerview.widget.LinearSmoothScroller(a) {
@@ -832,8 +918,8 @@ class MusicNowPlaying private constructor(
                 ql.smoothScrollToPosition(cur)
             }
         }
-        if (sheet != null && (embedded || sheetTab != 0)) showTab(sheetTab)
-        fillLyricsCard(); fillRelatedCard()
+        if (sheet != null && (inPanelQueue || sheetTab != 0)) showTab(sheetTab)
+        fillLyricsCard(); fillRelatedCard(); paintNext(q)
         onItemChanged?.invoke()
     }
 
@@ -917,27 +1003,45 @@ class MusicNowPlaying private constructor(
         c.open(it.serviceId, it.url)
     }
 
+    /** ⋮ 메뉴 (스포티파이처럼): 맨 위에 앨범 그림·곡 이름·아티스트, 아래로 자주 쓰는 것부터 */
     private fun moreMenu() {
         val it = current() ?: return
-        BtSheet.show(a, it.title) { body, d ->
+        BtSheet.show(a, null) { body, d ->
+            val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(8), dp(22), dp(14)) }
+            val art = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = BtUi.rounded(0x33808080, dp(6).toFloat()); clipToOutline = true }
+            CoilHelper.loadThumbnail(art, it.thumbnails)
+            head.addView(art, LinearLayout.LayoutParams(dp(56), dp(56)))
+            val tc = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+            tc.addView(BtUi.text(a, shownTitle(it), 17f, bold = true, lines = 2).apply { ellipsize = TextUtils.TruncateAt.END })
+            tc.addView(BtUi.text(a, artist.text.toString().ifBlank { null } ?: BtTitles.channelName(it.url, it.uploader) ?: it.uploader, 14f, lines = 1).apply {
+                setTextColor(BtSheet.sub(a)); ellipsize = TextUtils.TruncateAt.END
+            })
+            head.addView(tc, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            body.addView(head)
+            body.addView(View(a).apply { setBackgroundColor(0x22808080) }, LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { bottomMargin = dp(4) })
+
             val likedNow = BtLikes.isLiked(a, videoId())
+            body.addView(BtSheet.row(a, R.drawable.ic_share, "공유", null) { d.dismiss(); share() })
+            body.addView(BtSheet.row(a, if (likedNow) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
+                if (likedNow) "좋아요 표시한 곡에서 빼기" else "좋아요 표시한 곡에 추가", null) { d.dismiss(); togglePlus() })
+            body.addView(BtSheet.row(a, R.drawable.ic_add_circle_outline, "플레이리스트에 추가", "내 유튜브 재생목록에 저장") { d.dismiss(); save() })
+            body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "재생 목록 보러가기", null) { d.dismiss(); openSheet(0) })
             if (embedded) {
                 body.addView(BtSheet.row(a, R.drawable.ic_mic, "가사", null) { d.dismiss(); openSheet(1) })
                 body.addView(BtSheet.row(a, R.drawable.ic_comment, "댓글", null) { d.dismiss(); openComments() })
             }
-            body.addView(BtSheet.row(a, R.drawable.ic_share, "공유", null) { d.dismiss(); share() })
             body.addView(BtSheet.row(a, R.drawable.ic_bt_translate, "가사 번역", trLang()?.let { trName(it) } ?: "꺼짐") { d.dismiss(); chooseTrLang() })
-            body.addView(BtSheet.row(a, R.drawable.ic_add_circle_outline, "플레이리스트에 추가", "내 유튜브 재생목록에 저장") { d.dismiss(); save() })
-            body.addView(BtSheet.row(a, if (likedNow) R.drawable.ic_bt_check_circle else R.drawable.ic_bt_add_circle,
-                if (likedNow) "좋아요 표시한 곡에서 빼기" else "좋아요 표시한 곡에 추가", null) { d.dismiss(); togglePlus() })
-            body.addView(BtSheet.row(a, R.drawable.ic_playlist_play, "재생 목록 보러가기", null) { d.dismiss(); openSheet(0) })
             body.addView(BtSheet.row(a, R.drawable.ic_bt_album, "앨범으로 가기", null) {
                 d.dismiss(); close(); YtmPageFragment.openAlbumOf(a, BtLyrics.cleanTitle(it.title), BtLyrics.cleanArtist(it.uploader))
             })
-            body.addView(BtSheet.row(a, R.drawable.ic_person, "아티스트로 이동하기", BtLyrics.cleanArtist(it.uploader)) {
-                d.dismiss(); close(); YtmPageFragment.openArtistByName(a, BtLyrics.cleanArtist(it.uploader) ?: it.uploader)
+            val who = artist.text.toString().ifBlank { null } ?: BtLyrics.cleanArtist(it.uploader) ?: it.uploader
+            body.addView(BtSheet.row(a, R.drawable.ic_person, "아티스트로 이동하기", who) {
+                d.dismiss(); close(); YtmPageFragment.openArtistByName(a, who)
             })
             body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 곡과 비슷한 노래로 끝없이") { d.dismiss(); startMix() })
+            body.addView(BtSheet.row(a, R.drawable.ic_info_outline, "곡 크레딧 보기", "작사·작곡·편곡·발매일") { d.dismiss(); showCredits() })
+            body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머",
+                if (BtAudio.sleepActive()) "남은 시간 ${BtAudio.sleepLabel()}" else "정한 시간이 되면 서서히 꺼짐") { d.dismiss(); BtAudio.showSleepSheet(a) { paintQueueBar() } })
             val savedNow = BtOffline.isSaved(a, current()?.let { YtApi.videoIdFromUrl(it.url) }, BtOffline.USER)
             body.addView(BtSheet.row(a, R.drawable.ic_file_download, if (savedNow) "오프라인 저장됨 · 지우기" else "오프라인 저장",
                 if (savedNow) "가사와 함께 폰에 저장돼 있어요" else "가사까지 폰에 받아 인터넷 없이 듣기") { d.dismiss(); download() })
@@ -945,8 +1049,6 @@ class MusicNowPlaying private constructor(
             body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "알람음으로 쓰기", "시계 앱 알람음 목록에 이 곡을 넣어요") {
                 d.dismiss(); BtAlarmSound.save(a, it.url, it.title)
             })
-            body.addView(BtSheet.row(a, R.drawable.ic_bt_timer, "수면 타이머",
-                if (BtAudio.sleepActive()) "남은 시간 ${BtAudio.sleepLabel()}" else "정한 시간이 되면 서서히 꺼짐") { d.dismiss(); BtAudio.showSleepSheet(a) { paintQueueBar() } })
             body.addView(BtSheet.row(a, R.drawable.ic_smart_display, "영상으로 보기", null) { d.dismiss(); showVideo() })
             it.uploaderUrl?.let { u ->
                 body.addView(BtSheet.row(a, R.drawable.ic_person, "채널 보기", it.uploader) {
@@ -955,6 +1057,34 @@ class MusicNowPlaying private constructor(
                 })
             }
         }
+    }
+
+    /** 곡 크레딧: 유튜브 음원 설명(자동 생성)의 작사·작곡·편곡·발매일 등을 정리해서 */
+    private fun showCredits() {
+        val it = current() ?: return
+        val vid = videoId() ?: return
+        val app = a.applicationContext
+        Toast.makeText(a, "크레딧을 불러오는 중…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val rows = YtMusic.songCredits(app, vid)
+                ?: YtMusic.videoDescription(app, vid)?.let { d -> BtLyrics.parseCredits(d) } ?: emptyList()
+            main.post {
+                if (a.isFinishing) return@post
+                BtSheet.show(a, "곡 크레딧") { body, _ ->
+                    val who = artist.text.toString().ifBlank { null } ?: BtTitles.channelName(it.url, it.uploader) ?: it.uploader
+                    val all = (if (rows.isEmpty()) listOf("곡" to shownTitle(it), "아티스트" to who) else listOf("곡" to shownTitle(it))) + rows
+                    for ((k, v) in all) {
+                        val r = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(10), dp(22), dp(10)) }
+                        r.addView(BtUi.text(a, v, 16f, bold = true))
+                        r.addView(BtUi.text(a, k, 13f).apply { setTextColor(BtSheet.sub(a)) })
+                        body.addView(r)
+                    }
+                    if (rows.isEmpty()) body.addView(BtUi.text(a, "이 곡은 유튜브에 크레딧 정보가 없어요", 14f).apply {
+                        setTextColor(BtSheet.sub(a)); setPadding(dp(22), dp(8), dp(22), dp(14))
+                    })
+                }
+            }
+        }.start()
     }
 
     /** 동영상: 이 화면을 닫고 원래 영상 화면을 크게 */
@@ -967,7 +1097,7 @@ class MusicNowPlaying private constructor(
     // ---------------- 아래 창: 다음 트랙 · 가사 · 관련 항목 ----------------
 
     private fun openSheet(tab: Int) {
-        if (embedded && tab == 0) {
+        if (inPanelQueue && tab == 0) {
             // 오른쪽 칸: 재생목록은 이미 아래에 → 지금 곡 자리로
             closeSheet()
             val q = player()?.playQueue
@@ -1033,7 +1163,7 @@ class MusicNowPlaying private constructor(
     fun closeSheet(): Boolean {
         val s = sheet ?: return false
         sheet = null; sheetBody = null; lyricScroll = null; lyricViews = emptyList(); lyricRows = emptyList(); lyricTrViews = emptyList(); lyricChip = null
-        if (!embedded) queueList = null
+        if (!inPanelQueue) queueList = null
         main.post { fillLyricsCard() }
         val fr = sheetFrame; val dim = sheetDim
         sheetFrame = null; sheetDim = null
@@ -1055,11 +1185,11 @@ class MusicNowPlaying private constructor(
         }
         val body = sheetBody ?: return
         body.removeAllViews()
-        if (!embedded) queueList = null
+        if (!inPanelQueue) queueList = null
         lyricScroll = null; lyricViews = emptyList(); lyricRows = emptyList(); lyricTrViews = emptyList(); lyricChip = null; lastLyricIdx = -1
         when (i) {
             // 오른쪽 칸은 재생목록이 아래에 늘 있으니 창에는 가사만
-            0 -> if (embedded) { closeSheet(); refreshQueue() } else body.addView(queueView())
+            0 -> if (inPanelQueue) { closeSheet(); refreshQueue() } else body.addView(queueView())
             1 -> body.addView(lyricsView(full = true))
             else -> body.addView(relatedView())
         }
@@ -1161,7 +1291,7 @@ class MusicNowPlaying private constructor(
         }
         val names = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         val hTitle = BtUi.text(a, if (editMode) "재생목록 수정" else "재생목록", if (embedded) 16f else 20f, bold = true).apply { setTextColor(white) }
-        val from = if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue) MusicResume.load(a)?.title?.ifEmpty { null } else null
+        val from = if (q is org.schabi.newpipe.player.playqueue.MusicPlayQueue) MusicResume.load(a)?.title?.ifEmpty { null }?.let { BtLyrics.cleanMixName(it) } else null
         val hSub = BtUi.text(a, if (editMode) "고른 곡 ${picked.size}개" else "${from ?: "재생목록"} 재생 중", if (embedded) 12f else 13f, lines = 1).apply {
             setTextColor(dim); ellipsize = TextUtils.TruncateAt.END
         }
@@ -1339,7 +1469,7 @@ class MusicNowPlaying private constructor(
         helper.attachToRecyclerView(rv)
         touchHelper = helper
         q?.let { (rv.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it.index, 0) }
-        if (embedded) {
+        if (inPanelQueue) {
             // 오른쪽 칸: 재생목록을 손으로 내리면 큰 그림을 접어 목록을 넓게, 맨 위로 올리면 다시 펼침
             // 믹스·셔플·반복·타이머 줄: 목록을 올리면(손가락 위로) 숨고, 살짝 내리면(손가락 아래로) 다시 나옴
             var acc = 0
@@ -1415,7 +1545,7 @@ class MusicNowPlaying private constructor(
             qShuffle = sh; qRepeat = rp; qTimer = tm
             paintQueueBar()
         }
-        if (embedded && !editMode) {
+        if (inPanelQueue && !editMode) {
             // 오른쪽 칸: 홈의 분류 칸처럼 목록 위에 두고, 목록을 올리면 숨김
             barRef = bar
             bar.setPadding(dp(10), dp(2), dp(10), dp(8))

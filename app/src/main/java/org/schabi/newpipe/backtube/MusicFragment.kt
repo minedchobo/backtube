@@ -107,8 +107,6 @@ class MusicFragment : BaseFragment() {
         })
     }
 
-    /** 태블릿 가로처럼 넓으면 오른쪽에 '지금 재생 중' 칸 */
-    private var nowPlaying: NowPlayingPanel? = null
     private fun wide() = resources.configuration.screenWidthDp >= 840
 
     /** 넓은 화면에서 음악 탭으로 틀면 영상은 작게 접고 오른쪽 칸으로 보여 줌 */
@@ -189,22 +187,9 @@ class MusicFragment : BaseFragment() {
         val scroll = ScrollView(c).apply { addView(BtUi.centered(c, outer, maxDp = 1100, wrapHeight = true)) }
         scrollView = scroll
         restoreScroll(scroll)
-        if (!wide()) {
-            nowPlaying = null
-            return scroll
-        }
-        // 넓은 화면: [음악 목록 | 지금 재생 중]
-        // 아래 작은 플레이어가 목록 쪽에만 걸치므로(오른쪽 칸은 아래 끝까지) 목록 끝에 그만큼 여백
-        scroll.clipToPadding = false
-        scroll.setPadding(0, 0, 0, resources.getDimensionPixelSize(org.schabi.newpipe.R.dimen.mini_player_height))
-        val np = NowPlayingPanel(requireActivity())
-        np.onSongChanged = { if (isAdded && view != null) view?.postDelayed({ if (isAdded) showResume() }, 600) }
-        nowPlaying = np
-        return LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(scroll, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            addView(np.view, LinearLayout.LayoutParams(dp(400), MATCH_PARENT).apply { setMargins(dp(4), dp(10), dp(14), dp(14)) })
-        }
+        // 넓은 화면의 오른쪽 '지금 재생 중' 칸은 이제 앱 전체에 하나(BtSidePanel, 어느 탭이든) — 여기엔 따로 두지 않음.
+        // 곡이 바뀌면 '이어 듣기' 카드만 새로 (onResume 에서 연결)
+        return scroll
     }
 
     private var pills: List<TextView> = emptyList()
@@ -411,7 +396,7 @@ class MusicFragment : BaseFragment() {
 
     override fun onPause() {
         super.onPause()
-        nowPlaying?.stop()
+        activity?.let { BtSidePanel.panel(it)?.onSongChanged = null }
         MusicNowPlaying.onClosed = null
         BtLikes.removeListener(likesChanged)
         BtMusicHistory.removeListener(historyChanged)
@@ -419,7 +404,7 @@ class MusicFragment : BaseFragment() {
 
     override fun onResume() {
         super.onResume()
-        nowPlaying?.start()
+        BtSidePanel.panel(requireActivity())?.onSongChanged = { if (isAdded && view != null) view?.postDelayed({ if (isAdded) showResume() }, 600) }
         showResume()
         fillHistory()
         BtMusicHistory.addListener(historyChanged)
@@ -477,7 +462,7 @@ class MusicFragment : BaseFragment() {
         // 영어로 저장된 곡 이름·믹스 이름도 내 언어로 ('Love Expiry Date 믹스' → '이별기한 믹스')
         val cur = s.songs[s.index]
         val curUrl = "https://www.youtube.com/watch?v=" + cur.id
-        texts.addView(BtUi.text(c, (BtTitles.text(s.title) ?: s.title).let { t -> if (t.endsWith(" 믹스")) BtLyrics.displayTitle(t.removeSuffix(" 믹스")) + " 믹스" else t }, 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
+        texts.addView(BtUi.text(c, BtLyrics.cleanMixName(BtTitles.text(s.title) ?: s.title), 15f, lines = 1).apply { setPadding(0, dp(2), 0, 0) })
         texts.addView(BtUi.text(c, "${s.index + 1}번째 곡 · ${BtLyrics.displayTitle(BtTitles.shown(curUrl, cur.title) ?: cur.title)}", 13f, alpha = 0.7f, lines = 1))
         BtTitles.want(curUrl, cur.title) { if (isAdded && view != null) showResume() }
         // 믹스 이름의 첫 곡(시작 곡)도
