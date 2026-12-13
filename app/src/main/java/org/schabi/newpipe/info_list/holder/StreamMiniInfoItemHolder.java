@@ -68,8 +68,8 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
         final StreamInfoItem item = (StreamInfoItem) infoItem;
 
         // 귤튜브: 음원 제목이 영어로 와도 내 언어 이름으로 ('Love Expiry Date' → '이별기한')
-        org.schabi.newpipe.backtube.BtTitles.bind(itemVideoTitleView, item.getUrl(), item.getName());
-        itemUploaderView.setText(item.getUploaderName());
+        org.schabi.newpipe.backtube.BtTitles.bind(itemVideoTitleView, item.getUrl(), item.getName(),
+                itemUploaderView, item.getUploaderName());
 
         if (item.getDuration() > 0) {
             itemDurationView.setText(Localization.getDurationString(item.getDuration()));

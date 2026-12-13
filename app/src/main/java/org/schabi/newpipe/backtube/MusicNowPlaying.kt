@@ -1210,11 +1210,14 @@ class MusicNowPlaying private constructor(
                 val qq = q ?: return
                 val it = qq.getItem(position) ?: return
                 val isCur = position == qq.index
-                h.itemView.findViewById<TextView>(android.R.id.text1).apply {
-                    text = shownTitle(it); setTextColor(if (isCur) BtUi.ACCENT else white)
+                val t1 = h.itemView.findViewById<TextView>(android.R.id.text1).apply {
+                    text = shownTitle(it); setTextColor(if (isCur) BtUi.ACCENT else white); tag = it.url
                 }
-                h.itemView.findViewById<TextView>(android.R.id.text2).text =
-                    it.uploader + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else ""
+                val t2 = h.itemView.findViewById<TextView>(android.R.id.text2)
+                val sub = { BtTitles.channelName(it.url, it.uploader).orEmpty() + if (it.duration > 0) " · " + Localization.getDurationString(it.duration) else "" }
+                t2.text = sub()
+                // 아직 모르는 영어 음원 제목이면 유튜브 뮤직 이름을 받아 이 줄만 다시
+                BtTitles.want(it.url, it.title) { if (t1.tag == it.url) { t1.text = shownTitle(it); t2.text = sub() } }
                 CoilHelper.loadThumbnail(h.itemView.findViewById(android.R.id.icon), it.thumbnails)
                 h.itemView.setBackgroundColor(if (isCur) 0x22FFFFFF else 0)
                 val box = h.itemView.findViewById<ImageView>(android.R.id.checkbox)

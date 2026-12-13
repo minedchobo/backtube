@@ -66,8 +66,7 @@ data class StreamItem(
     }
 
     override fun bind(viewBinding: ListStreamItemBinding, position: Int) {
-        org.schabi.newpipe.backtube.BtTitles.bind(viewBinding.itemVideoTitleView, stream.url, stream.title)
-        viewBinding.itemUploaderView.text = stream.uploader
+        org.schabi.newpipe.backtube.BtTitles.bind(viewBinding.itemVideoTitleView, stream.url, stream.title, viewBinding.itemUploaderView, stream.uploader)
 
         if (stream.duration > 0) {
             viewBinding.itemDurationView.text = Localization.getDurationString(stream.duration)

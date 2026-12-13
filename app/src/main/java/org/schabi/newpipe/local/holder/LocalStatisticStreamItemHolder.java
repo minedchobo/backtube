@@ -87,8 +87,8 @@ public class LocalStatisticStreamItemHolder extends LocalItemHolder {
         final StreamStatisticsEntry item = (StreamStatisticsEntry) localItem;
 
         org.schabi.newpipe.backtube.BtTitles.bind(itemVideoTitleView,
-                item.getStreamEntity().getUrl(), item.getStreamEntity().getTitle());
-        itemUploaderView.setText(item.getStreamEntity().getUploader());
+                item.getStreamEntity().getUrl(), item.getStreamEntity().getTitle(),
+                itemUploaderView, item.getStreamEntity().getUploader());
 
         if (item.getStreamEntity().getDuration() > 0) {
             itemDurationView.

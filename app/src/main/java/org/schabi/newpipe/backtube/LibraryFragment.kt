@@ -171,11 +171,11 @@ class LibraryFragment : BaseFragment() {
             val (box, img, _) = BtUi.thumbBox(c, w, playlist = false)
             CoilHelper.loadThumbnail(img, s.thumbnailUrl)
             card.addView(box)
-            card.addView(BtUi.text(c, s.title, 15f, lines = 2).apply {
-                setPadding(0, dp(6), 0, 0)
-            }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
-            card.addView(BtUi.text(c, s.uploader, 13f, alpha = 0.65f, lines = 1),
-                LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            val tv = BtUi.text(c, s.title, 15f, lines = 2).apply { setPadding(0, dp(6), 0, 0) }
+            val uv = BtUi.text(c, s.uploader, 13f, alpha = 0.65f, lines = 1)
+            BtTitles.bind(tv, s.url, s.title, uv, s.uploader) // 영어 음원 제목·'X - Topic' 도 내 언어로
+            card.addView(tv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            card.addView(uv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
             BtUi.clickable(card) {
                 NavigationHelper.openVideoDetailFragment(
                     c, requireActivity().supportFragmentManager,

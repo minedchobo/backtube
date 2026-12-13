@@ -202,12 +202,12 @@ object BtTitles {
     }
 
     /** 채널 이름: 음원 채널('Kim Siwon - Topic')이면 내 언어 가수 이름('김시원'), 없으면 ' - Topic' 만 뗌 */
-    private val topicRx = Regex("(?i) *- *topic$")
+    private val topicRx = Regex("(?i)[  ]*[-‐-―][  ]*topic$")
 
     @JvmStatic
     fun channelName(url: String?, name: String?): String? {
         if (name == null || !topicRx.containsMatchIn(name)) return name
-        return songCached(YtApi.videoIdFromUrl(url))?.artist ?: name.replace(topicRx, "")
+        return (songCached(YtApi.videoIdFromUrl(url))?.artist ?: name).replace(topicRx, "").trim().ifEmpty { name }
     }
 
     /** 원래 제목이 들어간 글자(믹스 이름 등)를 내 언어로: 'Love Expiry Date 믹스' → '이별기한 믹스' */
@@ -241,11 +241,16 @@ object BtTitles {
 
     /** 목록 줄 제목 칸에: 지금 아는 이름을 쓰고, 모르면 물어서 오면(그 줄이 아직 같은 영상이면) 바꿈 */
     @JvmStatic
-    fun bind(v: android.widget.TextView, url: String?, name: String?) {
+    @JvmOverloads
+    fun bind(v: android.widget.TextView, url: String?, name: String?, sub: android.widget.TextView? = null, uploader: String? = null) {
         v.text = shown(url, name)
         v.setTag(org.schabi.newpipe.R.id.itemVideoTitleView, url)
+        sub?.text = channelName(url, uploader)
         want(url, name) {
-            if (v.getTag(org.schabi.newpipe.R.id.itemVideoTitleView) == url) v.text = shown(url, name)
+            if (v.getTag(org.schabi.newpipe.R.id.itemVideoTitleView) == url) {
+                v.text = shown(url, name)
+                sub?.text = channelName(url, uploader)
+            }
         }
     }
 
