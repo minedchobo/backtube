@@ -50,8 +50,18 @@ object YtMusic {
      */
     fun country(c: Context): String = chosenRegion(c) ?: YtAccount.channelCountry(c) ?: autoRegion(c)
 
-    /** 요청에 쓸 언어 = 고른 나라의 말 (일본 → 일본어처럼, 그 나라 앱에서 보는 것과 같게) */
+    /**
+     * 요청에 쓸 언어 = 휴대폰 언어 (한국어 폰에서 나라를 일본으로 골라도 '관련 항목'·칸 제목이 일본어로 섞이지 않게,
+     * 일본어 폰이면 그대로 일본어). 휴대폰 언어를 모를 때만 고른 나라의 말.
+     */
     fun lang(c: Context): String {
+        val dev = c.resources.configuration.locales[0]
+        when (dev.language) {
+            "" -> {}
+            "zh" -> return if (dev.country in listOf("TW", "HK", "MO") || dev.script == "Hant") "zh-TW" else "zh-CN"
+            "en" -> return if (dev.country in listOf("GB", "IE")) "en-GB" else "en"
+            else -> return dev.language
+        }
         val cc = country(c)
         return when (cc) {
             "KR" -> "ko"
