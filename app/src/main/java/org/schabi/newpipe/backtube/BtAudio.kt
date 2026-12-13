@@ -215,9 +215,7 @@ object BtAudio {
         val q = p.playQueue ?: return false
         if (q is MusicPlayQueue || p.repeatMode != com.google.android.exoplayer2.Player.REPEAT_MODE_OFF) return false
         if (org.schabi.newpipe.player.helper.PlayerHelper.isAutoQueueEnabled(c)) return false
-        val auto = p.btAutoQueuedItem ?: return false
-        val next = q.getItem(q.index + 1) ?: return false
-        return next === auto
+        return p.isBtAutoQueued(q.getItem(q.index + 1))
     }
 
     /** 수면 타이머: 멈출 시각 (0 = 꺼짐) */

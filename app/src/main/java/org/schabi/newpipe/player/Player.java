@@ -236,9 +236,9 @@ public final class Player implements PlaybackListener, Listener {
      * minimized to background and will change to the original player type automatically.
      */
     private boolean isAudioOnly = false;
-    /** 귤튜브: '다음 영상 자동 재생'으로 붙인 관련 영상 (끄면 여기서 멈춤) */
-    @Nullable
-    private PlayQueueItem btAutoQueuedItem = null;
+    /** 귤튜브: '다음 영상 자동 재생'으로 붙인 관련 영상들 (끄면 빼거나 여기서 멈춤) */
+    private final java.util.Set<PlayQueueItem> btAutoQueued =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private boolean isPrepared = false;
 
     /*//////////////////////////////////////////////////////////////////////////
@@ -2168,15 +2168,46 @@ public final class Player implements PlaybackListener, Listener {
         final PlayQueue autoQueue = PlayerHelper.autoQueueOf(info,
                 playQueue.getStreams());
         if (autoQueue != null && !autoQueue.getStreams().isEmpty()) {
-            btAutoQueuedItem = autoQueue.getStreams().get(0);
+            btAutoQueued.addAll(autoQueue.getStreams());
             playQueue.append(autoQueue.getStreams());
         }
     }
 
-    /** 귤튜브: 자동 재생으로 붙인 다음 영상 (없으면 null) */
-    @Nullable
-    public PlayQueueItem getBtAutoQueuedItem() {
-        return btAutoQueuedItem;
+    /** 귤튜브: 자동 재생으로 붙인 영상인지 */
+    public boolean isBtAutoQueued(@Nullable final PlayQueueItem item) {
+        return item != null && (item.isAutoQueued() || btAutoQueued.contains(item));
+    }
+
+    /**
+     * 귤튜브: '다음 영상 자동 재생'을 껐을 때 바로 정리.
+     * 내가 만든 대기열이면 자동으로 붙은 다음 영상만 빼고,
+     * 자동 재생만으로 생긴 대기열(처음 연 영상 + 자동 영상들)이면 지금 영상만 남기고 대기열을 없앰.
+     * 음악 재생목록은 건드리지 않음. 지금 보는 영상은 그대로 이어서 재생.
+     */
+    public void btRemoveAutoQueued() {
+        if (playQueue == null
+                || playQueue instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+            return;
+        }
+        final int cur = playQueue.getIndex();
+        final int size = playQueue.size();
+        int mine = 0;
+        for (int i = 0; i < size; i++) {
+            if (!isBtAutoQueued(playQueue.getItem(i))) {
+                mine++;
+            }
+        }
+        final boolean autoOnly = mine <= 1;
+        // 뒤에서부터 빼야 지금 영상 번호가 흔들리지 않음
+        for (int i = size - 1; i >= 0; i--) {
+            if (i == cur) {
+                continue;
+            }
+            final PlayQueueItem it = playQueue.getItem(i);
+            if (autoOnly || (i > cur && isBtAutoQueued(it))) {
+                playQueue.remove(i);
+            }
+        }
     }
 
     /** Re-evaluate auto-queue immediately when the user enables it during playback. */

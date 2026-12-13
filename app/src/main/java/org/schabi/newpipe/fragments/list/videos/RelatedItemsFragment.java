@@ -85,11 +85,14 @@ public class RelatedItemsFragment extends BaseListInfoFragment<InfoItem, Related
         headerBinding.autoplaySwitch.setOnCheckedChangeListener((compoundButton, b) -> {
             PreferenceManager.getDefaultSharedPreferences(requireContext()).edit()
                     .putBoolean(getString(R.string.auto_queue_key), b).apply();
-            if (b) {
-                final org.schabi.newpipe.player.Player player =
-                        org.schabi.newpipe.player.helper.PlayerHolder.getInstance().getPlayerOrNull();
-                if (player != null) {
+            final org.schabi.newpipe.player.Player player =
+                    org.schabi.newpipe.player.helper.PlayerHolder.getInstance().getPlayerOrNull();
+            if (player != null) {
+                if (b) {
                     player.autoQueueNextStreamIfNeeded();
+                } else {
+                    // 귤튜브: 이미 붙은 자동 영상은 바로 빼기 (자동으로만 생긴 대기열이면 없앰)
+                    player.btRemoveAutoQueued();
                 }
             }
         });

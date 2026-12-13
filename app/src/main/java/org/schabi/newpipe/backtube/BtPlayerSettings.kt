@@ -71,6 +71,7 @@ object BtPlayerSettings {
                 PreferenceManager.getDefaultSharedPreferences(a).edit()
                     .putBoolean(a.getString(R.string.auto_queue_key), on).apply()
                 if (on) runCatching { player.autoQueueNextStreamIfNeeded() }
+                else runCatching { player.btRemoveAutoQueued() } // 이미 붙은 자동 영상은 바로 빼기
                 Toast.makeText(a, if (on) "영상이 끝나면 다음 영상을 이어서 재생해요" else "영상이 끝나면 멈춰요",
                     Toast.LENGTH_SHORT).show()
             })
