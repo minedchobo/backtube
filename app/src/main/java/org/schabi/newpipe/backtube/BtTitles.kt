@@ -198,7 +198,7 @@ object BtTitles {
     @JvmStatic
     fun shownArtist(url: String?, name: String?): String? {
         val sg = songCached(YtApi.videoIdFromUrl(url)) ?: return null
-        return sg.artist?.takeIf { sg.title != name }
+        return sg.artist?.takeIf { sg.title != name || (needed() && !latinOnly(it)) }
     }
 
     /** 채널 이름: 음원 채널('Kim Siwon - Topic')이면 내 언어 가수 이름('김시원'), 없으면 ' - Topic' 만 뗌 */
@@ -206,8 +206,12 @@ object BtTitles {
 
     @JvmStatic
     fun channelName(url: String?, name: String?): String? {
-        if (name == null || !topicRx.containsMatchIn(name)) return name
-        return (songCached(YtApi.videoIdFromUrl(url))?.artist ?: name).replace(topicRx, "").trim().ifEmpty { name }
+        if (name == null) return null
+        val topic = topicRx.containsMatchIn(name)
+        val a = songCached(YtApi.videoIdFromUrl(url))?.artist?.replace(topicRx, "")?.trim()?.takeIf { it.isNotEmpty() }
+        // 'Kim Siwon - Topic' → '김시원', 영어 이름 가수 채널 'Yerin Baek' → '백예린' (유튜브 뮤직이 내 언어 이름을 줄 때만)
+        if (a != null && (topic || (needed() && latinOnly(name) && !latinOnly(a)))) return a
+        return if (topic) name.replace(topicRx, "").trim().ifEmpty { name } else name
     }
 
     /** 원래 제목이 들어간 글자(믹스 이름 등)를 내 언어로: 'Love Expiry Date 믹스' → '이별기한 믹스' */
@@ -234,6 +238,8 @@ object BtTitles {
                     byTitle[name!!] = sg.title
                     dirty()
                     if (onChanged != null) main.post(onChanged)
+                } else if (sg?.artist != null && !latinOnly(sg.artist) && onChanged != null) {
+                    main.post(onChanged) // 제목은 같아도 가수 이름이 내 언어로 ('0310' / 'Yerin Baek' → 백예린)
                 }
             } finally { pending.remove(id) }
         }
