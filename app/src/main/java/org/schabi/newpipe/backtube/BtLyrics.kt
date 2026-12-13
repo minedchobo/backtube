@@ -346,6 +346,13 @@ object BtLyrics {
         // '뛰어' / “Golden” 처럼 따옴표로만 싸여 있으면 벗김
         val q = "'‘’\"“”"
         if (s.length >= 3 && s.first() in q && s.last() in q) s = s.substring(1, s.length - 1).trim()
+        // "TAEYEON 태연 '11:11' MV" 처럼 '가수 '곡'' 꼴이 남았으면 따옴표 안의 곡만
+        if (s.any { it in q }) {
+            kpopRx.find(headOf(t).replace(koVerRx, " "))?.let { m ->
+                val song = m.groupValues[2].trim()
+                if (song.isNotEmpty() && !Regex("""[-–]\s*$""").containsMatchIn(m.groupValues[1])) return song
+            }
+        }
         return if (s.length < 2) t else s
     }
 
@@ -544,6 +551,20 @@ object BtLyrics {
      * 음악 화면·위젯에 보일 가수: 제목이 '가수 - 곡' 이면 그 가수 (가사 채널이 올린 영상에 채널 이름이 가수로 뜨지 않게).
      * 커버·자동 생성(- Topic) 채널·제목에 가수가 없으면 채널 이름.
      */
+    private var artistMemo: Triple<String?, String?, String?>? = null
+
+    /**
+     * 작은 플레이어·음악 기록에 쓰는 가수 이름: 재생 화면처럼 제목에서 ('TAEYEON 태연 '11:11' MV' → SMTOWN 대신 TAEYEON 태연),
+     * 제목에서 못 찾으면 채널 이름(Topic·내 언어 이름 처리). 자주 불려서 마지막 것만 기억.
+     */
+    fun shownArtist(url: String?, title: String?, uploader: String?): String? {
+        artistMemo?.let { (u, t, r) -> if (u == url && t == title) return r }
+        val da = runCatching { displayArtist(title, uploader) }.getOrNull()
+        val r = if (da.isNullOrBlank() || da == uploader) BtTitles.channelName(url, uploader) else da
+        artistMemo = Triple(url, title, r)
+        return r
+    }
+
     fun displayArtist(title: String?, uploader: String?): String {
         val up = uploader.orEmpty().replace(Regex("""(?i)\s*-\s*topic$"""), "").trim()
         if (title.isNullOrBlank() || Regex("""(?i)-\s*topic$""").containsMatchIn(uploader.orEmpty())) return up

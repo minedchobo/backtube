@@ -46,7 +46,8 @@ object BtMusicHistory {
         val url = item.url
         // 이름은 받아 둔 한국어 이름으로 (Somehow → 몇 번의 우연), 'OO | 부제 | 채널' 은 재생 화면처럼 곡 이름만
         val title = BtLyrics.displayTitle(BtTitles.shown(url, item.title) ?: item.title)
-        val artist = BtTitles.channelName(url, item.uploader)
+        // 가수는 재생 화면처럼 제목에서 ('TAEYEON 태연 '11:11' MV' 는 SMTOWN 대신 TAEYEON 태연), 못 찾으면 채널 이름
+        val artist = BtLyrics.shownArtist(url, item.title, item.uploader)
         val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: item.thumbnails.lastOrNull()?.url
         add(c, Entry(id, title, artist, thumb, System.currentTimeMillis()))
     }
