@@ -571,6 +571,8 @@ object BtLyrics {
         val p = runCatching { parseSong(title, uploader) }.getOrNull() ?: return up
         if (p.cover) return up
         val a = p.artist?.trim()?.takeIf { it.length in 1..40 } ?: return up
+        // 'W / X / Y' 처럼 곡 이름 안의 ' / ' 를 '곡 / 가수' 로 잘못 읽은 것 → 곡 이름 조각이면 채널 이름
+        if (norm(a).length <= 2 && norm(displayTitle(title)).contains(norm(a))) return up
         val c = cleanArtist(uploader)
         return if (c != null && norm(c) == norm(a)) up else a
     }

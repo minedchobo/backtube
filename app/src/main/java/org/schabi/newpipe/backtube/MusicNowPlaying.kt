@@ -366,7 +366,7 @@ class MusicNowPlaying private constructor(
                 if (action != null) head.addView(BtUi.text(a, action, 13f, bold = true).apply {
                     setTextColor(BtUi.ACCENT); setPadding(dp(8), dp(6), dp(8), dp(6)); BtUi.clickable(this) { go() }
                 })
-                else head.addView(ctl(R.drawable.ic_fullscreen, 22).apply {
+                else head.addView(ctl(R.drawable.ic_fullscreen, 30).apply {
                     background = BtUi.rounded(0x33000000, dp(20).toFloat()); BtUi.clickable(this) { go() }
                 }, LinearLayout.LayoutParams(dp(38), dp(38)))
             }
@@ -419,25 +419,68 @@ class MusicNowPlaying private constructor(
     private val wideFull: Boolean get() =
         !embedded && a.resources.configuration.let { it.screenWidthDp >= 720 && it.screenWidthDp > it.screenHeightDp }
 
+    /** 넓은 가로 전체 화면의 오른쪽 칸 (다음 트랙 · 가사 · 관련 항목 탭 내용) */
+    private var wideBody: FrameLayout? = null
+    private val tabShown get() = sheet != null || wideBody != null
+
+    /**
+     * 유튜브 뮤직·스포티파이 태블릿처럼: 왼쪽 [그림·곡·조작], 오른쪽 [다음 트랙 | 가사 | 관련 항목] 탭.
+     * 마지막에 본 탭을 기억. 왼쪽을 아래로 끌어내리면 닫힘 (세로 화면과 같게).
+     */
     private fun buildFullScreenWide(col: LinearLayout) {
         val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(24), dp(16)) }
-        row.addView(col, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        // 왼쪽: 아래로 끌면 화면이 따라 내려오고, 조금 넘게 내리면 닫힘 (가로 끌기·진행 줄은 그대로)
+        val left = object : FrameLayout(a) {
+            private val slop = android.view.ViewConfiguration.get(a).scaledTouchSlop
+            private var dx0 = 0f; private var dy0 = 0f; private var pulling = false
+            override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { dx0 = e.rawX; dy0 = e.rawY; pulling = false }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = e.rawY - dy0; val dx = kotlin.math.abs(e.rawX - dx0)
+                        if (dy > slop * 2 && dy > dx * 1.5f) { pulling = true; parent?.requestDisallowInterceptTouchEvent(true) }
+                    }
+                }
+                return pulling
+            }
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> root.translationY = (e.rawY - dy0).coerceAtLeast(0f)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        pulling = false
+                        if (root.translationY > minOf(dp(80), root.height / 8)) close()
+                        else root.animate().translationY(0f).setDuration(160).start()
+                    }
+                }
+                return true
+            }
+        }
+        left.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        row.addView(left, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+
         val card = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             background = BtUi.rounded(0x26FFFFFF, dp(16).toFloat())
-            setPadding(dp(4), dp(10), dp(4), dp(10)); clipToOutline = true
+            setPadding(dp(4), dp(4), dp(4), dp(8)); clipToOutline = true
         }
-        val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(8), 0) }
-        head.addView(BtUi.text(a, "가사", 17f, bold = true).apply { setTextColor(white) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        head.addView(ctl(R.drawable.ic_fullscreen, 22).apply {
-            background = BtUi.rounded(0x33000000, dp(20).toFloat()); BtUi.clickable(this) { openSheet(1) }
-        }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        card.addView(head)
+        val tabs = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
+        tabViews = ArrayList()
+        listOf("다음 트랙", "가사", "관련 항목").forEachIndexed { i, t ->
+            val tv = BtUi.text(a, t, 15f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)) }
+            BtUi.clickable(tv) { showTab(i) }
+            tabViews += tv
+            tabs.addView(tv, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        card.addView(tabs)
+        card.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
         val box = FrameLayout(a)
         card.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        lyricsBox = box
-        row.addView(card, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.1f).apply { setMargins(dp(20), dp(56), 0, 0) })
+        wideBody = box
+        lyricsBox = null
+        row.addView(card, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.1f).apply { setMargins(dp(20), dp(20), 0, 0) })
         root.addView(row, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val start = androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).getInt("bt_wide_full_tab", 1).coerceIn(0, 2)
+        main.post { showTab(start) }
     }
 
     /** 전체 화면: 한 화면(지금 곡) + 아래로 밀면 가사·관련 항목 카드, 맨 위에서 끌어내리면 닫힘 */
@@ -464,7 +507,7 @@ class MusicNowPlaying private constructor(
             }
             val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(8), 0) }
             head.addView(BtUi.text(a, titleText, 17f, bold = true).apply { setTextColor(white) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            if (expand != null) head.addView(ctl(R.drawable.ic_fullscreen, 22).apply {
+            if (expand != null) head.addView(ctl(R.drawable.ic_fullscreen, 30).apply {
                 background = BtUi.rounded(0x33000000, dp(20).toFloat()); BtUi.clickable(this) { expand() }
             }, LinearLayout.LayoutParams(dp(40), dp(40)))
             c.addView(head)
@@ -607,7 +650,7 @@ class MusicNowPlaying private constructor(
     }
 
     private fun refreshQueueIfShown() {
-        if (inPanelQueue || (sheet != null && sheetTab == 0)) refreshQueue()
+        if (inPanelQueue || (tabShown && sheetTab == 0)) refreshQueue()
     }
 
     /** 오른쪽 칸: 보이기 시작 */
@@ -903,7 +946,7 @@ class MusicNowPlaying private constructor(
         // 열려 있는 아래 창도 새 곡으로. 재생목록 탭은 다시 만들지 않고 표시만 바꿈
         // (예전엔 목록을 새로 그리며 고른 곡을 맨 위로 '뚝' 끌어올렸음 → 제자리에서 부드럽게)
         val ql = queueList
-        if ((inPanelQueue || (sheet != null && sheetTab == 0)) && ql != null && !editMode) {
+        if ((inPanelQueue || (tabShown && sheetTab == 0)) && ql != null && !editMode) {
             ql.adapter?.notifyDataSetChanged()
             val lm = ql.layoutManager as? LinearLayoutManager
             val cur = q.index
@@ -918,7 +961,7 @@ class MusicNowPlaying private constructor(
                 ql.smoothScrollToPosition(cur)
             }
         }
-        if (sheet != null && (inPanelQueue || sheetTab != 0)) showTab(sheetTab)
+        if (tabShown && (inPanelQueue || sheetTab != 0)) showTab(sheetTab)
         fillLyricsCard(); fillRelatedCard(); paintNext(q)
         onItemChanged?.invoke()
     }
@@ -1091,12 +1134,16 @@ class MusicNowPlaying private constructor(
     private fun showVideo() {
         if (!embedded) close() else closeSheet()
         val holder = a.findViewById<View>(R.id.fragment_player_holder) ?: return
+        // 오른쪽 칸이 떠 있는 동안 숨겨 둔 영상 패널(MusicMiniBar)도 바로 보이게
+        holder.visibility = View.VISIBLE
         runCatching { BottomSheetBehavior.from(holder).state = BottomSheetBehavior.STATE_EXPANDED }
     }
 
     // ---------------- 아래 창: 다음 트랙 · 가사 · 관련 항목 ----------------
 
     private fun openSheet(tab: Int) {
+        // 넓은 가로 전체 화면: 아래 창 대신 오른쪽 칸의 탭을 바꿈
+        if (wideBody != null && sheet == null) { showTab(tab); return }
         if (inPanelQueue && tab == 0) {
             // 오른쪽 칸: 재생목록은 이미 아래에 → 지금 곡 자리로
             closeSheet()
@@ -1183,7 +1230,8 @@ class MusicNowPlaying private constructor(
                 setLayerInset(0, dp(28), dp(40), dp(28), 0)
             }
         }
-        val body = sheetBody ?: return
+        val body = sheetBody ?: wideBody ?: return
+        if (sheetBody == null) androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putInt("bt_wide_full_tab", i).apply()
         body.removeAllViews()
         if (!inPanelQueue) queueList = null
         lyricScroll = null; lyricViews = emptyList(); lyricRows = emptyList(); lyricTrViews = emptyList(); lyricChip = null; lastLyricIdx = -1

@@ -260,6 +260,10 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         // 음악이면 아래 영상 패널은 끌리지 않게 (음악 패널이 막 뜨려는 찰나에 위로 쓸면 영상 패널이 잡혀 올라오던 것)
         val musicCollapsed = p != null && q is MusicPlayQueue && behavior != null && behavior.state == BottomSheetBehavior.STATE_COLLAPSED
         if (behavior != null && behavior.isDraggable == musicCollapsed) runCatching { behavior.isDraggable = !musicCollapsed }
+        // 태블릿: 오른쪽 '지금 재생 중' 칸이 떠 있으면 아래 작은 플레이어는 겹치기만 함 → 스포티파이처럼 숨김
+        // (밑의 영상 작은 패널도 안 보이게 INVISIBLE — 재생은 그대로, 칸이 사라지거나 펼치면 되돌림)
+        val hideForPanel = musicCollapsed && q?.item != null && NowPlayingPanel.isSidePanelShowing()
+        if (holder != null) setPanelHidden(holder, hideForPanel)
         val show = p != null && q is MusicPlayQueue && q.item != null && behavior != null &&
             behavior.state == BottomSheetBehavior.STATE_COLLAPSED && holder.visibility == View.VISIBLE &&
             !MusicNowPlaying.isOpen()
@@ -336,6 +340,22 @@ class MusicMiniBar private constructor(private val a: Activity) : FrameLayout(a)
         (holder.layoutParams as? ViewGroup.MarginLayoutParams)?.let { it.rightMargin = right; holder.layoutParams = it }
         (layoutParams as? FrameLayout.LayoutParams)?.let { it.rightMargin = right; layoutParams = it }
         // (오른쪽 칸은 이제 메인 화면 밖(BtSidePanel)이라 메인 화면 아래 여백은 그대로 둠)
+    }
+
+    private var panelHidden = false
+
+    private fun setPanelHidden(holder: View, hide: Boolean) {
+        if (hide == panelHidden) {
+            // 숨긴 동안 다른 곳에서 다시 보이게 했으면 다시 숨김
+            if (hide && holder.visibility == View.VISIBLE) holder.visibility = View.INVISIBLE
+            return
+        }
+        panelHidden = hide
+        holder.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+        val fh = a.findViewById<ViewGroup>(R.id.fragment_holder) ?: return
+        val closed = runCatching { BottomSheetBehavior.from(holder).state == BottomSheetBehavior.STATE_HIDDEN }.getOrDefault(false)
+        val pb = if (hide || closed) 0 else a.resources.getDimensionPixelSize(R.dimen.mini_player_height)
+        if (fh.paddingBottom != pb) fh.setPadding(fh.paddingLeft, fh.paddingTop, fh.paddingRight, pb)
     }
 
     private fun loop() {
