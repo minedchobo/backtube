@@ -1745,6 +1745,15 @@ public final class VideoDetailFragment
         // 귤튜브: 목록에서 본 (폰 언어) 제목과 같게
         binding.detailVideoTitleView.setText(
                 org.schabi.newpipe.backtube.BtTitles.display(info.getUrl(), title));
+        // 영어로 온 음원 제목·채널 이름은 유튜브 뮤직에 물어 내 언어로 ('As Much As I Loved You' → '널 사랑한 만큼')
+        org.schabi.newpipe.backtube.BtTitles.want(info.getUrl(), title, () -> {
+            if (binding != null && currentInfo == info) {
+                binding.detailVideoTitleView.setText(
+                        org.schabi.newpipe.backtube.BtTitles.display(info.getUrl(), title));
+                binding.detailSubChannelTextView.setText(org.schabi.newpipe.backtube.BtTitles
+                        .channelName(info.getUrl(), info.getUploaderName()));
+            }
+        });
         // 귤튜브: 유튜브처럼 구독 버튼·좋아요 누르기
         org.schabi.newpipe.backtube.DetailExtras.bind(activity, binding.detailVideoTitleView,
                 binding.detailUploaderRootLayout, binding.detailThumbsUpImgView,
@@ -1863,7 +1872,8 @@ public final class VideoDetailFragment
     }
 
     private void displayUploaderAsSubChannel(final StreamInfo info) {
-        binding.detailSubChannelTextView.setText(info.getUploaderName());
+        binding.detailSubChannelTextView.setText(org.schabi.newpipe.backtube.BtTitles
+                .channelName(info.getUrl(), info.getUploaderName()));
         binding.detailSubChannelTextView.setVisibility(View.VISIBLE);
         binding.detailSubChannelTextView.setSelected(true);
 

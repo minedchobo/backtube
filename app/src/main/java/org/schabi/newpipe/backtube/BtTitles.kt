@@ -201,6 +201,15 @@ object BtTitles {
         return sg.artist?.takeIf { sg.title != name }
     }
 
+    /** 채널 이름: 음원 채널('Kim Siwon - Topic')이면 내 언어 가수 이름('김시원'), 없으면 ' - Topic' 만 뗌 */
+    private val topicRx = Regex("(?i) *- *topic$")
+
+    @JvmStatic
+    fun channelName(url: String?, name: String?): String? {
+        if (name == null || !topicRx.containsMatchIn(name)) return name
+        return songCached(YtApi.videoIdFromUrl(url))?.artist ?: name.replace(topicRx, "")
+    }
+
     /** 원래 제목이 들어간 글자(믹스 이름 등)를 내 언어로: 'Love Expiry Date 믹스' → '이별기한 믹스' */
     @JvmStatic
     fun text(s: String?): String? {

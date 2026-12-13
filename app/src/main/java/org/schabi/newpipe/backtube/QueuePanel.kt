@@ -393,7 +393,8 @@ class QueuePanel(
         val idx = q!!.index
         val loop = playerOf()?.repeatMode == com.google.android.exoplayer2.Player.REPEAT_MODE_ALL
         val next = q.getItem(idx + 1) ?: if (loop) q.getItem(0) else null
-        barNext?.text = if (next != null) "다음: ${next.title}" else "마지막 영상이에요"
+        barNext?.text = if (next != null) "다음: ${BtTitles.shown(next.url, next.title)}" else "마지막 영상이에요"
+        if (next != null) BtTitles.want(next.url, next.title) { barNext?.text = "다음: ${BtTitles.shown(next.url, next.title)}" }
         barSub?.text = "${titleOf(queue)} · ${idx + 1}/${q.size()}" + if (sideRect() != null) "  ·  → 밀면 재생목록" else ""
         bar?.visibility = if (panel == null) View.VISIBLE else View.GONE
         panel?.let {
@@ -586,8 +587,8 @@ class QueuePanel(
         override fun onBindViewHolder(h: VH, position: Int) {
             val q = queue ?: return
             val it = q.getItem(position) ?: return
-            h.title.text = it.title
-            h.sub.text = it.uploader
+            BtTitles.bind(h.title, it.url, it.title) // 영어 음원 제목도 내 언어로
+            h.sub.text = BtTitles.channelName(it.url, it.uploader)
             h.dur.text = if (it.duration > 0) Localization.getDurationString(it.duration) else ""
             h.dur.visibility = if (it.duration > 0) View.VISIBLE else View.GONE
             CoilHelper.loadThumbnail(h.thumb, it.thumbnails)
