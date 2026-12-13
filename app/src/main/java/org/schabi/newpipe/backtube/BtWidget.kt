@@ -208,7 +208,7 @@ object BtWidgets {
         val sc = minOf(top / 118f, (w - 26 - art - 14) / 220f, art / 110f).coerceIn(1f, 2.2f)
         // 넓으면 최근 곡을 5개 → 6~7개 (칸 너비에 맞춰)
         val count = ((w - 20) / (52f * rs + 18f)).toInt().coerceIn(5, CELLS.size)
-        CELLS.forEachIndexed { i, id -> if (i >= 5) v.setViewVisibility(id, if (i < count) android.view.View.VISIBLE else android.view.View.GONE) }
+        CELLS.forEachIndexed { i, id -> if (i >= 5) v.setViewVisibility(id, if (i < count && recent.getOrNull(i)?.bmp != null) android.view.View.VISIBLE else android.view.View.GONE) }
         // 재생 막대 아래 자리가 넉넉하면 ◀ ‖ ▶ ⤨ 를 막대 너비에 고르게 벌림 (붙어 있어 좁아 보이던 것)
         val col = w - 26 - art - 14
         if (col > 176f * sc + 90f)
@@ -330,6 +330,8 @@ object BtWidgets {
                     v.setOnClickPendingIntent(id, cmd(c, RECENT, 20 + i) { it.putExtra("id", r.v.id).putExtra("title", r.v.title)
                         .putExtra("channel", r.v.channel).putExtra("thumb", r.v.thumbnail) })
                 } else v.setImageViewResource(id, 0)
+                // 곡이 없는 칸은 빼서 있는 곡들이 고르게 퍼지게 (가로에서 4개만 왼쪽에 몰려 있던 것)
+                if (recent.isNotEmpty() && i < 5) v.setViewVisibility(id, if (r?.bmp != null) android.view.View.VISIBLE else android.view.View.GONE)
             }
         }
         return v
@@ -390,7 +392,18 @@ object BtWidgets {
                 BtMusicHistory.list(c).asSequence().filter { it.id != current }
                     .map { YtApi.Video(it.id, it.title, it.artist, it.thumb) }.take(CELLS.size).toList()
             }.getOrDefault(emptyList())
-            val list = music.ifEmpty { runCatching {
+            // 음악 기록이 아직 적으면(새로 생긴 기능) 시청 기록에서 '노래로 알려진 것'만 더 채움 (예능 등 영상은 빼고)
+            val more = if (music.size >= CELLS.size) emptyList() else runCatching {
+                NewPipeDatabase.getInstance(c).streamHistoryDAO().history.blockingFirst()
+                    .asSequence()
+                    .map { it.streamEntity }
+                    .mapNotNull { e -> YtApi.videoIdFromUrl(e.url)?.let { YtApi.Video(it, e.title, e.uploader, e.thumbnailUrl) } }
+                    .filter { v -> v.id != current && music.none { it.id == v.id } &&
+                        (BtTitles.songCached(v.id) != null || v.channel?.endsWith(" - Topic") == true) }
+                    .distinctBy { it.id }
+                    .take(CELLS.size - music.size).toList()
+            }.getOrDefault(emptyList())
+            val list = (music + more).ifEmpty { runCatching {
                 NewPipeDatabase.getInstance(c).streamHistoryDAO().history.blockingFirst()
                     .asSequence()
                     .map { it.streamEntity }

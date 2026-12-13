@@ -83,7 +83,7 @@ class LibraryFragment : BaseFragment() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(12), 0, dp(12), 0)
         }
-        recentBox.addView(HorizontalScrollView(c).apply {
+        recentBox.addView(BtHScroll(c).apply {
             isHorizontalScrollBarEnabled = false
             addView(recentRow)
         })

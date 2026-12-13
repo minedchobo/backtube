@@ -556,7 +556,7 @@ class YtmPageFragment : BaseFragment() {
             ch.background = BtUi.rounded(if (on) BtUi.ACCENT else 0x26808080, dp(18).toFloat())
             ch.setTextColor(if (on) Color.BLACK else BtUi.textColor(c))
         }
-        body.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
+        body.addView(BtHScroll(c).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
         body.addView(results)
         fun go() {
             val q = box.text.toString().trim()

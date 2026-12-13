@@ -272,7 +272,16 @@ public final class NotificationUtil {
     }
 
     private Intent getIntentForNotification() {
-        if (player.audioPlayerSelected() || player.popupPlayerSelected()) {
+        // 귤튜브: 음악(노래 모드·소리만)으로 듣는 중이면 옛 '재생목록 실행' 화면 대신 음악 재생 화면을 바로
+        // (알림·잠금 화면·빠른 설정의 미디어 칸을 누를 때)
+        if (player.audioPlayerSelected()
+                || player.getPlayQueue() instanceof org.schabi.newpipe.player.playqueue.MusicPlayQueue) {
+            final Intent music = new Intent(player.getContext(), MainActivity.class);
+            music.putExtra(MainActivity.KEY_BT_OPEN_MUSIC, true);
+            music.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return music;
+        }
+        if (player.popupPlayerSelected()) {
             // Means we play in popup or audio only. Let's show the play queue
             return NavigationHelper.getPlayQueueActivityIntent(player.getContext());
         } else {

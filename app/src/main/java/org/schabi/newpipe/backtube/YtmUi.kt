@@ -67,7 +67,7 @@ class YtmUi(
                     else -> squareTile(item, null)
                 })
             }
-            android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+            BtHScroll(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
         }
         box.addView(content)
         return box
@@ -83,7 +83,7 @@ class YtmUi(
             group.forEach { col.addView(songRow(sec, it)) }
             row.addView(col, LinearLayout.LayoutParams(dp(colW), WRAP_CONTENT))
         }
-        return android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+        return BtHScroll(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 
     fun songRow(sec: YtMusic.Section, it: YtMusic.Item, showArt: Boolean = true): View {
