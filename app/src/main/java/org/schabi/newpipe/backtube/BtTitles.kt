@@ -202,11 +202,15 @@ object BtTitles {
     }
 
     /** 채널 이름: 음원 채널('Kim Siwon - Topic')이면 내 언어 가수 이름('김시원'), 없으면 ' - Topic' 만 뗌 */
+    private val andMoreN = Regex("""(?i),? and (\d+) more$""")
+    private val andMore = Regex("""(?i),? and more$""")
     private val topicRx = Regex("(?i)[  ]*[-‐-―][  ]*topic$")
 
     @JvmStatic
-    fun channelName(url: String?, name: String?): String? {
-        if (name == null) return null
+    fun channelName(url: String?, name0: String?): String? {
+        if (name0 == null) return null
+        // 'Aiobahn and 2 more' → 'Aiobahn 외 2명', 'A, B, and more' → 'A, B 외'
+        val name = if (needed()) name0.replace(andMoreN) { m -> " 외 " + m.groupValues[1] + "명" }.replace(andMore, " 외") else name0
         val topic = topicRx.containsMatchIn(name)
         val a = songCached(YtApi.videoIdFromUrl(url))?.artist?.replace(topicRx, "")?.trim()?.takeIf { it.isNotEmpty() }
         // 'Kim Siwon - Topic' → '김시원', 영어 이름 가수 채널 'Yerin Baek' → '백예린' (유튜브 뮤직이 내 언어 이름을 줄 때만)
@@ -257,6 +261,30 @@ object BtTitles {
                 v.text = shown(url, name)
                 sub?.text = channelName(url, uploader)
             }
+        }
+    }
+
+    /**
+     * 음악 화면의 곡 줄·칸(제목 + '가수 · 길이' 부제): 내 언어 이름으로, 모르면 물어 와서 다시 씀.
+     * [prefix] 는 제목 앞 글자 ('▶ ' 등).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun bindSong(tv: android.widget.TextView, sv: android.widget.TextView?, videoId: String?, title: String, subtitle: String?, prefix: String = "") {
+        val url = videoId?.let { "https://www.youtube.com/watch?v=$it" }
+        val sep = Regex(" [·•] ")
+        val titleOf = { prefix + (shown(url, title) ?: title) }
+        val subOf = {
+            val s = subtitle.orEmpty()
+            val m = sep.find(s)
+            val head = if (m != null) s.substring(0, m.range.first) else s
+            (channelName(url, head) ?: head) + (if (m != null) s.substring(m.range.first) else "")
+        }
+        tv.text = titleOf(); sv?.text = subOf()
+        if (url == null) return
+        tv.setTag(org.schabi.newpipe.R.id.itemVideoTitleView, url)
+        want(url, title) {
+            if (tv.getTag(org.schabi.newpipe.R.id.itemVideoTitleView) == url) { tv.text = titleOf(); sv?.text = subOf() }
         }
     }
 

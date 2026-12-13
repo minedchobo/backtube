@@ -813,7 +813,26 @@ public class MainActivity extends AppCompatActivity {
             handleIntent(getIntent());
         } else {
             NavigationHelper.gotoMainFragment(getSupportFragmentManager());
+            if (getIntent() != null && getIntent().getBooleanExtra(KEY_BT_OPEN_MUSIC, false)) {
+                btOpenMusicSoon(10);
+            }
         }
+    }
+
+    /** 귤튜브: 위젯을 누르면 앱 첫 화면 대신 음악 재생 화면을 바로 */
+    public static final String KEY_BT_OPEN_MUSIC = "bt_open_music";
+
+    /** 플레이어 연결을 기다렸다가 (앱이 꺼져 있다 켜질 때) 음악 재생 화면 열기 */
+    private void btOpenMusicSoon(final int tries) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            org.schabi.newpipe.backtube.MusicNowPlaying.open(this);
+            if (!org.schabi.newpipe.backtube.MusicNowPlaying.isOpen() && tries > 0) {
+                btOpenMusicSoon(tries - 1);
+            }
+        }, tries == 10 ? 80 : 300);
     }
 
     /*//////////////////////////////////////////////////////////////////////////
@@ -884,6 +903,9 @@ public class MainActivity extends AppCompatActivity {
                                 serviceId, url, title);
                         break;
                 }
+            } else if (intent.getBooleanExtra(KEY_BT_OPEN_MUSIC, false)) {
+                // 위젯: 보던 화면은 그대로 두고 음악 재생 화면만 위에
+                btOpenMusicSoon(10);
             } else if (intent.hasExtra(Constants.KEY_OPEN_SEARCH)) {
                 String searchString = intent.getStringExtra(Constants.KEY_SEARCH_STRING);
                 if (searchString == null) {

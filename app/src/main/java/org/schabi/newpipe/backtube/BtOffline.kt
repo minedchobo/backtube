@@ -804,9 +804,12 @@ object BtOffline {
             }.start()
         }
         val tx = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(c, 12), 0, dp(c, 4), 0) }
-        tx.addView(BtUi.text(c, it.title, 15f, lines = 2))
         val dur = if (it.durationSec > 0) "%d:%02d".format(it.durationSec / 60, it.durationSec % 60) else ""
-        tx.addView(BtUi.text(c, listOfNotNull(it.channel, dur.ifEmpty { null }).joinToString(" · "), 13f, alpha = 0.65f, lines = 1))
+        val sub = listOfNotNull(it.channel, dur.ifEmpty { null }).joinToString(" · ")
+        val tv = BtUi.text(c, it.title, 15f, lines = 2)
+        val sv = BtUi.text(c, sub, 13f, alpha = 0.65f, lines = 1)
+        BtTitles.bindSong(tv, sv, it.id, it.title, sub) // 영어 음원 제목·'X - Topic' 도 내 언어로
+        tx.addView(tv); tx.addView(sv)
         r.addView(tx, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r, onClick)
         return r

@@ -108,19 +108,13 @@ class YtmUi(
         val playingId = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue?.item?.url?.let { u -> YtApi.videoIdFromUrl(u) }
         val isNow = it.videoId != null && it.videoId == playingId
         // 영어 음원 제목·'X - Topic' 도 내 언어로 (믹스·재생목록·검색 줄 모두)
-        val url = it.videoId?.let { v -> "https://www.youtube.com/watch?v=$v" }
-        val titleOf = { (if (isNow) "▶ " else "") + (BtTitles.shown(url, it.title) ?: it.title) }
-        val subOf = {
-            val parts = it.subtitle.split(" · ", limit = 2)
-            (BtTitles.channelName(url, parts[0]) ?: parts[0]) + (parts.getOrNull(1)?.let { d -> " · $d" } ?: "")
-        }
-        val tv = BtUi.text(c, titleOf(), 15f, bold = true, lines = 1).apply {
+        val tv = BtUi.text(c, it.title, 15f, bold = true, lines = 1).apply {
             ellipsize = android.text.TextUtils.TruncateAt.END
             if (isNow) setTextColor(BtUi.ACCENT)
         }
-        val sv = BtUi.text(c, subOf(), 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
+        val sv = BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
+        BtTitles.bindSong(tv, sv, it.videoId, it.title, it.subtitle, if (isNow) "▶ " else "")
         t.addView(tv); t.addView(sv)
-        if (url != null) BtTitles.want(url, it.title) { tv.text = titleOf(); sv.text = subOf() }
         r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
         if (it.videoId != null && BtLikes.isLiked(c, it.videoId)) {
@@ -260,8 +254,11 @@ class YtmUi(
         }
         CoilHelper.loadThumbnail(img, it.thumb)
         t.addView(img, LinearLayout.LayoutParams(dp(w), dp(w * 9 / 16)))
-        t.addView(BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
-        t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1), LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        val tv = BtUi.text(c, it.title, 15f, bold = true, lines = 2).apply { setPadding(0, dp(6), 0, 0) }
+        val sv = BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1)
+        BtTitles.bindSong(tv, sv, it.videoId, it.title, it.subtitle)
+        t.addView(tv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+        t.addView(sv, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
         BtUi.clickable(t) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
         if (it.videoId != null) t.setOnLongClickListener { _ -> songMenu(it); true }
         return t

@@ -161,9 +161,11 @@ object BtWidgets {
         val n = now(c)
         if (n.thumb != artUrl) loadArt(c, n.thumb)
         if (n.id != recentFor) loadRecent(c, n.id)
-        val open = c.packageManager.getLaunchIntentForPackage(c.packageName)?.let {
-            PendingIntent.getActivity(c, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
+        // 누르면 앱 첫 화면이 아니라 음악 재생 화면을 바로 (재생 중인 곡이 없으면 그냥 앱)
+        val open = android.content.Intent(c, org.schabi.newpipe.MainActivity::class.java)
+            .putExtra(org.schabi.newpipe.MainActivity.KEY_BT_OPEN_MUSIC, true)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            .let { PendingIntent.getActivity(c, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
         val m = AppWidgetManager.getInstance(c)
         for (k in kinds) {
             for (id in ids(c, k)) {

@@ -110,12 +110,67 @@ object BtMix {
 
     private fun buildNow(c: Context, seedId: String, title: String, artist: String?, thumb: String?): List<YtApi.Video> {
         // 구독한 아티스트 노래는 더 자주 (앞쪽으로 + 그 가수의 다른 노래를 사이사이)
-        val l = buildRaw(c, seedId, title, artist, thumb).let { m -> runCatching { BtArtists.boost(c, m) }.getOrDefault(m) }
+        val l = buildRaw(c, seedId, title, artist, thumb).let { m -> runCatching { spread(cap(m)) }.getOrDefault(m) }
+            .let { m -> runCatching { BtArtists.boost(c, m) }.getOrDefault(m) }
         val s = runCatching { BtShorts.shortIds(c, l.drop(1).map { it.id }) }.getOrDefault(emptySet())
         val out = if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
         if (out.size >= 2) synchronized(made) { made[seedId] = System.currentTimeMillis() to out }
         // 믹스 첫 몇 곡은 곡 정보를 미리 받아 둠 (▶ 를 누르면 바로)
         out.take(3).forEach { BtMusicPrefetch.video(c, it.id) }
+        return out
+    }
+
+    private val artistNoise = Regex("""(?i) *- *topic$|vevo$|official|\s+(and|&|x|with)\s+.*$|,.*$|\(.*\)|공식|채널|channel""")
+
+    /** 가수 비교용 이름 ('YOASOBI and Echoes' = 'YOASOBI', 'Kim Siwon - Topic' = 'kimsiwon') */
+    private fun artistKey(v: YtApi.Video): String =
+        norm(BtTitles.channelName("https://www.youtube.com/watch?v=" + v.id, v.channel))
+
+    private fun norm(s: String?) = (s ?: "").replace(artistNoise, "").lowercase().filter { it.isLetterOrDigit() }
+
+    /** 원래 채널 이름과 내 언어 이름 둘 다 ('YOASOBI - Topic' = '요아소비' = 'YOASOBI and Echoes') */
+    private fun artistKeys(v: YtApi.Video): Set<String> = setOf(norm(v.channel), artistKey(v)) - ""
+
+    /**
+     * 같은 가수 노래가 줄줄이 붙지 않게 (유튜브 믹스는 YOASOBI 를 열 곡 넘게 연달아 주기도 함).
+     * 순서는 거의 그대로 두고, 바로 앞 곡과 가수가 같으면 가까운 뒤쪽(8곡 안)의 다른 가수 곡을 먼저.
+     */
+    /** 한 가수가 절반 넘게 차지하는 믹스 (유튜브 믹스가 YOASOBI 뮤직비디오만 줄 때) */
+    private fun dominated(l: List<YtApi.Video>): Boolean {
+        if (l.size < 10) return false
+        val top = l.groupingBy { artistKey(it) }.eachCount().filterKeys { it.isNotEmpty() }.values.maxOrNull() ?: 0
+        return top > l.size / 2
+    }
+
+    /** 한 가수는 믹스의 40%까지만 (넘는 곡은 뒤쪽부터 뺌) */
+    internal fun cap(l: List<YtApi.Video>): List<YtApi.Video> {
+        if (l.size < 10) return l
+        val max = maxOf(4, l.size * 2 / 5)
+        val cnt = HashMap<String, Int>()
+        return l.filterIndexed { i, v ->
+            val k = artistKey(v)
+            val n = (cnt[k] ?: 0) + 1
+            cnt[k] = n
+            i == 0 || k.isEmpty() || n <= max
+        }
+    }
+
+    internal fun spread(l: List<YtApi.Video>): List<YtApi.Video> {
+        if (l.size < 4) return l
+        val rest = ArrayList(l.drop(1))
+        val out = ArrayList<YtApi.Video>(l.size)
+        out += l[0]
+        var last = artistKeys(l[0])
+        while (rest.isNotEmpty()) {
+            var pick = 0
+            if (last.isNotEmpty()) {
+                val i = (0 until minOf(12, rest.size)).firstOrNull { artistKeys(rest[it]).none { k -> k in last } }
+                if (i != null) pick = i
+            }
+            val v = rest.removeAt(pick)
+            out += v
+            last = artistKeys(v)
+        }
         return out
     }
 
@@ -125,15 +180,16 @@ object BtMix {
         val fYtMix = pool.submit<List<YtApi.Video>> { runCatching { youtubeMix(seedId) }.getOrDefault(emptyList()) }
         val official = runCatching { YtMusic.automix(c, seedId) }.getOrDefault(emptyList())
             .mapNotNull { it.videoId?.let { id -> YtApi.Video(id, it.title, it.subtitle.substringBefore(" • ").ifBlank { null }, it.thumb) } }
-        if (official.size >= 10) {
+        if (official.size >= 10 && !dominated(official)) {
             return listOf(seed) + sameSongOnce(seed, official.filter { it.id != seedId }).take(49)
         }
         // 1-2) 유튜브 뮤직이 안 되는 곳(프리미엄 아님): 유튜브가 무료로 주는 '믹스' 재생목록(RD…) 그대로
         val ytMix = runCatching { fYtMix.get(25, TimeUnit.SECONDS) }.getOrDefault(emptyList()).filter { it.id != seedId && !isMeme(it) }
             .distinctBy { it.id }.let { sameSongOnce(seed, it) }
-        if (ytMix.size >= 10) {
+        if (ytMix.size >= 10 && !dominated(ytMix)) {
             return listOf(seed) + ytMix.take(49)
         }
+        // 한 가수뿐인 믹스는 아래 흉내 내기에 한 갈래로 섞어서 다른 가수 곡도 나오게
         // 2) 흉내 내기 — 네 갈래를 동시에
         val fRelated = pool.submit<List<YtApi.Video>> { ytmRelated(c, seedId) }
         val fYt = pool.submit<List<YtApi.Video>> { ytRelated(seedId) }
@@ -156,7 +212,7 @@ object BtMix {
             .flatMap { f -> runCatching { f.get(20, TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
 
         // 번갈아 섞기 (관련 2 : 유튜브 2 : 같은 가수 1 : 건너 1 비율쯤)
-        val lanes = listOf(ArrayDeque(related), ArrayDeque(yt), ArrayDeque(byArtist), ArrayDeque(second.shuffled()))
+        val lanes = listOf(ArrayDeque(related), ArrayDeque((yt + official + ytMix).distinctBy { it.id }), ArrayDeque(byArtist), ArrayDeque(second.shuffled()))
         val pattern = intArrayOf(0, 1, 0, 2, 1, 3)
         val out = ArrayList<YtApi.Video>()
         out += seed
