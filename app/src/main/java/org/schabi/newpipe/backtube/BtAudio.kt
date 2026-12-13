@@ -355,6 +355,8 @@ object BtAudio {
         if (c != null && q is MusicPlayQueue) runCatching { BtMusicPrefetch.ahead(c, q) }
         // 음악 재생 기록 (10초 넘게 들은 곡) → 음악 탭 '최근 들은 음악'
         if (c != null && q is MusicPlayQueue && p.isPlaying) runCatching { BtMusicHistory.played(c, q.item, pos) }
+        // 영상으로 보는 노래(뮤직비디오 등)도 '최근 들은 음악'에
+        else if (c != null && q != null && p.isPlaying) runCatching { BtMusicHistory.playedVideo(c, p, pos) }
         // 홈 화면 위젯 진행 막대 (플레이어 화면이 없을 땐 플레이어의 진행 박자가 멈춰 있어서 여기서도 챙김, 1초에 한 번)
         if (c != null && p.isPlaying) runCatching { BtWidgets.onProgress(c) }
         // 오프라인용: 들은 곡·취침 영상을 와이파이에서 받아 둠

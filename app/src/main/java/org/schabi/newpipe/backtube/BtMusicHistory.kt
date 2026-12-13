@@ -13,7 +13,8 @@ import java.io.File
  * 같은 곡을 다시 들으면 맨 앞으로 옮김 (최대 300곡). filesDir/bt_music_history.json
  */
 object BtMusicHistory {
-    data class Entry(val id: String, val title: String, val artist: String?, val thumb: String?, val at: Long)
+    /** [video] = 음악 탭이 아니라 영상으로 들은 노래 (보관함 '최근 본 동영상'에서는 영상으로 열림) */
+    data class Entry(val id: String, val title: String, val artist: String?, val thumb: String?, val at: Long, val video: Boolean = false)
 
     private const val MAX = 300
     private var cache: MutableList<Entry>? = null
@@ -30,7 +31,7 @@ object BtMusicHistory {
             (0 until a.length()).mapNotNull { i ->
                 val o = a.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optString("id").takeIf { it.length == 11 } ?: return@mapNotNull null
-                Entry(id, BtLyrics.displayTitle(o.optString("t")), o.optString("a").ifEmpty { null }, o.optString("th").ifEmpty { null }, o.optLong("at"))
+                Entry(id, BtLyrics.displayTitle(o.optString("t")), o.optString("a").ifEmpty { null }, o.optString("th").ifEmpty { null }, o.optLong("at"), o.optBoolean("v"))
             }
         }.getOrDefault(emptyList()).toMutableList()
         cache = l
@@ -38,8 +39,8 @@ object BtMusicHistory {
     }
 
     /** 플레이어가 노래 모드로 재생 중일 때 (BtAudio 의 1초 박자). 10초 넘게 들은 곡을 한 번만 남김 */
-    fun played(c: Context, item: PlayQueueItem?, posMs: Long) {
-        if (item == null || posMs < 10_000) return
+    fun played(c: Context, item: PlayQueueItem?, posMs: Long, video: Boolean = false) {
+        if (item == null || posMs < (if (video) 30_000 else 10_000)) return
         val id = YtApi.videoIdFromUrl(item.url) ?: return
         if (id == lastId) return
         lastId = id
@@ -49,7 +50,34 @@ object BtMusicHistory {
         // 가수는 재생 화면처럼 제목에서 ('TAEYEON 태연 '11:11' MV' 는 SMTOWN 대신 TAEYEON 태연), 못 찾으면 채널 이름
         val artist = BtLyrics.shownArtist(url, item.title, item.uploader)
         val thumb = item.thumbnails.maxByOrNull { it.width }?.url ?: item.thumbnails.lastOrNull()?.url
-        add(c, Entry(id, title, artist, thumb, System.currentTimeMillis()))
+        add(c, Entry(id, title, artist, thumb, System.currentTimeMillis(), video))
+    }
+
+    /**
+     * 영상으로 보는 중이라도 노래면 '최근 들은 음악'에 남김 (30초 넘게 본 것만).
+     * 노래 판단: 유튜브 분류가 '음악' + 길이 75초~20분 (1시간짜리 노래 모음·쇼츠·라이브 방송은 뺌).
+     */
+    /** 노래 영상 제목 표시: [MV] · M/V · Official Music Video · Official Audio · Lyric Video · 가사 · Visualizer 등 */
+    private val songTitleRx = Regex(
+        """\[\s*(MV|M/V|Official\s*(MV|Video|Audio)|Lyric\s*Video|가사|Audio)\s*]|\bM/?V\b|Official\s+(Music\s+)?Video|Official\s+Audio|Lyric\s+Video|Visuali[sz]er|뮤직비디오|공식\s*음원""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun playedVideo(c: Context, p: org.schabi.newpipe.player.Player, posMs: Long) {
+        if (posMs < 30_000) return
+        val item = p.playQueue?.item ?: return
+        val info = p.currentStreamInfo.orElse(null) ?: return
+        val id = YtApi.videoIdFromUrl(item.url) ?: return
+        if (id == lastId || YtApi.videoIdFromUrl(info.url) != id) return
+        if (info.streamType != org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM) return
+        val cat = info.category.orEmpty().trim()
+        // 분류를 '엔터테인먼트' 등으로 올린 뮤직비디오도 있어서: 제목·채널로도 노래인지 봄
+        val music = cat.equals("Music", true) || cat == "음악" || cat == "音楽" ||
+            songTitleRx.containsMatchIn(info.name) || info.uploaderName.orEmpty().endsWith(" - Topic")
+        if (!music) return
+        if (info.duration !in 75 until 20 * 60) return
+        if (info.name.contains("#shorts", true)) return
+        played(c, item, posMs, video = true)
     }
 
     @Synchronized
@@ -80,7 +108,7 @@ object BtMusicHistory {
             runCatching {
                 val a = JSONArray()
                 l.forEach { e ->
-                    a.put(JSONObject().put("id", e.id).put("t", e.title).put("a", e.artist ?: "").put("th", e.thumb ?: "").put("at", e.at))
+                    a.put(JSONObject().put("id", e.id).put("t", e.title).put("a", e.artist ?: "").put("th", e.thumb ?: "").put("at", e.at).put("v", e.video))
                 }
                 val tmp = File(f.path + ".tmp")
                 tmp.writeText(a.toString())

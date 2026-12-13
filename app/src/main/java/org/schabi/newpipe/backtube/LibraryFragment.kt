@@ -192,8 +192,9 @@ class LibraryFragment : BaseFragment() {
             val vid = YtApi.videoIdFromUrl(s.url)
             // 마지막으로 튼 게 음악 탭(노래 모드)일 때만 — 그 뒤에 영상으로 다시 봤으면 영상 화면으로
             // (음악 기록은 10초 들은 뒤 남고, 시청 기록은 틀 때 남음 → 음악 기록이 시청 기록보다 앞서면 영상으로 본 것)
-            val song = vid?.let { music[it] }?.takeIf { it.at >= seenAt - 5_000 }
-            if (song != null) musicCount++
+            // (영상으로 들은 노래는 '최근 들은 음악'에는 있어도 여기선 영상으로)
+            val song = vid?.let { music[it] }?.takeIf { !it.video && it.at >= seenAt - 5_000 }
+            if (vid != null && music[vid] != null) musicCount++ // 안내 카드용: 영상으로 들은 노래도 셈
             val card = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(6), 0, dp(6), dp(4))
