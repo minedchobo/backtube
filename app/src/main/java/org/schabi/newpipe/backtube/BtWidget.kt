@@ -156,9 +156,14 @@ object BtWidgets {
         return "%d:%02d".format(s / 60, s % 60)
     }
 
+    /** 마지막으로 그린 곡·재생 상태 (1초 박자에서 달라졌으면 전체를 다시 그림) */
+    private var drawnId: String? = null
+    private var drawnPlaying = false
+
     private fun render(c: Context) {
         if (!any(c)) return
         val n = now(c)
+        drawnId = n.id; drawnPlaying = n.playing
         if (n.thumb != artUrl) loadArt(c, n.thumb)
         if (n.id != recentFor) loadRecent(c, n.id)
         // 누르면 앱 첫 화면이 아니라 음악 재생 화면을 바로 (재생 중인 곡이 없으면 그냥 앱)
@@ -296,12 +301,16 @@ object BtWidgets {
         // 귤튜브 화면을 보고 있는 동안엔 위젯이 안 보이니 건너뜀 (나갈 때 한 번 맞춰 줌 — UpdateChecker.onAppHidden)
         if (BtAutoUpdate.foreground) return
         val app = c.applicationContext
+        if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
+        if (!any(app)) return
+        val n = now(app)
+        // 앱 안에서 곡을 틀었거나 재생/멈춤이 바뀌었는데 위젯이 옛 모습이면 → 전체를 다시 (▶ 모양·곡 이름까지, 한 줄 위젯도)
+        if (n.id != drawnId || n.playing != drawnPlaying) { render(app); return }
         val m = AppWidgetManager.getInstance(app)
         val ids = kinds.filter { !it.round }.flatMap { k -> ids(app, k).filter { shown[it] == R.layout.bt_widget_big } }
         if (ids.isEmpty()) return
-        if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
         val v = RemoteViews(app.packageName, R.layout.bt_widget_big)
-        progress(v, now(app))
+        progress(v, n)
         runCatching { m.partiallyUpdateAppWidget(ids.toIntArray(), v) }
     }
 

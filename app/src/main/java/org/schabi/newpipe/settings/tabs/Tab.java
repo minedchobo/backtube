@@ -281,7 +281,7 @@ public abstract class Tab {
         @DrawableRes
         @Override
         public int getTabIconRes(final Context context) {
-            return R.drawable.ic_playlist_play;
+            return R.drawable.ic_bt_library;
         }
 
         @Override

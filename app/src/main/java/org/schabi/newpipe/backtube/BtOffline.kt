@@ -428,7 +428,7 @@ object BtOffline {
     // ───────────── 가사 (곡과 함께 저장 — 오프라인에서도 똑같이) ─────────────
 
     /** 저장 형식·찾는 방식이 바뀌면 올림 → 예전에 찾아 둔 가사(엉뚱한 곡·어긋난 시간일 수 있음)는 인터넷이 되면 다시 찾음 */
-    private const val LYRICS_V = 2
+    private const val LYRICS_V = 3
 
     fun loadLyrics(id: String): BtLyrics.Lyrics? {
         val c = app ?: return null

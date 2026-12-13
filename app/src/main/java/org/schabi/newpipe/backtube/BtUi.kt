@@ -24,6 +24,21 @@ object BtUi {
     /** 귤색 강조 (로고가 귤로 바뀜, 2026-12-03) */
     const val ACCENT = 0xFFFF9500.toInt()
 
+    /** 홈 맨 위 왼쪽 로고: [주황 막대 ▶] 귤튜브 (유튜브 로고처럼) */
+    @JvmStatic
+    fun logoTitle(c: android.content.Context): CharSequence {
+        val d = androidx.core.content.ContextCompat.getDrawable(c, org.schabi.newpipe.R.drawable.bt_logo_pill)!!.mutate()
+        val h = (c.resources.displayMetrics.density * 25).toInt()
+        d.setBounds(0, 0, h * 34 / 25, h)
+        val s = android.text.SpannableStringBuilder("  귤튜브")
+        val align = if (android.os.Build.VERSION.SDK_INT >= 29) android.text.style.DynamicDrawableSpan.ALIGN_CENTER
+            else android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM
+        s.setSpan(android.text.style.ImageSpan(d, align), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        s.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 2, s.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        s.setSpan(android.text.style.RelativeSizeSpan(1.08f), 2, s.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return s
+    }
+
     /** 두 색 사이 (t = 0 → a, 1 → b) */
     fun blend(a: Int, b: Int, t: Float): Int {
         val u = t.coerceIn(0f, 1f)

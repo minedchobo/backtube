@@ -616,12 +616,18 @@ object BtLyrics {
         val s = sp()
         if (s != null) cands.take(8).forEach { c -> c.m = runCatching { BtLyricsSync.match(linesOf(c.o), s) }.getOrNull() }
         val heard = cands.any { it.m?.right == true }
+        // 가수 없이 곡 이름만으로 찾은 건 길이까지 맞아야 (김시원 '열대야'(2:22)에 여자친구 '열대야'(3:36) 가사가 붙던 것)
+        fun lenOk(c: Cand): Boolean {
+            if (artist != null || !strictLength || cover || durationSec <= 0) return true
+            val d = c.o.optDouble("duration", 0.0)
+            return d <= 0 || kotlin.math.abs(d - durationSec) <= 8
+        }
         val ok = cands.filter { c ->
             val m = c.m
             when {
                 m?.wrong == true -> false
                 heard -> m?.right == true
-                else -> c.script && c.nameOk && c.cardOk
+                else -> c.script && c.nameOk && c.cardOk && lenOk(c)
             }
         }
         // 소리와 맞으면 길이 차이로 깎인 점수는 돌려주고, 더 잘 맞을수록(시간까지 고르게 맞을수록) 먼저

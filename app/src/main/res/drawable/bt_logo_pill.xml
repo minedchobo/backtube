@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 귤튜브 로고 (위쪽 왼쪽, 유튜브 로고처럼): 주황 둥근 막대 + 흰 재생 삼각형 + 귤 잎 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34dp"
+    android:height="25dp"
+    android:viewportWidth="34"
+    android:viewportHeight="25">
+    <path
+        android:fillColor="#FFFF9500"
+        android:pathData="M7,4H27A6,6 0,0 1,33 10V18A6,6 0,0 1,27 24H7A6,6 0,0 1,1 18V10A6,6 0,0 1,7 4Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.6,9.2L13.6,18.8L21.6,14Z" />
+    <path
+        android:fillColor="#FF4CAF50"
+        android:pathData="M24.5,4.6C25.3,1.9 28.2,0.5 31.2,1C30.6,3.7 27.8,5.2 24.5,4.6Z" />
+</vector>

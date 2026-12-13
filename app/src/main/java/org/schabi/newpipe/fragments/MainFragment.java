@@ -374,7 +374,16 @@ public class MainFragment extends BaseFragment
     }
 
     private void updateTitleForTab(final int tabPosition) {
-        setTitle(tabsList.get(tabPosition).getTabName(requireContext()));
+        final Tab t = tabsList.get(tabPosition);
+        if (t instanceof Tab.HomeTab && activity != null
+                && activity.getSupportActionBar() != null) {
+            // 귤튜브: 홈은 '홈' 글자 대신 유튜브처럼 왼쪽 위에 로고 (주황 막대 + 귤튜브)
+            activity.getSupportActionBar().setDisplayShowTitleEnabled(true);
+            activity.getSupportActionBar().setTitle(
+                    org.schabi.newpipe.backtube.BtUi.logoTitle(requireContext()));
+        } else {
+            setTitle(t.getTabName(requireContext()));
+        }
         shownTab = tabPosition;
         paintSearchIcon();
     }

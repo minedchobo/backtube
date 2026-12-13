@@ -113,7 +113,8 @@ object BtMix {
         val l = buildRaw(c, seedId, title, artist, thumb).let { m -> runCatching { spread(cap(m)) }.getOrDefault(m) }
             .let { m -> runCatching { BtArtists.boost(c, m) }.getOrDefault(m) }
         val s = runCatching { BtShorts.shortIds(c, l.drop(1).map { it.id }) }.getOrDefault(emptySet())
-        val out = if (s.isEmpty()) l else l.filterIndexed { i, v -> i == 0 || v.id !in s }
+        // 믹스는 노래 한 곡씩만: 'PlayList 🎧 …' 같은 모음 영상 빼기
+        val out = l.filterIndexed { i, v -> i == 0 || (v.id !in s && !isCompilation(v)) }
         if (out.size >= 2) synchronized(made) { made[seedId] = System.currentTimeMillis() to out }
         // 믹스 첫 몇 곡은 곡 정보를 미리 받아 둠 (▶ 를 누르면 바로)
         out.take(3).forEach { BtMusicPrefetch.video(c, it.id) }
@@ -242,6 +243,11 @@ object BtMix {
 
     private val memeWords = Regex("(?i)원작|패러디|parody|밈|\\bmeme|개사|짜깁기|합성|\\bai\\s?(cover|커버|노래|song)|ai커버|성대모사|리액션|reaction|웃긴|ㅋㅋ|드립|몰아보기|모음집|compilation|shorts|모방|흉내|따라 ?부른|(?<![a-z])ai(?![a-z])")
 
+    private val compilationRx = Regex("""(?i)play\s*list|플레이\s*리스트|\[플리\]|플리\s*(?:모음|추천)|노동요|모음집|노래\s*모음|연속\s*재생|\d+\s*시간\s*(?:연속|반복|듣기)|\d+\s*곡\s*(?:모음|연속|듣기)|mix\s*(?:tape|set)|non-?stop|논스톱|베스트\s*\d+곡""")
+
+    /** 여러 곡을 이어 붙인 모음 영상 (믹스에는 한 곡짜리만) */
+    private fun isCompilation(v: YtApi.Video) = compilationRx.containsMatchIn(v.title)
+
     private fun isMeme(v: YtApi.Video) = memeWords.containsMatchIn(v.title) || memeWords.containsMatchIn(v.channel.orEmpty())
 
     /** 공식 음원 · 공식 채널 · 가수 본인 채널로 보이는지 */
@@ -299,7 +305,8 @@ object BtMix {
             next = more.nextPage
             pages++
         }
-        return items.filterIsInstance<StreamInfoItem>().mapNotNull { s ->
+        // 1시간짜리 '플레이리스트' 모음 영상은 빼고 노래 한 곡짜리만 (10분 넘으면 모음)
+        return items.filterIsInstance<StreamInfoItem>().filter { it.duration <= 0 || it.duration <= 600 }.mapNotNull { s ->
             val vid = YtApi.videoIdFromUrl(s.url) ?: return@mapNotNull null
             YtApi.Video(vid, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
         }

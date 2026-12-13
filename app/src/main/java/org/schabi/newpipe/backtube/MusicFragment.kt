@@ -49,6 +49,64 @@ class MusicFragment : BaseFragment() {
 
     private fun dp(v: Int) = BtUi.dp(requireContext(), v)
 
+    // ---------- 최근 들은 음악 (음악 재생 기록, 영상 기록과 따로) ----------
+
+    private var historyBox: LinearLayout? = null
+    private val historyChanged = Runnable { fillHistory() }
+
+    /** 음악 탭 한 줄: '최근 들은 음악 ........ 더보기' + 옆으로 넘기는 카드 (그림 · 곡 · 가수 · 날짜) */
+    private fun addHistory(body: LinearLayout) {
+        val box = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        historyBox = box
+        body.addView(box)
+        fillHistory()
+    }
+
+    private fun fillHistory() {
+        val box = historyBox ?: return
+        if (!isAdded) return
+        val c = requireContext()
+        val l = BtMusicHistory.list(c)
+        box.removeAllViews()
+        if (l.isEmpty()) { box.visibility = View.GONE; return }
+        box.visibility = View.VISIBLE
+        val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(BtUi.section(c, "최근 들은 음악"), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val more = BtUi.text(c, "더보기", 15f, bold = true).apply {
+            setTextColor(BtUi.ACCENT)
+            setPadding(dp(14), dp(22), dp(18), dp(8))
+        }
+        BtUi.clickable(more) { YtmPageFragment.openHistory(requireActivity().supportFragmentManager) }
+        head.addView(more)
+        box.addView(head)
+        val w = if (resources.configuration.smallestScreenWidthDp >= 600) 170 else 140
+        val strip = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
+        l.take(20).forEach { e ->
+            val card = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(5), 0, dp(5), dp(4)) }
+            val img = ImageView(c).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = BtUi.rounded(0x33808080, dp(12).toFloat()); clipToOutline = true
+            }
+            CoilHelper.loadThumbnail(img, e.thumb)
+            card.addView(img, LinearLayout.LayoutParams(dp(w), dp(w)))
+            card.addView(BtUi.text(c, e.title, 15f, bold = true, lines = 1).apply {
+                ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(8), 0, 0)
+            }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            card.addView(BtUi.text(c, e.artist.orEmpty(), 13f, alpha = 0.7f, lines = 1).apply {
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            card.addView(BtUi.text(c, BtMusicHistory.dateText(e.at), 12f, alpha = 0.5f, lines = 1),
+                LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
+            // 누르면 그 곡부터 (비슷한 곡이 이어지는 믹스)
+            BtUi.clickable(card) { BtMix.start(requireActivity(), e.id, e.title, e.artist, e.thumb) }
+            strip.addView(card)
+        }
+        box.addView(android.widget.HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(strip)
+        })
+    }
+
     /** 태블릿 가로처럼 넓으면 오른쪽에 '지금 재생 중' 칸 */
     private var nowPlaying: NowPlayingPanel? = null
     private fun wide() = resources.configuration.screenWidthDp >= 840
@@ -356,12 +414,15 @@ class MusicFragment : BaseFragment() {
         nowPlaying?.stop()
         MusicNowPlaying.onClosed = null
         BtLikes.removeListener(likesChanged)
+        BtMusicHistory.removeListener(historyChanged)
     }
 
     override fun onResume() {
         super.onResume()
         nowPlaying?.start()
         showResume()
+        fillHistory()
+        BtMusicHistory.addListener(historyChanged)
         MusicNowPlaying.onClosed = { view?.postDelayed({ if (isAdded && view != null) showResume() }, 250) }
         val c = requireContext()
         BtLikes.addListener(likesChanged)
@@ -468,6 +529,7 @@ class MusicFragment : BaseFragment() {
                 setMargins(dp(18), 0, dp(18), 0)
             }
         )
+        addHistory(body)
         // 로그인 안 해도 바로 들을 수 있게: 인기 곡에서 시작하는 믹스
         val mixBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         body.addView(mixBox)
@@ -628,6 +690,9 @@ class MusicFragment : BaseFragment() {
         }
         val rest = (qcols - quick.size % qcols) % qcols
         repeat(rest) { row!!.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f)) }
+
+        // 최근 들은 음악 (음악 재생 기록)
+        addHistory(body)
 
         // 2) 내 재생목록: 옆으로 넘기는 큰 앨범 줄 (유튜브 뮤직처럼)
         // 노래 믹스 (유튜브 뮤직처럼 맨 위 쪽에): 마지막에 들은 곡에서 시작하는 믹스

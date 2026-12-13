@@ -55,6 +55,8 @@ object UpdateChecker {
     fun onAppHidden(a: Activity) {
         if (!a.isChangingConfigurations) snoozed = false
         BtAutoUpdate.foreground = false
+        // 앱 안에서 바꾼 곡·재생 상태를 위젯에 바로 (앱을 보는 동안엔 위젯 진행 막대를 안 그림)
+        runCatching { BtWidgets.refresh(a, now = true) }
         BtAutoUpdate.installIfIdle(a)
     }
     private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)

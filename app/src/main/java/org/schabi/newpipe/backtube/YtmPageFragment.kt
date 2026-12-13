@@ -123,6 +123,7 @@ class YtmPageFragment : BaseFragment() {
 
     private fun load(id: String) {
         if (id == LIKED_ID) { likedPage().let { pageData = it; show(it) }; return }
+        if (id == HISTORY_ID) { historyPage().let { pageData = it; show(it) }; return }
         if (id.startsWith(ACCOUNT_PREFIX)) { loadAccountList(id.removePrefix(ACCOUNT_PREFIX)); return }
         if (id.startsWith(MIX_PREFIX)) { loadMix(id.removePrefix(MIX_PREFIX)); return }
         if (id.startsWith(SEC_PREFIX)) {
@@ -360,11 +361,20 @@ class YtmPageFragment : BaseFragment() {
                 type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, url); putExtra(android.content.Intent.EXTRA_SUBJECT, h.title)
             }, "공유"))
         }
-        if (browseId != LIKED_ID && browseId?.startsWith(ACCOUNT_PREFIX + org.schabi.newpipe.ytaccount.DeviceLists.PREFIX) != true) row.addView(share, LinearLayout.LayoutParams(dp(46), dp(46)))
+        if (browseId != LIKED_ID && browseId != HISTORY_ID && browseId?.startsWith(ACCOUNT_PREFIX + org.schabi.newpipe.ytaccount.DeviceLists.PREFIX) != true) row.addView(share, LinearLayout.LayoutParams(dp(46), dp(46)))
         val more = small(R.drawable.ic_more_vert)
         BtUi.clickable(more) {
             val a = requireActivity()
             BtSheet.show(a, h.title) { body, d ->
+                if (browseId == HISTORY_ID) body.addView(BtSheet.row(a, R.drawable.ic_delete, "음악 기록 모두 지우기", "영상 기록은 그대로") {
+                    d.dismiss()
+                    androidx.appcompat.app.AlertDialog.Builder(a).setMessage("최근 들은 음악 기록을 모두 지울까요?")
+                        .setPositiveButton("지우기") { _, _ ->
+                            BtMusicHistory.clear(a)
+                            historyPage().let { pageData = it; show(it) }
+                        }
+                        .setNegativeButton("취소", null).show()
+                })
                 songs.firstOrNull()?.let { f ->
                     body.addView(BtSheet.row(a, R.drawable.ic_radio, "믹스 시작", "이 목록 첫 곡과 비슷한 노래로") {
                         d.dismiss(); BtMix.start(a, f.videoId!!, f.title, f.subtitle.substringBefore(" · "), f.thumb)
@@ -474,6 +484,17 @@ class YtmPageFragment : BaseFragment() {
                 }
             }
         }
+    }
+
+    /** 최근 들은 음악 (음악 재생 기록) — 곡마다 '가수 · 들은 날' */
+    private fun historyPage(): YtMusic.Page {
+        val l = BtMusicHistory.list(requireContext())
+        val tracks = l.map { e ->
+            YtMusic.Item(e.title, listOfNotNull(e.artist, BtMusicHistory.dateText(e.at)).joinToString(" · "), e.thumb, e.id, null, null, YtMusic.Kind.SONG)
+        }
+        return YtMusic.Page(
+            YtMusic.Header("최근 들은 음악", "${l.size}곡", "음악 화면에서 들은 노래", l.firstOrNull()?.thumb, null, null, null, null, false),
+            tracks, emptyList())
     }
 
     /** 좋아요 표시한 곡 (폰에 저장된 것) */
@@ -711,6 +732,10 @@ class YtmPageFragment : BaseFragment() {
 
         /** '좋아요 표시한 곡' 화면 */
         const val LIKED_ID = "BT_LIKED"
+        const val HISTORY_ID = "BT_MUSIC_HISTORY"
+
+        @JvmStatic
+        fun openHistory(fm: FragmentManager) = open(fm, HISTORY_ID, "최근 들은 음악")
         const val MIX_PREFIX = "BT_MIX:"
         const val SEC_PREFIX = "BT_SEC:"
         private val sections = HashMap<String, YtMusic.Section>()
