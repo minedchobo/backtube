@@ -282,10 +282,18 @@ class YtmPageFragment : BaseFragment() {
         bg {
             val r = runCatching {
                 val key = h.title.lowercase()
-                YtMusic.search(app, h.title, YtMusic.FILTER_VIDEOS).firstOrNull()?.items.orEmpty()
-                    .filter { it.videoId != null && it.subtitle.lowercase().contains(key) }
-                    .ifEmpty { YtMusic.search(app, h.title, YtMusic.FILTER_VIDEOS).firstOrNull()?.items.orEmpty().filter { it.videoId != null } }
-                    .take(12).map { it.copy(kind = YtMusic.Kind.SONG) }
+                val k2 = key.replace(Regex("""[\s\p{Punct}]"""), "")
+                val ytm = YtMusic.search(app, h.title, YtMusic.FILTER_VIDEOS).firstOrNull()?.items.orEmpty().filter { it.videoId != null }
+                var l = ytm.filter { it.subtitle.lowercase().contains(key) }
+                // 한국 등 로그인 없이는 유튜브 뮤직 결과가 몇 개 안 옴 (뉴진스 → 1곡) → 일반 유튜브의 뮤직비디오·음원으로 채움
+                if (l.size < 6) {
+                    val yt = runCatching { youtubeSongs(h.title) }.getOrDefault(emptyList()).filter {
+                        (it.title + it.subtitle).lowercase().replace(Regex("""[\s\p{Punct}]"""), "").contains(k2)
+                    }
+                    val have = HashSet<String>()
+                    l = (yt + l).filter { have.add(it.videoId!!) }
+                }
+                l.ifEmpty { ytm }.take(12).map { it.copy(kind = YtMusic.Kind.SONG) }
             }
             main.post {
                 if (!isAdded || view == null) return@post
@@ -556,7 +564,13 @@ class YtmPageFragment : BaseFragment() {
                             })
                         }
                             .filter { it.items.isNotEmpty() }
-                        (if (songs.isNotEmpty()) listOf(YtMusic.Section("노래·동영상", songs.map { it.copy(kind = YtMusic.Kind.SONG) })) else emptyList()) + rest
+                        // '뉴진스'처럼 가수·앨범을 찾은 거면 그 최상위 결과를 노래 목록보다 먼저 (스포티파이처럼)
+                        val topFirst = rest.filter { sec ->
+                            sec.title == "최상위 결과" && sec.items.firstOrNull()?.kind in
+                                listOf(YtMusic.Kind.ARTIST, YtMusic.Kind.ALBUM, YtMusic.Kind.PLAYLIST)
+                        }
+                        topFirst + (if (songs.isNotEmpty()) listOf(YtMusic.Section("노래·동영상", songs.map { it.copy(kind = YtMusic.Kind.SONG) })) else emptyList()) +
+                            (rest - topFirst.toSet())
                     } else {
                         var items = YtMusic.search(app, q, f).firstOrNull()?.items.orEmpty()
                         // 노래 검색이 막힌 곳(예: 한국 로그아웃)은 뮤직비디오·음원 영상으로 대신
