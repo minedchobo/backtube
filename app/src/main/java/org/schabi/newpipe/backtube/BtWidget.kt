@@ -169,7 +169,15 @@ object BtWidgets {
             for (id in ids(c, k)) {
                 val layout = layoutFor(m, id, k)
                 shown[id] = layout
-                val v = build(c, n, k, layout, narrow(m, id), open)
+                val v = build(c, n, k, layout, room(m, id, layout), open)
+                if (layout == R.layout.bt_widget_big) {
+                    val (w, _) = sizeOf(m, id)
+                    if (w > 0) {
+                        val aw = artWidth(w, 0)
+                        if (aw < 120 && android.os.Build.VERSION.SDK_INT >= 31)
+                            v.setViewLayoutWidth(R.id.bt_w_art, aw.toFloat(), android.util.TypedValue.COMPLEX_UNIT_DIP)
+                    }
+                }
                 runCatching { m.updateAppWidget(id, v) }
             }
         }
@@ -194,16 +202,33 @@ object BtWidgets {
         if (k.round) return k.layout
         val (w, h) = sizeOf(m, id)
         if (w <= 0 || h <= 0) return k.layout
-        return if (h >= 120 && w >= 200) R.layout.bt_widget_big else R.layout.bt_widget_bar
+        return if (h >= 170 && w >= 200) R.layout.bt_widget_big else R.layout.bt_widget_bar
     }
 
-    /** 좁으면 이전 곡 단추를 뺌 (< ‖ > → ‖ >) */
-    private fun narrow(m: AppWidgetManager, id: Int): Boolean {
+    /**
+     * 단추 자리 (dp). 큰 모양은 앨범 그림(최대 120dp)을 뺀 나머지 — 3칸 너비처럼 좁으면 단추가 잘리던 것.
+     * 한 줄 모양은 좁으면 이전 곡 단추만 뺌 (< ‖ > → ‖ >).
+     */
+    private fun room(m: AppWidgetManager, id: Int, layout: Int): Int {
         val (w, _) = sizeOf(m, id)
-        return w in 1 until 235
+        if (w <= 0) return 999
+        if (layout != R.layout.bt_widget_big) return if (w < 235) 0 else 999
+        // 그림 높이 = 위젯 높이 - 최근 곡 줄(68) - 여백(20), 너비는 최대 120 → 세로 화면(가장 높은 쪽) 기준
+        val hMax = runCatching {
+            val o = m.getAppWidgetOptions(id)
+            maxOf(o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
+        }.getOrDefault(0)
+        val artW = artWidth(w, hMax)
+        return w - 26 - artW - 14
     }
 
-    private fun build(c: Context, n: Now, k: Kind, layout: Int, narrow: Boolean, open: PendingIntent?): RemoteViews {
+    /** 큰 모양의 앨범 그림 너비 (dp): 좁으면 줄여서 ◀ ‖ ▶ 자리를 먼저 (최소 70) */
+    private fun artWidth(w: Int, hMax: Int): Int {
+        val byH = if (hMax <= 0) 120 else (hMax - 88).coerceIn(0, 120)
+        return minOf(byH, (w - 40 - 136).coerceIn(70, 120))
+    }
+
+    private fun build(c: Context, n: Now, k: Kind, layout: Int, room: Int, open: PendingIntent?): RemoteViews {
         val v = RemoteViews(c.packageName, layout)
         val big = layout == R.layout.bt_widget_big
         if (!k.round) {
@@ -222,7 +247,19 @@ object BtWidgets {
         }
         if (!k.round) {
             v.setOnClickPendingIntent(R.id.bt_w_prev, cmd(c, PREV, 1))
-            v.setViewVisibility(R.id.bt_w_prev, if (narrow) android.view.View.GONE else android.view.View.VISIBLE)
+            if (big) {
+                // 자리가 모자라면 셔플 → 이전 곡 → 다음 곡 순으로 뺌 (재생 단추는 항상)
+                var left = room - 56
+                val vis = { ok: Boolean -> if (ok) android.view.View.VISIBLE else android.view.View.GONE }
+                val next = left >= 40; if (next) left -= 40
+                val prev = left >= 40; if (prev) left -= 40
+                val shuf = left >= 40
+                v.setViewVisibility(R.id.bt_w_next, vis(next))
+                v.setViewVisibility(R.id.bt_w_prev, vis(prev))
+                v.setViewVisibility(R.id.bt_w_shuffle, vis(shuf))
+            } else {
+                v.setViewVisibility(R.id.bt_w_prev, if (room < 40) android.view.View.GONE else android.view.View.VISIBLE)
+            }
         }
         if (big) {
             v.setInt(R.id.bt_w_shuffle, "setImageAlpha", if (n.shuffle) 255 else 140)

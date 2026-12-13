@@ -441,7 +441,9 @@ class YtmPageFragment : BaseFragment() {
                 if (!isAdded || view == null) return@post
                 val vids = r.getOrDefault(emptyList())
                 val tracks = vids.map { YtMusic.Item(it.title, it.channel ?: "", it.thumbnail, it.id, null, null, YtMusic.Kind.SONG) }
-                val names = vids.mapNotNull { BtLyrics.cleanArtist(it.channel) }.distinct().take(4).joinToString(", ")
+                val names = vids.mapNotNull { v ->
+                    BtLyrics.cleanArtist(BtTitles.channelName("https://www.youtube.com/watch?v=" + v.id, v.channel))
+                }.distinct().take(4).joinToString(", ")
                 val p = YtMusic.Page(YtMusic.Header(titleArg, names, "믹스 · ${vids.size}곡", th, null, null, null, null, false), tracks, emptyList())
                 pageData = p; show(p)
             }

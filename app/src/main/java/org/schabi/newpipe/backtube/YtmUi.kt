@@ -107,11 +107,20 @@ class YtmUi(
         val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(if (showArt) 12 else 10), if (showArt) 0 else dp(6), 0, if (showArt) 0 else dp(6)) }
         val playingId = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue?.item?.url?.let { u -> YtApi.videoIdFromUrl(u) }
         val isNow = it.videoId != null && it.videoId == playingId
-        t.addView(BtUi.text(c, (if (isNow) "▶ " else "") + it.title, 15f, bold = true, lines = 1).apply {
+        // 영어 음원 제목·'X - Topic' 도 내 언어로 (믹스·재생목록·검색 줄 모두)
+        val url = it.videoId?.let { v -> "https://www.youtube.com/watch?v=$v" }
+        val titleOf = { (if (isNow) "▶ " else "") + (BtTitles.shown(url, it.title) ?: it.title) }
+        val subOf = {
+            val parts = it.subtitle.split(" · ", limit = 2)
+            (BtTitles.channelName(url, parts[0]) ?: parts[0]) + (parts.getOrNull(1)?.let { d -> " · $d" } ?: "")
+        }
+        val tv = BtUi.text(c, titleOf(), 15f, bold = true, lines = 1).apply {
             ellipsize = android.text.TextUtils.TruncateAt.END
             if (isNow) setTextColor(BtUi.ACCENT)
-        })
-        t.addView(BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END })
+        }
+        val sv = BtUi.text(c, subOf(), 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
+        t.addView(tv); t.addView(sv)
+        if (url != null) BtTitles.want(url, it.title) { tv.text = titleOf(); sv.text = subOf() }
         r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
         if (it.videoId != null && BtLikes.isLiked(c, it.videoId)) {
