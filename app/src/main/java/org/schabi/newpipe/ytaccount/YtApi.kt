@@ -213,6 +213,21 @@ class YtApi(private var token: String) {
         val country: String?
     )
 
+    /** 채널 이름·사진을 한 번에 (50개씩). id → (이름, 사진) */
+    fun channelNames(ids: List<String>): Map<String, Pair<String, String?>> {
+        val out = HashMap<String, Pair<String, String?>>()
+        ids.distinct().chunked(50).forEach { part ->
+            val items = call("GET", "channels?part=snippet&maxResults=50&id=" + enc(part.joinToString(","))).optJSONArray("items") ?: return@forEach
+            for (i in 0 until items.length()) {
+                val it = items.optJSONObject(i) ?: continue
+                val s = it.optJSONObject("snippet") ?: continue
+                val name = s.optString("title")
+                if (name.isNotBlank()) out[it.optString("id")] = name to thumb(s)
+            }
+        }
+        return out
+    }
+
     fun channelAbout(channelId: String): ChannelAbout? {
         val it = call("GET", "channels?part=snippet,statistics&id=" + enc(channelId))
             .optJSONArray("items")?.optJSONObject(0) ?: return null

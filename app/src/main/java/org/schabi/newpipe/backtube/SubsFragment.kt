@@ -232,6 +232,7 @@ class SubsFragment : BaseFragment() {
     }
 
     private fun fill(list: List<SubscriptionEntity>) {
+        context?.let { BtSubNames.repairIfNeeded(it, list) }
         if (!isAdded) return
         val c = requireContext()
         val first = subCount < 0
@@ -371,7 +372,10 @@ class ChannelListActivity : Activity() {
         })
         sub = SubscriptionManager(c).subscriptionTable().getAll()
             .observeOn(AndroidSchedulers.mainThread())
-            .subscribe({ l -> all = l.sortedBy { it.name?.lowercase() ?: "" }; filter(search.text.toString()) }, { })
+            .subscribe({ l ->
+                all = l.sortedBy { it.name?.lowercase() ?: "" }; filter(search.text.toString())
+                BtSubNames.repairIfNeeded(c, l) // 이름이 비어 버린 채널은 뒤에서 다시 채움
+            }, { })
     }
 
     private fun filter(q: String) {

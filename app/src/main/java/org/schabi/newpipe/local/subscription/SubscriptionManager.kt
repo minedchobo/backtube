@@ -71,7 +71,8 @@ class SubscriptionManager(context: Context) {
         .flatMapCompletable {
             Completable.fromRunnable {
                 it.apply {
-                    name = info.name
+                    // 귤튜브: 빈 이름으로 덮지 않음 (채널 이름이 사라져 '모든 구독 채널'에 이름이 안 보였음)
+                    if (!info.name.isNullOrBlank()) name = info.name
                     avatarUrl = ImageStrategy.imageListToDbUrl(info.avatars)
                     description = info.description
                     subscriberCount = info.subscriberCount
@@ -100,7 +101,8 @@ class SubscriptionManager(context: Context) {
         // 귤튜브: 바뀐 게 없으면 쓰지 않음 — 피드 새로 고침 때 채널마다 쓰면 구독 표를 보는 화면이 매번 다시 그려져 앱 전체가 버벅였음
         val before = subscriptionEntity.copy()
 
-        subscriptionEntity.name = info.name
+        // 귤튜브: 피드가 빈 이름을 주면 원래 이름 유지 (빈 이름으로 덮여 채널 이름이 사라졌었음)
+        if (info.name.isNotBlank()) subscriptionEntity.name = info.name
 
         // some services do not provide an avatar URL
         info.avatarUrl?.let { subscriptionEntity.avatarUrl = it }
