@@ -306,7 +306,14 @@ class ChannelListActivity : Activity() {
         super.onCreate(savedInstanceState)
         val c = this
         fun dp(v: Int) = BtUi.dp(c, v)
-        val body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        // 글자색·배경을 직접 정함: 이 화면은 일반 Activity 라 기기(태블릿 One UI)에 따라 기본 글자색이
+        // 배경과 거의 같아져 채널 이름이 안 보였음
+        val light = ThemeHelper.isLightThemeSelected(c)
+        val fg = if (light) 0xFF111111.toInt() else 0xFFF1F1F1.toInt()
+        val body = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(if (light) 0xFFFFFFFF.toInt() else 0xFF141414.toInt())
+        }
         val search = EditText(c).apply {
             hint = "채널 검색"
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
@@ -314,6 +321,8 @@ class ChannelListActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = BtUi.rounded(0x22808080, dp(22).toFloat())
+            setTextColor(fg)
+            setHintTextColor(fg and 0x99FFFFFF.toInt())
         }
         body.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), dp(10), dp(14), dp(6)) })
         adapter = object : BaseAdapter() {
@@ -330,11 +339,18 @@ class ChannelListActivity : Activity() {
                         background = BtUi.rounded(0x33808080, dp(24).toFloat())
                         clipToOutline = true
                     }, LinearLayout.LayoutParams(dp(48), dp(48)))
-                    addView(BtUi.text(c, "", 17f, lines = 1), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(16) })
+                    // 채널 이름: 글자색을 직접 (이 화면은 일반 Activity 라 기본 글자색이 테마를 못 따라가
+                    // 태블릿에서 이름이 안 보였음) + 폭도 남은 자리 전부로
+                    addView(BtUi.text(c, "", 17f, lines = 1).apply {
+                        setTextColor(fg)
+                        minHeight = dp(24)
+                    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { marginStart = dp(16) })
                 }
                 val s = shown[p]
                 CoilHelper.loadAvatar(r.getChildAt(0) as ImageView, s.avatarUrl)
-                (r.getChildAt(1) as TextView).text = s.name
+                // 이름이 비어 있으면 주소 끝부분(@핸들 등)이라도
+                (r.getChildAt(1) as TextView).text = s.name?.takeIf { it.isNotBlank() }
+                    ?: s.url?.trimEnd('/')?.substringAfterLast('/').orEmpty()
                 return r
             }
         }
