@@ -481,6 +481,10 @@ class BtWidgetUi(player: Player) : PlayerUi(player) {
 
     override fun initPlayer() { super.initPlayer(); push() }
     override fun onPlaying() { super.onPlaying(); push() }
+    // 곡이 넘어가면 다음 곡을 받는 동안(버퍼링) 바로 새 제목으로 — 예전엔 받기가 끝나야(onMetadataChanged) 바뀌어 위젯이 늦게 따라왔음
+    override fun onBlocked() { super.onBlocked(); push() }
+    override fun onBuffering() { super.onBuffering(); push() }
+    override fun onPrepared() { super.onPrepared(); push() }
     override fun onPaused() { super.onPaused(); push() }
     override fun onPausedSeek() { super.onPausedSeek(); push() }
     override fun onCompleted() { super.onCompleted(); push() }

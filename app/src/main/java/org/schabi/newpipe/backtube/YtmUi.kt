@@ -27,6 +27,9 @@ class YtmUi(
     constructor(f: Fragment, afterPlayed: () -> Unit) : this({ f.requireActivity() }, { f.isAdded }, afterPlayed)
 
     private var busy = false
+
+    private fun playingId(): String? = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull
+        ?.playQueue?.item?.url?.let { u -> YtApi.videoIdFromUrl(u) }
     private fun dp(v: Int) = BtUi.dp(act(), v)
 
     private val tabletLike get() = act().resources.configuration.smallestScreenWidthDp >= 600
@@ -105,15 +108,35 @@ class YtmUi(
             r.addView(img, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
         val t = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(if (showArt) 12 else 10), if (showArt) 0 else dp(6), 0, if (showArt) 0 else dp(6)) }
-        val playingId = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue?.item?.url?.let { u -> YtApi.videoIdFromUrl(u) }
-        val isNow = it.videoId != null && it.videoId == playingId
+        val nowOf = { it.videoId != null && it.videoId == playingId() }
+        var isNow = nowOf()
         // 영어 음원 제목·'X - Topic' 도 내 언어로 (믹스·재생목록·검색 줄 모두)
         val tv = BtUi.text(c, it.title, 15f, bold = true, lines = 1).apply {
             ellipsize = android.text.TextUtils.TruncateAt.END
-            if (isNow) setTextColor(BtUi.ACCENT)
         }
+        val normalColor = tv.textColors
+        if (isNow) tv.setTextColor(BtUi.ACCENT)
         val sv = BtUi.text(c, it.subtitle, 13f, alpha = 0.65f, lines = 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
-        BtTitles.bindSong(tv, sv, it.videoId, it.title, it.subtitle, if (isNow) "▶ " else "")
+        BtTitles.bindSong(tv, sv, it.videoId, it.title, it.subtitle, prefixOf = { if (isNow) "▶ " else "" })
+        // 곡이 넘어가면(저절로·다른 화면에서) ▶ 표시도 따라감 — 화면에 붙어 있는 동안만 1초마다 확인
+        if (it.videoId != null) {
+            val tick = object : Runnable {
+                override fun run() {
+                    val n = nowOf()
+                    if (n != isNow) {
+                        isNow = n
+                        if (n) tv.setTextColor(BtUi.ACCENT) else tv.setTextColor(normalColor)
+                        val body = tv.text.toString().removePrefix("▶ ")
+                        tv.text = if (n) "▶ $body" else body
+                    }
+                    tv.postDelayed(this, 1000)
+                }
+            }
+            tv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { v.removeCallbacks(tick); v.postDelayed(tick, 1000) }
+                override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(tick) }
+            })
+        }
         t.addView(tv); t.addView(sv)
         r.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         BtUi.clickable(r) { if (it.videoId != null) playSection(sec, it) else openYtm(it) }
@@ -325,8 +348,15 @@ class YtmUi(
     /** 검색 화면: 곡을 누르면 그 곡 + 어울리는 곡 믹스를 자동으로 (설정 '자동 믹스') */
     var autoMix: (() -> Boolean)? = null
 
+    /** 아티스트 화면: 곡을 누르면 그 아티스트 믹스로 (처리했으면 true) */
+    var artistPlay: ((YtMusic.Item) -> Boolean)? = null
+
     fun playSection(sec: YtMusic.Section, from: YtMusic.Item) {
         val vid = from.videoId
+        if (vid != null && artistPlay?.invoke(from) == true) {
+            afterPlayed()
+            return
+        }
         if (vid != null && autoMix?.invoke() == true && BtMix.autoOn(act())) {
             if (!MusicResume.jumpInPlaying("mix:$vid", vid)) {
                 BtMix.start(act(), vid, from.title, from.subtitle.substringBefore(" · ").ifBlank { null }, from.thumb, openScreen = openPlayerOnPlay)

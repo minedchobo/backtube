@@ -56,7 +56,7 @@ object BtTranslate {
             done[original]?.let { t -> showing.add(original); show(t); button.text = "원문 보기"; return@setOnClickListener }
             button.text = "번역 중…"
             pool.execute {
-                val t = web(original, "auto", "ko")?.first
+                val t = retry { web(original, "auto", "ko") }?.first
                 main.post {
                     if (button.tag != original) return@post
                     if (t != null) {
@@ -154,19 +154,60 @@ object BtTranslate {
         while (i < lines.size) {
             var j = i
             var len = 0
-            while (j < lines.size && (j == i || len + lines[j].length < 3000)) { len += lines[j].length + 1; j++ }
+            while (j < lines.size && j - i < 100 && (j == i || len + lines[j].length < 3000)) { len += lines[j].length + 1; j++ }
             val chunk = lines.subList(i, j).map { it.replace('\n', ' ') }
-            val r = web(chunk.joinToString("\n"), from, to) ?: return null
-            if (src == null) src = r.second
-            val parts = r.first.split('\n')
-            if (parts.size == chunk.size) {
-                out.addAll(parts)
+            // 1) 줄마다 따로 보내는 방식 (돌아오는 줄 수가 늘 같음) — 잠깐 막히면 조금 쉬었다 다시
+            val many = retry { webMany(chunk, from, to) }
+            if (many != null) {
+                if (src == null) src = many.src
+                out.addAll(many.lines)
             } else {
-                for (s in chunk) out.add(web(s, from, to)?.first ?: return null)
+                // 2) 예전 방식: 줄바꿈으로 이어 한 글로
+                val r = retry { web(chunk.joinToString("\n"), from, to) } ?: return null
+                if (src == null) src = r.second
+                val parts = r.first.split('\n')
+                if (parts.size != chunk.size) return null
+                out.addAll(parts)
             }
             i = j
         }
         return Lines(out, src)
+    }
+
+    /**
+     * 여러 줄을 한 번에 (q 를 줄마다 따로) → 줄마다 번역이 따로 돌아와 줄 수가 어긋나지 않음.
+     * 예전엔 줄바꿈으로 이어 보냈다가 줄 수가 어긋나면 한 줄씩 수십 번 다시 보내 → 구글이 막아서
+     * '번역하지 못했어요. 인터넷을 확인해 주세요' 가 인터넷이 멀쩡할 때도 떴음.
+     */
+    private fun webMany(lines: List<String>, from: String, to: String): Lines? = runCatching {
+        val fb = okhttp3.FormBody.Builder()
+        lines.forEach { fb.add("q", it) }
+        val req = okhttp3.Request.Builder()
+            .url("https://translate.googleapis.com/translate_a/t?client=gtx&sl=$from&tl=$to")
+            .post(fb.build()).build()
+        val arr = webHttp.newCall(req).execute().use { if (it.isSuccessful) org.json.JSONArray(it.body.string()) else null }
+            ?: return null
+        if (arr.length() != lines.size) return null
+        var src: String? = null
+        val out = (0 until arr.length()).map { k ->
+            when (val e = arr.get(k)) {
+                is org.json.JSONArray -> {
+                    if (src == null) src = e.optString(1).takeIf { it.isNotBlank() && it != "null" }
+                    e.optString(0)
+                }
+                else -> e.toString()
+            }
+        }
+        Lines(out, src)
+    }.onFailure { android.util.Log.w("BtTranslate", "webMany", it) }.getOrNull()
+
+    /** 잠깐 막히거나 느릴 때 (쉬었다가) 두 번 더 */
+    private fun <T> retry(f: () -> T?): T? {
+        for (wait in longArrayOf(0, 800, 2000)) {
+            if (wait > 0) Thread.sleep(wait)
+            f()?.let { return it }
+        }
+        return null
     }
 
     /** 예전 폰 안 번역(ML Kit)이 받아 둔 모델 파일 지우기 (한 번만, 언어마다 약 30MB) */

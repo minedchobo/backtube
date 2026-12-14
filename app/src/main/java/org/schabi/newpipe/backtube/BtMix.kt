@@ -57,6 +57,61 @@ object BtMix {
         }.start()
     }
 
+    /**
+     * 아티스트 화면에서 곡을 누르면: 누른 곡부터 그 아티스트 노래를 섞어서 (아티스트 믹스).
+     *  - 화면에 보이는 인기곡·노래·동영상을 섞어 바로 틀고
+     *  - 뒤에서 앨범·싱글 곡을 받아 붙임 — 아티스트 노래 4곡마다 비슷한 다른 가수 곡 1곡
+     *  - 다 끝나 가면 보통 믹스처럼 끝없이 이어짐 (extendIfNeeded)
+     */
+    fun startArtist(a: Context, key: String, artist: String, thumb: String?, from: YtApi.Video,
+                    pageSongs: List<YtApi.Video>, albums: List<YtMusic.Item>, openScreen: Boolean) {
+        val app = a.applicationContext
+        val first = sameSongOnce(from, pageSongs.filter { it.id != from.id }.distinctBy { it.id }).shuffled()
+        MusicResume.play(a, key, "$artist 믹스", thumb ?: from.thumbnail, listOf(from) + first,
+            start = 0, shuffle = false, openScreen = openScreen)
+        Thread {
+            val have = listOf(from) + first
+            // 앨범·싱글 곡 (동시에, 최대 12장)
+            val albumSongs = albums.take(12).map { al -> pool.submit<List<YtApi.Video>> {
+                runCatching {
+                    val p = YtMusic.page(app, al.browseId!!)
+                    p.tracks.ifEmpty { al.playlistId?.let { YtMusic.youtubePlaylist(app, it).second }.orEmpty() }
+                        .mapNotNull { t -> t.videoId?.let { YtApi.Video(it, t.title, artist, t.thumb ?: al.thumb) } }
+                }.getOrDefault(emptyList())
+            } }.flatMap { f -> runCatching { f.get(25, TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+            val haveIds = have.map { it.id }.toHashSet()
+            // 같은 곡 다른 버전(화면의 뮤직비디오 = 앨범의 음원)은 하나만 — 일본어 제목/영어 제목이 달라도
+            // (花に亡霊 = Ghost In A Flower) 번역해 둔 제목까지 견줌
+            val seen = have.flatMap { songKeys(it) }.toMutableList()
+            val more = albumSongs.filter { haveIds.add(it.id) }.filter { v ->
+                val ks = songKeys(v)
+                val dup = ks.any { k -> seen.any { it == k || (it.length >= 3 && k.length >= 3 && (it.contains(k) || k.contains(it))) } }
+                if (!dup) seen += ks
+                !dup
+            }.shuffled()
+            // 가끔 섞을 비슷한 곡 (다른 가수만)
+            val me = norm(artist)
+            val others = runCatching { build(app, from.id, from.title, artist, from.thumbnail) }.getOrDefault(emptyList())
+                .drop(1).filter { v -> haveIds.add(v.id) && artistKeys(v).none { k -> k == me || (me.length >= 3 && (k.contains(me) || me.contains(k))) } }
+            val out = ArrayList<YtApi.Video>()
+            val o = ArrayDeque(others)
+            more.forEachIndexed { i, v ->
+                out += v
+                if (i % 4 == 3) o.removeFirstOrNull()?.let { out += it }
+            }
+            // 아티스트 곡이 다 떨어지면 비슷한 곡으로 조금 더 (그 뒤는 extendIfNeeded 가 끝없이)
+            out += o.take(10)
+            Handler(Looper.getMainLooper()).post {
+                (org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull?.playQueue
+                    as? org.schabi.newpipe.player.playqueue.MusicPlayQueue)?.takeIf { it.key == key }?.let { q ->
+                    // 뒤는 모두 '자동으로 붙인 곡' — 내가 넣는 곡은 지금 곡 바로 뒤로
+                    if (q.autoFrom < 0) q.autoFrom = q.index + 1
+                }
+                if (out.isNotEmpty()) MusicResume.appendToPlaying(app, key, out)
+            }
+        }.start()
+    }
+
     private val extending = HashSet<String>()
 
     /** 자동 믹스가 거의 끝나 가면(남은 곡 4곡 이하) 마지막 곡으로 믹스를 더 만들어 뒤에 붙임 — 끝없이 */
@@ -311,6 +366,15 @@ object BtMix {
             YtApi.Video(vid, s.name, s.uploaderName, s.thumbnails.lastOrNull()?.url)
         }
     }
+
+    /** 원래 제목 + 내 언어로 받아 둔 제목 둘 다의 곡 열쇠 */
+    private fun songKeys(v: YtApi.Video): List<String> =
+        listOfNotNull(v.title, BtTitles.shown("https://www.youtube.com/watch?v=" + v.id, v.title), BtTitles.songCached(v.id)?.title)
+            .map { songKey(it) }.filter { it.isNotEmpty() }.distinct()
+
+    private fun songKey(t: String) = BtLyrics.cleanTitle(t.substringBefore(" | ")).lowercase()
+        .replace(Regex("(?i)\\blive\\b|라이브|ver\\.?|version|remix|edit"), "")
+        .replace(Regex("[^\\p{L}\\p{N}]"), "").take(24)
 
     /** 같은 노래 다른 버전(라이브·가사·방송)은 빼기 — 'APT.' 다음에 'APT. (Live)'가 바로 나오던 것 */
     private fun sameSongOnce(seed: YtApi.Video, list: List<YtApi.Video>): List<YtApi.Video> {

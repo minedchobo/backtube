@@ -47,7 +47,7 @@ class YtmPageFragment : BaseFragment() {
             // 목록의 ▶ 표시를 지금 곡으로
             // (새 목록을 틀 땐 플레이어가 늦게 바뀌어 한 번 더)
             for (ms in longArrayOf(900, 2500)) view?.postDelayed({ if (isAdded && view != null) pageData?.let { show(it) } }, ms)
-        }.also { it.openMixAsList = false; it.openPlayerOnPlay = false; it.autoMix = { browseId == null } }
+        }.also { it.openMixAsList = false; it.openPlayerOnPlay = false; it.autoMix = { browseId == null }; it.artistPlay = { item -> playArtist(item) } }
     }
     private val browseId get() = arguments?.getString(ARG_ID)
     private val titleArg get() = arguments?.getString(ARG_TITLE).orEmpty()
@@ -192,6 +192,32 @@ class YtmPageFragment : BaseFragment() {
         p.sections.forEach { runCatching { body.addView(ui.shelf(it)) } }
     }
 
+    /** 아티스트 이름이 글에 있는지 — 'Yorushika(ヨルシカ)' 는 Yorushika · ヨルシカ 둘 다 */
+    private fun byArtist(artist: String, text: String): Boolean {
+        fun n(x: String) = x.lowercase().replace(Regex("""[\s\p{Punct}]"""), "")
+        val t = n(text)
+        return (artist.split('(', ')', '（', '）', '/', '、', ',') + artist).map { n(it) }.filter { it.length >= 2 }.any { t.contains(it) }
+    }
+
+    /** 아티스트 화면에서 곡을 누르면: 그 곡부터 이 아티스트 노래를 섞은 믹스 (가끔 비슷한 곡) */
+    private fun playArtist(from: YtMusic.Item): Boolean {
+        val p = pageData ?: return false
+        if (!p.header.isArtist) return false
+        val vid = from.videoId ?: return false
+        val h = p.header
+        val key = "artist:" + (h.channelId ?: browseId ?: h.title)
+        // 이미 이 아티스트 믹스를 듣는 중이고 그 곡이 들어 있으면 그 곡으로 넘기기만
+        if (MusicResume.jumpInPlaying(key, vid)) return true
+        // 이 아티스트 곡만 (아티스트 화면에 섞여 오는 남의 커버·모음 영상은 빼고)
+        val all = (topSongs.orEmpty() + p.sections.flatMap { it.items })
+            .filter { it.videoId != null && (it.kind == YtMusic.Kind.SONG || it.kind == YtMusic.Kind.VIDEO) &&
+                byArtist(h.title, it.title + " " + it.subtitle) }
+        fun v(i: YtMusic.Item) = org.schabi.newpipe.ytaccount.YtApi.Video(i.videoId!!, i.title, h.title, i.thumb)
+        val albums = p.sections.flatMap { it.items }.filter { it.browseId?.startsWith("MPRE") == true }.distinctBy { it.browseId }
+        BtMix.startArtist(requireActivity(), key, h.title, h.thumb, v(from), all.map { v(it) }, albums, openScreen = false)
+        return true
+    }
+
     /** 아티스트 머리: 큰 사진 위에 이름, 아래 구독 · 라디오 · 재생 */
     private fun artistHeader(p: YtMusic.Page) {
         val c = requireContext()
@@ -282,19 +308,18 @@ class YtmPageFragment : BaseFragment() {
         }
         bg {
             val r = runCatching {
-                val key = h.title.lowercase()
-                val k2 = key.replace(Regex("""[\s\p{Punct}]"""), "")
                 val ytm = YtMusic.search(app, h.title, YtMusic.FILTER_VIDEOS).firstOrNull()?.items.orEmpty().filter { it.videoId != null }
-                var l = ytm.filter { it.subtitle.lowercase().contains(key) }
+                // 'Yorushika(ヨルシカ)' 처럼 괄호 속 다른 이름이 있으면 둘 중 하나만 맞아도 (예전엔 통째로 비교해 못 찾고 남의 커버 영상이 인기곡에 떴음)
+                var l = ytm.filter { byArtist(h.title, it.subtitle) }
                 // 한국 등 로그인 없이는 유튜브 뮤직 결과가 몇 개 안 옴 (뉴진스 → 1곡) → 일반 유튜브의 뮤직비디오·음원으로 채움
                 if (l.size < 6) {
                     val yt = runCatching { youtubeSongs(h.title) }.getOrDefault(emptyList()).filter {
-                        (it.title + it.subtitle).lowercase().replace(Regex("""[\s\p{Punct}]"""), "").contains(k2)
+                        byArtist(h.title, it.title + " " + it.subtitle)
                     }
                     val have = HashSet<String>()
                     l = (yt + l).filter { have.add(it.videoId!!) }
                 }
-                l.ifEmpty { ytm }.take(12).map { it.copy(kind = YtMusic.Kind.SONG) }
+                l.ifEmpty { ytm.filter { byArtist(h.title, it.title + " " + it.subtitle) } }.take(12).map { it.copy(kind = YtMusic.Kind.SONG) }
             }
             main.post {
                 if (!isAdded || view == null) return@post

@@ -270,10 +270,10 @@ object BtTitles {
      */
     @JvmStatic
     @JvmOverloads
-    fun bindSong(tv: android.widget.TextView, sv: android.widget.TextView?, videoId: String?, title: String, subtitle: String?, prefix: String = "") {
+    fun bindSong(tv: android.widget.TextView, sv: android.widget.TextView?, videoId: String?, title: String, subtitle: String?, prefix: String = "", prefixOf: (() -> String)? = null) {
         val url = videoId?.let { "https://www.youtube.com/watch?v=$it" }
         val sep = Regex(" [·•] ")
-        val titleOf = { prefix + (shown(url, title) ?: title) }
+        val titleOf = { (prefixOf?.invoke() ?: prefix) + (shown(url, title) ?: title) }
         val subOf = {
             val s = subtitle.orEmpty()
             val m = sep.find(s)

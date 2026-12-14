@@ -1161,6 +1161,16 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "Playback - onPlaybackBlock() called");
         }
 
+        // 귤튜브: 듣던 곡을 그대로 다시 불러오는 경우(재생 주소가 만료돼 새로 받기 등) 지금 위치를 기억 →
+        // 예전엔 전에 남아 있던 옛 위치(노래/동영상 전환 때 저장된 것)로 돌아가 '앞부분으로 갔다가 다시 재생'됐음
+        if (currentItem != null && playQueue != null && playQueue.getItem() == currentItem
+                && !simpleExoPlayer.getCurrentTimeline().isEmpty()
+                && (simpleExoPlayer.getPlaybackState() == com.google.android.exoplayer2.Player.STATE_READY
+                    || simpleExoPlayer.getPlaybackState()
+                        == com.google.android.exoplayer2.Player.STATE_BUFFERING)) {
+            setRecovery();
+        }
+
         currentItem = null;
         currentMetadata = null;
         simpleExoPlayer.stop();
@@ -2457,6 +2467,10 @@ public final class Player implements PlaybackListener, Listener {
 
             if (playQueueManagerReloadingNeeded(sourceType, info, getVideoRendererIndex())) {
                 reloadPlayQueueManager();
+            } else if (hasTimeline && playQueue.getItem() != null) {
+                // 귤튜브: 다시 불러오지 않았으면 방금 저장한 위치는 쓸 일이 없음 → 남겨 두면 나중에
+                // 같은 곡을 다시 불러올 때 이 옛 위치로 돌아갔음
+                playQueue.unsetRecovery(playQueue.getIndex());
             }
         }, () -> {
             /*
