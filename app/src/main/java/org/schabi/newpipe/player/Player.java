@@ -303,6 +303,7 @@ public final class Player implements PlaybackListener, Listener {
         final PlayerDataSource dataSource = new PlayerDataSource(context,
                 org.schabi.newpipe.backtube.BtAutoQuality.meter(context));
         loadController = new LoadController();
+        loadController.setAudioOnlySupplier(this::isAudioOnly);
 
         renderFactory = prefs.getBoolean(
                 context.getString(
