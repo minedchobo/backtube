@@ -370,18 +370,40 @@ public final class YoutubeHttpDataSource extends BaseDataSource implements HttpD
      */
     @Override
     public long open(@NonNull final DataSpec dataSpecParameter) throws HttpDataSourceException {
-        this.dataSpec = dataSpecParameter;
+        // 귤튜브: 이 곡 주소가 이미 새 주소로 바뀌었으면 처음부터 새 주소로 요청
+        final String replaced = BtStreamRefresh.replacementFor(dataSpecParameter.uri.toString());
+        this.dataSpec = replaced == null ? dataSpecParameter
+                : dataSpecParameter.withUri(Uri.parse(replaced));
         bytesRead = 0;
         bytesToRead = 0;
         transferInitializing(dataSpecParameter);
 
-        final HttpURLConnection httpURLConnection;
-        final String responseMessage;
+        HttpURLConnection httpURLConnection;
+        String responseMessage;
         try {
             this.connection = makeConnection(dataSpec);
             httpURLConnection = this.connection;
             responseCode = httpURLConnection.getResponseCode();
             responseMessage = httpURLConnection.getResponseMessage();
+            // 귤튜브: 재생 도중 403 (주소 만료·네트워크 변경) → 곡 정보를 새로 받아 같은 화질의 새 주소로 한 번 더.
+            // 예전엔 버퍼를 다 듣고 나서 곡을 통째로 다시 불러와 '불러오는 중' + 몇 초 뒤로 되감기가 생겼음
+            if (responseCode == 403) {
+                final String ready = BtStreamRefresh.replacementFor(
+                        dataSpecParameter.uri.toString());
+                if (ready != null && !ready.equals(dataSpec.uri.toString())) {
+                    // 다른 조각이 이미 새 주소를 받아 둠 → 바로 그 주소로
+                    closeConnectionQuietly();
+                    this.dataSpec = dataSpecParameter.withUri(Uri.parse(ready));
+                    this.connection = makeConnection(dataSpec);
+                    httpURLConnection = this.connection;
+                    responseCode = httpURLConnection.getResponseCode();
+                    responseMessage = httpURLConnection.getResponseMessage();
+                } else {
+                    // 뒤에서 새 주소를 받아 둠 — 여기서 기다리면(불러오기 스레드를 막으면) 다음 곡으로
+                    // 넘어갈 때 재생이 0초에서 멈춰 버렸음. 플레이어가 몇 초 뒤 다시 요청할 때 새 주소를 씀
+                    BtStreamRefresh.refreshAsync(dataSpec.uri.toString());
+                }
+            }
         } catch (final IOException e) {
             closeConnectionQuietly();
             throw HttpDataSourceException.createForIOException(e, dataSpec,

@@ -459,6 +459,12 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
             final String cacheKey,
             final MediaItemTag metadata) throws ResolverException {
         final DeliveryMethod deliveryMethod = stream.getDeliveryMethod();
+        if (deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && stream.getItagItem() != null) {
+            // 귤튜브: 재생 도중 403 이면 같은 화질의 새 주소로 바꿔 받을 수 있게 등록
+            org.schabi.newpipe.player.datasource.BtStreamRefresh.register(stream.getContent(),
+                    streamInfo.getServiceId(), streamInfo.getUrl(),
+                    stream.getItagItem().id, stream.getItagItem().getContentLength());
+        }
         switch (deliveryMethod) {
             case PROGRESSIVE_HTTP:
                 if ((stream instanceof VideoStream && ((VideoStream) stream).isVideoOnly())
