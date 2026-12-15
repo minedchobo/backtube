@@ -774,7 +774,8 @@ public final class ListHelper {
      */
     private static Comparator<AudioStream> getAudioFormatComparator(
             final @NonNull Context context) {
-        final boolean limit = isLimitingDataUsage(context);
+        // 귤튜브: 영상 화질 제한(모바일 데이터 720p)과 소리는 따로 — 예전엔 그 제한 때문에 데이터에선 가장 낮은 소리를 골랐음
+        final boolean limit = org.schabi.newpipe.backtube.BtAudioQuality.limitAudio(context);
         // 귤튜브: 소리 형식이 기본값(m4a) 그대로면 형식보다 음질(비트레이트)이 먼저
         // → m4a 128k 대신 opus 160k 같은 더 좋은 소리 (스포티파이와 음질 차이 줄이기).
         // (앱이 켜질 때 기본값을 설정에 써 넣으므로 '설정에 있나'로는 직접 골랐는지 알 수 없음)

@@ -81,6 +81,7 @@ open class App :
         instance = this
         runCatching { org.schabi.newpipe.backtube.BtOffline.init(this) }
         runCatching { org.schabi.newpipe.backtube.BtPrefetch.migrate(this) }
+        runCatching { org.schabi.newpipe.backtube.BtAudioQuality.migrate(this) }
         runCatching { org.schabi.newpipe.backtube.BtTranslate.cleanupOldModels(this) }
         // 곡 이름을 내 언어로 (유튜브 뮤직에서 받아 둔 이름 읽기)
         runCatching { org.schabi.newpipe.backtube.BtTitles.init(this) }

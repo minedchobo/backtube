@@ -84,39 +84,159 @@
                 android:src="@drawable/ic_gyul_notification" />
                 </LinearLayout>
 
-                <ProgressBar
-                    android:id="@+id/bt_w_progress"
-                    style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                <!-- 귤튜브: 진행 막대를 누르면 그 자리로 이동 (보이지 않는 20칸이 막대·시간 줄을 덮음) -->
+                <FrameLayout
                     android:layout_width="match_parent"
-                    android:layout_height="4dp"
-                    android:layout_marginTop="8dp"
-                    android:max="1000"
-                    android:progress="0"
-                    android:progressBackgroundTint="#55FFFFFF"
-                    android:progressTint="#FFFFFFFF" />
+                    android:layout_height="wrap_content">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/bt_w_pos"
+                        <ProgressBar
+                            android:id="@+id/bt_w_progress"
+                            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="4dp"
+                            android:layout_marginTop="8dp"
+                            android:max="1000"
+                            android:progress="0"
+                            android:progressBackgroundTint="#55FFFFFF"
+                            android:progressTint="#FFFFFFFF" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/bt_w_pos"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text=""
+                                android:textColor="#B3FFFFFF"
+                                android:textSize="10sp" />
+
+                            <TextView
+                                android:id="@+id/bt_w_dur"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text=""
+                                android:textColor="#B3FFFFFF"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/bt_w_seek"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:orientation="horizontal">
+
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk0"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text=""
-                        android:textColor="#B3FFFFFF"
-                        android:textSize="10sp" />
-
-                    <TextView
-                        android:id="@+id/bt_w_dur"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text=""
-                        android:textColor="#B3FFFFFF"
-                        android:textSize="10sp" />
-                </LinearLayout>
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk1"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk2"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk3"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk4"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk5"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk6"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk7"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk8"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk9"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk10"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk11"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk12"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk13"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk14"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk15"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk16"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk17"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk18"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    <FrameLayout
+                        android:id="@+id/bt_w_sk19"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <LinearLayout
                     android:id="@+id/bt_w_ctrl"

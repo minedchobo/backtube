@@ -58,6 +58,15 @@ object BtWidgets {
     private const val PREV = ACT + "PREV"
     private const val SHUFFLE = ACT + "SHUFFLE"
     private const val RECENT = ACT + "RECENT"
+    private const val SEEK = ACT + "SEEK"
+
+    /** 진행 막대 위 보이지 않는 칸 (누르면 그 자리로) */
+    private val SEEK_CELLS = intArrayOf(
+        R.id.bt_w_sk0, R.id.bt_w_sk1, R.id.bt_w_sk2, R.id.bt_w_sk3, R.id.bt_w_sk4,
+        R.id.bt_w_sk5, R.id.bt_w_sk6, R.id.bt_w_sk7, R.id.bt_w_sk8, R.id.bt_w_sk9,
+        R.id.bt_w_sk10, R.id.bt_w_sk11, R.id.bt_w_sk12, R.id.bt_w_sk13, R.id.bt_w_sk14,
+        R.id.bt_w_sk15, R.id.bt_w_sk16, R.id.bt_w_sk17, R.id.bt_w_sk18, R.id.bt_w_sk19
+    )
 
     private class Kind(val cls: Class<*>, val layout: Int, val big: Boolean = false, val round: Boolean = false)
     private val kinds = listOf(
@@ -102,6 +111,12 @@ object BtWidgets {
             NEXT -> if (p != null) p.playNext() else MusicResume.resumeBackground(app)
             PREV -> if (p != null) p.playPrevious() else MusicResume.resumeBackground(app)
             SHUFFLE -> p?.toggleShuffleModeEnabled()
+            SEEK -> {
+                // 막대의 그 칸 가운데 자리로 (0~1000)
+                val e = p?.exoPlayer
+                val d = e?.duration ?: 0L
+                if (p != null && d > 0) p.seekTo(d * i.getIntExtra("f", 0) / 1000)
+            }
             RECENT -> {
                 val id = i.getStringExtra("id") ?: return
                 BtMix.start(app, id, i.getStringExtra("title") ?: "", i.getStringExtra("channel"), i.getStringExtra("thumb"),
@@ -323,6 +338,10 @@ object BtWidgets {
             v.setInt(R.id.bt_w_shuffle, "setColorFilter", if (n.shuffle) 0xFFFFB74D.toInt() else Color.WHITE)
             v.setOnClickPendingIntent(R.id.bt_w_shuffle, cmd(c, SHUFFLE, 4))
             progress(v, n)
+            SEEK_CELLS.forEachIndexed { i, id ->
+                val f = (i * 2 + 1) * 1000 / (SEEK_CELLS.size * 2)
+                v.setOnClickPendingIntent(id, cmd(c, SEEK, 40 + i) { it.putExtra("f", f) })
+            }
             CELLS.forEachIndexed { i, id ->
                 val r = recent.getOrNull(i)
                 if (r?.bmp != null) {

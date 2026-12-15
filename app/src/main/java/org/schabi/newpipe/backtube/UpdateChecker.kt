@@ -51,13 +51,19 @@ object UpdateChecker {
     /** '나중에'를 눌렀음 → 앱을 다시 열 때까지 안 띄움 */
     private var snoozed = false
 
+    /**
+     * 저절로 뜨는 업데이트 창은 사흘에 한 번까지 ('업데이트가 너무 잦다'는 의견 — 예전엔 앱을 열 때마다 떴음).
+     * '나중에'를 누르면 사흘 동안 안 띄움. 설정의 '업데이트 확인'은 언제든 바로.
+     */
+    private const val QUIET_MS = 3L * 24 * 60 * 60 * 1000
+    private fun quiet(a: Activity) = System.currentTimeMillis() < prefs(a).getLong("quiet_until", 0L)
+
     /** 앱에서 나감 (MainActivity.onStop) → 다음에 들어오면 다시 물어봄 */
     fun onAppHidden(a: Activity) {
         if (!a.isChangingConfigurations) snoozed = false
         BtAutoUpdate.foreground = false
         // 앱 안에서 바꾼 곡·재생 상태를 위젯에 바로 (앱을 보는 동안엔 위젯 진행 막대를 안 그림)
         runCatching { BtWidgets.refresh(a, now = true) }
-        BtAutoUpdate.installIfIdle(a)
     }
     private fun prefs(a: Activity) = a.getSharedPreferences("gyul_update", android.content.Context.MODE_PRIVATE)
 
@@ -125,14 +131,13 @@ object UpdateChecker {
         if (pending == null) {
             val sp = prefs(a)
             val code = sp.getInt("code", 0)
-            // 뒤에서 받아 두고 나갈 때 설치할 거면 창을 띄우지 않음
-            if (code > BuildConfig.VERSION_CODE && !(BtAutoUpdate.canSilent(a) && BtAutoUpdate.ready(a, code) != null)) {
+            if (code > BuildConfig.VERSION_CODE && (!quiet(a) || sp.getBoolean("waiting", false))) {
                 pending = Pending(code, sp.getString("name", "") ?: "", sp.getString("apk", "") ?: "", sp.getString("notes", "") ?: "")
                 waitingPermission = sp.getBoolean("waiting", false)
             }
         }
         val p = pending ?: return
-        if (snoozed && !waitingPermission) return
+        if ((snoozed || quiet(a)) && !waitingPermission && !downloading) return
         if (dialog?.isShowing != true || dialogOwner !== a) {
             showDialog(a, p.code, p.name, p.apk, p.notes)
         }
@@ -222,12 +227,10 @@ object UpdateChecker {
                     // 앱을 켜자마자 예전에 기억해 둔 버전(건너뛴 옛 업데이트)으로 창이 떠 있었으면 최신 버전으로 바꿈
                     // (예전엔 그 옛 버전을 깔고 → 다음에 또 업데이트… 하나씩 올라가야 했음)
                     val stale = dialog?.isShowing == true && pending != null && pending?.code != code && !downloading
-                    // 조용한 자동 업데이트가 되는 폰이면 창 없이 뒤에서 받아 두고, 앱을 나가면 알아서 설치
-                    if (BtAutoUpdate.prepare(activity, code, apk) { u, f -> fastDownload(u, f) {} }) {
-                        if (stale) { runCatching { dialog?.dismiss() }; pending = null }
-                        return@runOnUiThread
-                    }
+                    // 뒤에서 몰래 받아 두거나 설치하지 않음 — 음악 듣는 중에 설치돼 툭 끊겼음.
+                    // 사용자가 창에서 '업데이트하기'를 눌렀을 때만 받음
                     if (downloading) return@runOnUiThread
+                    if (quiet(activity) && !stale) return@runOnUiThread
                     pending = l
                     if (!snoozed && !activity.isFinishing && (stale || dialog?.isShowing != true || dialogOwner !== activity)) {
                         showDialog(activity, code, name, apk, notes)
@@ -256,15 +259,16 @@ object UpdateChecker {
             }
         }
         card.addView(TextView(a).apply {
-            text = "업데이트가 필요해요"
+            text = "새 버전이 나왔어요"
             setTextColor(0xFF111111.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         })
         card.addView(TextView(a).apply {
-            text = "최신 버전($name)으로 업데이트한 후 이용해주세요." +
-                if (notes.isNotBlank()) "\n\n$notes" else ""
+            text = "$name 버전으로 업데이트할 수 있어요. 지금 안 해도 계속 쓸 수 있어요." +
+                (if (notes.isNotBlank()) "\n\n$notes" else "") +
+                "\n\n설치하는 동안 재생 중인 음악은 잠깐 멈춰요."
             setTextColor(0xFF555555.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
@@ -326,6 +330,7 @@ object UpdateChecker {
         later.setOnClickListener {
             if (busy) return@setOnClickListener // 받는 중엔 그대로
             snoozed = true
+            prefs(a).edit().putLong("quiet_until", System.currentTimeMillis() + QUIET_MS).apply()
             waitingPermission = false
             prefs(a).edit().putBoolean("waiting", false).apply()
             runCatching { dialog.dismiss() }

@@ -4,7 +4,7 @@
     android:title="@string/settings_category_video_audio_title">
 
     <ListPreference
-        android:defaultValue="auto"
+        android:defaultValue="very_high"
         android:entries="@array/bt_audio_q_entries"
         android:entryValues="@array/bt_audio_q_values"
         android:key="bt_audio_q_wifi"
@@ -14,7 +14,7 @@
         app:useSimpleSummaryProvider="true" />
 
     <ListPreference
-        android:defaultValue="auto"
+        android:defaultValue="very_high"
         android:entries="@array/bt_audio_q_entries"
         android:entryValues="@array/bt_audio_q_values"
         android:key="bt_audio_q_mobile"

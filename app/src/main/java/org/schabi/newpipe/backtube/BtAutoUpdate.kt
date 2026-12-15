@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -15,11 +14,8 @@ import org.schabi.newpipe.R
 import java.io.File
 
 /**
- * 귤튜브 조용한 자동 업데이트 (유튜브 앱처럼 손대지 않아도 새 버전으로).
- *  - 앱을 켤 때 새 버전이 있으면 와이파이에서 뒤에서 받아 둠 (창 안 띄움)
- *  - 앱을 나갔고 아무것도 재생 중이 아닐 때 묻지 않고 설치 (안드로이드 12 이상)
- *  - 설치되면 "새 버전으로 바뀌었어요" 알림
- * 휴대폰이 '묻지 않고 설치'를 안 받아 주면(처음 한 번 등) 예전처럼 업데이트 창/알림으로.
+ * 귤튜브 업데이트 뒷일: 설치 결과 처리, "새 버전으로 바뀌었어요" 알림.
+ * (2.1.12 까지 있던 '뒤에서 몰래 받아 두고 앱을 나가면 설치'는 음악이 끊겨서 없앰 — 업데이트는 UpdateChecker 창에서만)
  */
 object BtAutoUpdate {
     private const val TAG = "BtAutoUpdate"
@@ -33,10 +29,6 @@ object BtAutoUpdate {
     fun canSilent(c: Context): Boolean = Build.VERSION.SDK_INT >= 31 &&
         c.packageManager.canRequestPackageInstalls() &&
         !prefs(c).getBoolean("silent_refused_${BuildConfig.VERSION_CODE}", false)
-
-    private fun unmetered(c: Context) = runCatching {
-        c.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
-    }.getOrDefault(false)
 
     fun ready(c: Context, code: Int): File? = File(dir(c), "backtube-$code.apk").takeIf { it.isFile && it.length() > 1_000_000 && isVersion(c, it, code) }
 
@@ -55,42 +47,19 @@ object BtAutoUpdate {
         return false
     }
 
-    /** 새 버전 발견 → 뒤에서 받아 둠. 받기 시작했으면(또는 이미 있으면) true → 업데이트 창은 안 띄움 */
-    fun prepare(c: Context, code: Int, apk: String, download: (String, File) -> Boolean): Boolean {
-        val app = c.applicationContext
-        if (!canSilent(app)) return false
-        if (ready(app, code) != null) { installIfIdle(app); return true }
-        if (!unmetered(app)) return false
-        if (!downloading.compareAndSet(false, true)) return true // 이미 받는 중 (두 번 겹치면 파일을 서로 지움)
-        Thread {
-            dir(app).listFiles()?.forEach { it.delete() }
-            val tmp = File(dir(app), "backtube-$code.apk.part")
-            val ok = runCatching { download(apk, tmp) }.getOrDefault(false) && tmp.renameTo(File(dir(app), "backtube-$code.apk"))
-            if (!ok) tmp.delete()
-            Log.i(TAG, "downloaded $code: $ok")
-            downloading.set(false)
-            if (ok) android.os.Handler(android.os.Looper.getMainLooper()).post { installIfIdle(app) }
-        }.start()
-        return true
-    }
-
-    private val downloading = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile var foreground = false
 
-    /** 앱을 나갔고 재생 중이 아니면 바로 설치 (앱이 다시 켜지는 동안 음악이 끊기지 않게) */
+    /**
+     * 예전: 앱을 나갔고 재생 중이 아니면 뒤에서 받아 둔 새 버전을 묻지 않고 설치.
+     * 곡이 넘어가거나 잠깐 버퍼링하는 순간도 '재생 중 아님'으로 봐서 음악을 듣다가 툭 끊겼음 (2.1.13 에서 끔).
+     * 이제 업데이트는 사용자가 앱 안의 창에서 '업데이트하기'를 눌렀을 때만 받고 설치함. 뒤에서 받아 뒀던 파일은 지움.
+     */
     fun installIfIdle(c: Context) {
-        val app = c.applicationContext
-        if (foreground) return
-        val p = org.schabi.newpipe.player.helper.PlayerHolder.getInstance().playerOrNull ?: BtWidgets.live?.get()
-        if (p != null && !p.isStopped && p.isPlaying) return
-        val code = prefs(app).getInt("code", 0)
-        if (code <= BuildConfig.VERSION_CODE) return
-        val f = ready(app, code) ?: return
-        if (!canSilent(app)) return
-        runCatching { install(app, f) }.onFailure { Log.w(TAG, "install failed", it) }
+        runCatching { dir(c.applicationContext).listFiles()?.forEach { it.delete() } }
     }
 
+    @Suppress("unused")
     private fun install(c: Context, f: File) {
         val pi = c.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
