@@ -6,14 +6,13 @@
 
 <p align="center">
   <b>화면을 꺼도 계속 재생되는 광고 없는 유튜브 · 음악 앱</b><br>
-  안드로이드용 · 무료 · 오픈소스
+  안드로이드용 · 무료
 </p>
 
 <p align="center">
   <a href="https://github.com/minedchobo/backtube/releases/latest"><img src="https://img.shields.io/github/v/release/minedchobo/backtube?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=ff8a00" alt="최신 버전"></a>
   <a href="https://github.com/minedchobo/backtube/releases/latest"><img src="https://img.shields.io/github/downloads/minedchobo/backtube/total?label=%EB%B0%9B%EC%9D%80%20%ED%9A%9F%EC%88%98&color=ff8a00" alt="받은 횟수"></a>
   <img src="https://img.shields.io/badge/Android-6.0%2B-3ddc84" alt="안드로이드 6.0 이상">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-GPLv3-blue" alt="GPLv3"></a>
 </p>
 
 <p align="center">
@@ -25,8 +24,7 @@
 **귤튜브**는 유튜브 영상과 음악을 광고 없이, 화면을 끄거나 다른 앱을 써도 끊기지 않고 들을 수 있게 만든 안드로이드 앱입니다.
 유튜브 프리미엄·유튜브 뮤직처럼 쓰는 것을 목표로, 영상 보기와 음악 듣기를 한 앱에 담았습니다.
 
-> 귤튜브는 오픈소스 유튜브 앱 [NewPipe](https://github.com/TeamNewPipe/NewPipe)를 바탕으로 만들었습니다.
-> 유튜브·구글과는 관계없는 개인 프로젝트입니다.
+> 친구·지인과 함께 쓰려고 만든 개인 프로젝트이며, 유튜브·구글과는 관계가 없습니다.
 
 ## 스크린샷
 
@@ -77,7 +75,7 @@
 
 > **Play 프로텍트 경고가 뜨면?**
 > 구글 플레이 스토어 밖에서 받은 앱이라 "알 수 없는 앱" 경고가 나올 수 있습니다.
-> **세부정보 더보기 → 무시하고 설치**를 누르면 됩니다. 귤튜브는 광고·추적 도구가 없고, 소스 코드가 모두 이 저장소에 공개되어 있습니다.
+> **세부정보 더보기 → 무시하고 설치**를 누르면 됩니다. 귤튜브에는 광고·추적 도구가 없습니다.
 
 - 안드로이드 6.0 이상 휴대폰·태블릿에서 쓸 수 있습니다.
 - 아이폰(iOS)은 지원하지 않습니다.
@@ -126,24 +124,5 @@
 
 ## 라이선스
 
-귤튜브는 [GNU GPL v3](LICENSE)를 따르는 자유 소프트웨어입니다. 누구나 소스를 보고, 고치고, 다시 배포할 수 있습니다.
-
-귤튜브는 [NewPipe](https://github.com/TeamNewPipe/NewPipe)(GPLv3)와 [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor)를 바탕으로 합니다. 멋진 앱을 공개해 준 NewPipe 팀에 감사드립니다.
+귤튜브는 [NewPipe](https://github.com/TeamNewPipe/NewPipe)(GPLv3)를 바탕으로 만들었으며 같은 [GPLv3](LICENSE) 라이선스를 따릅니다.
 YouTube는 Google LLC의 상표이며, 귤튜브는 Google·YouTube와 관계가 없습니다.
-
----
-
-<details>
-<summary>개발자용: 직접 빌드하기</summary>
-
-```bash
-git clone https://github.com/minedchobo/backtube.git
-cd backtube
-./gradlew :app:assembleRelease
-```
-
-- JDK 21, Android SDK 가 필요합니다.
-- 새 버전을 낼 때는 `app/build.gradle.kts` 의 `versionCode`·`versionName` 을 올리고, 릴리스에 `BackTube.apk` 와 `version.json` 을 함께 올립니다.
-  (`{"versionCode":N,"versionName":"x.y.z","apk":"https://github.com/minedchobo/backtube/releases/download/vX.Y.Z/BackTube.apk","notes":"…"}`)
-  앱은 항상 latest 릴리스의 `version.json` 을 보고 새 버전을 알립니다.
-</details>
