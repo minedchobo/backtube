@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
  */
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
-    const val VERSION_URL = "https://github.com/minedchobo/backtube/releases/latest/download/version.json"
+    const val VERSION_URL = "https://github.com/minedchobo/gyultube/releases/latest/download/version.json"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -179,7 +179,7 @@ object UpdateChecker {
 
     /** 그 버전의 바뀐 점 (릴리스에 함께 올린 version.json) */
     fun notesOf(versionName: String): String? {
-        val url = "https://github.com/minedchobo/backtube/releases/download/v$versionName/version.json"
+        val url = "https://github.com/minedchobo/gyultube/releases/download/v$versionName/version.json"
         return http.newCall(Request.Builder().url(url).build()).execute().use {
             if (!it.isSuccessful) null else JSONObject(it.body.string()).optString("notes").ifBlank { null }
         }

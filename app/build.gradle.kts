@@ -51,8 +51,8 @@ configure<ApplicationExtension> {
         }
 
         // 귤튜브 자체 버전 (업데이트할 때마다 올린다)
-        versionCode = 2113
-        versionName = "2.1.13"
+        versionCode = 2114
+        versionName = "2.1.14"
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

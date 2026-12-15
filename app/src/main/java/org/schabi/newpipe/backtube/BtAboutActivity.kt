@@ -45,10 +45,10 @@ class BtAboutActivity : AppCompatActivity() {
         })
         col.addView(BtUi.navRow(this, R.drawable.ic_description, "이번 버전에서 바뀐 점", "${BuildConfig.VERSION_NAME} 새 기능·고친 점") { showNotes() })
         col.addView(BtUi.navRow(this, R.drawable.ic_history, "지난 버전 기록", "GitHub 릴리스") {
-            open("https://github.com/minedchobo/backtube/releases")
+            open("https://github.com/minedchobo/gyultube/releases")
         })
         col.addView(BtUi.navRow(this, R.drawable.ic_bug_report, "문제 알리기", "GitHub 이슈") {
-            open("https://github.com/minedchobo/backtube/issues")
+            open("https://github.com/minedchobo/gyultube/issues")
         })
         col.addView(BtUi.navRow(this, R.drawable.ic_info_outline, "오픈소스 라이선스", "귤튜브가 쓰는 라이브러리") {
             runCatching { org.schabi.newpipe.util.NavigationHelper.openLicenses(this) }

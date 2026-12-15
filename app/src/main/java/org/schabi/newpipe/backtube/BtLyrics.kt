@@ -649,7 +649,7 @@ object BtLyrics {
     ): Lyrics? {
         val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
             .addQueryParameter("q", listOfNotNull(title, artist).joinToString(" ")).build()
-        val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/backtube)").build()
+        val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/gyultube)").build()
         val arr = http.newCall(req).execute().use { if (!it.isSuccessful) return null; JSONArray(it.body.string()) }
         if (arr.length() == 0) return null
         val cands = ArrayList<Cand>()
