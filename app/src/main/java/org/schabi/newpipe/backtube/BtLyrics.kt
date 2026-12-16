@@ -171,6 +171,15 @@ object BtLyrics {
         }
         // 엉뚱한 곡 가사 거르기: 자막을 믿을 만한데 가사 글자가 거의 안 맞으면 버림
         fun ok(text: String) = !BtLyricsSync.wrong(text, sp())
+        // 곡 정보는 영어('why break up? / Sin Ye Young')인데 LRCLIB 엔 한글 제목('우리 왜 헤어져야 해')으로만 있을 때
+        if (r == null && !coverish) {
+            val singers = listOfNotNull(cleanArtist(artist), card?.second, main.artist).filter { norm(it).length >= 2 }.distinctBy { norm(it) }
+            loop@ for (t in titles) for (a in singers) {
+                r = runCatching { byArtistSameLyrics(cleanTitle(t), a, durationSec) }.getOrNull()
+                    ?.takeIf { l -> ok(l.lines.joinToString("\n") { it.text }) }
+                if (r != null) break@loop
+            }
+        }
         if (r == null) r = runCatching { ytmF.get(10, TimeUnit.SECONDS) }.getOrNull()
             ?.takeIf { scriptOk(meta, it) && ok(it) }
             ?.let { plain -> Lyrics(plain.lines().map { Line(-1, it) }, false, "YouTube Music") }
@@ -628,10 +637,85 @@ object BtLyrics {
         times.map { Line(it, text.ifBlank { "♪" }) }
     }.sortedBy { it.ms }
 
+    /**
+     * JSON 글자 값. 값이 null 이면 빈 글자 — 안드로이드 optString 은 null 을 글자 "null" 로 줌.
+     * (시간 없는 가사만 있는 곡은 syncedLyrics 가 null 이라 가사가 "null" 네 글자로 읽혀
+     *  '한글 노래인데 가사에 한글이 없음'으로 버려졌음 — 볼빨간사춘기 '나의 사춘기에게' 등)
+     */
+    private fun org.json.JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
+
+    /** 'JP ver.' 'English Version' '日本語ver' 처럼 다른 말로 부른 판 */
+    private val langVerRx = Regex("""(?i)\b(?:jp|jpn|japanese|japan|eng|english|cn|chinese|kor|korean)\.?\s*(?:ver|version)\b|日本語\s*ver|일본어\s*(?:ver|버전)|영어\s*(?:ver|버전)""")
+
     private fun linesOf(o: org.json.JSONObject): List<Line> {
-        val synced = o.optString("syncedLyrics")
+        val synced = o.str("syncedLyrics")
         if (synced.isNotBlank()) syncedLines(synced).takeIf { it.isNotEmpty() }?.let { return it }
-        return o.optString("plainLyrics").lines().map { Line(-1, it) }
+        return o.str("plainLyrics").lines().map { Line(-1, it) }
+    }
+
+    private fun lrclibSearch(q: String): JSONArray? {
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder().addQueryParameter("q", q).build()
+        val req = Request.Builder().url(url).header("User-Agent", "GyulTube (github.com/minedchobo/gyultube)").build()
+        return http.newCall(req).execute().use { if (!it.isSuccessful) null else JSONArray(it.body.string()) }
+    }
+
+    private val lrcTimeRx = Regex("""\[[^\]]*]""")
+    private val instRx = Regex("""(?i)\binst\b|instrumental|\bmr\b|karaoke|반주""")
+
+    /** 가사 앞부분의 두 글자 묶음 (같은 노래 가사인지 견주기용) */
+    private fun gist(t: String): Set<String> {
+        val x = norm(t.replace(lrcTimeRx, "")).take(300)
+        return if (x.length < 2) emptySet() else (0 until x.length - 1).mapTo(HashSet()) { x.substring(it, it + 2) }
+    }
+
+    private fun sameText(a: Set<String>, b: Set<String>): Boolean {
+        if (a.size < 20 || b.size < 20) return false
+        return a.count { it in b }.toFloat() / minOf(a.size, b.size) >= 0.6f
+    }
+
+    /**
+     * 곡 이름이 LRCLIB 에 다른 말로 올라가 있을 때 (영어 'why break up?' ↔ 한글 '우리 왜 헤어져야 해'):
+     * 곡 이름으로 찾은 같은 노래(리메이크 등 — 가수·길이가 달라 못 씀)의 가사를 실마리로,
+     * 그 가수 곡 중 길이가 맞고 가사가 같은 것을 고름.
+     */
+    private fun byArtistSameLyrics(title: String, artist: String, durationSec: Long): Lyrics? {
+        if (durationSec <= 0) return null
+        val nt = norm(title); val na = norm(artist)
+        if (nt.length < 3 || na.length < 2) return null
+        val refArr = lrclibSearch(title) ?: return null
+        val refs = (0 until refArr.length()).mapNotNull { refArr.optJSONObject(it) }
+            .filter { o -> norm(o.optString("trackName")).contains(nt) }
+            .map { o -> gist(o.str("syncedLyrics").ifBlank { o.str("plainLyrics") }) }
+            .filter { it.size >= 20 }
+        if (refs.isEmpty()) return null
+        val arr = lrclibSearch(artist) ?: return null
+        var best: org.json.JSONObject? = null
+        var bestScore = Int.MIN_VALUE
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optBoolean("instrumental") || instRx.containsMatchIn(o.optString("trackName"))) continue
+            val an = norm(o.optString("artistName"))
+            if (an.length < 2 || !(an.contains(na) || na.contains(an))) continue
+            val d = o.optDouble("duration", 0.0)
+            if (d <= 0 || kotlin.math.abs(d - durationSec) > 8) continue
+            val synced = o.str("syncedLyrics")
+            val text = synced.ifBlank { o.str("plainLyrics") }
+            if (text.isBlank()) continue
+            val g = gist(text)
+            if (refs.none { sameText(it, g) }) continue
+            val sc = (if (synced.isNotBlank()) 20 else 0) - kotlin.math.abs(d - durationSec).toInt()
+            if (sc > bestScore) { best = o; bestScore = sc }
+        }
+        val o = best ?: return null
+        val d = o.optDouble("duration", 0.0)
+        val name = o.optString("artistName") + " - " + o.optString("trackName")
+        val synced = o.str("syncedLyrics")
+        if (synced.isNotBlank()) {
+            val lines = syncedLines(synced)
+            if (lines.isNotEmpty()) return Lyrics(lines, true, "LRCLIB", loose = kotlin.math.abs(d - durationSec) > 3, name = name)
+        }
+        val plain = o.str("plainLyrics")
+        return if (plain.isNotBlank()) Lyrics(plain.lines().map { Line(-1, it) }, false, "LRCLIB", name = name) else null
     }
 
     /**
@@ -668,7 +752,7 @@ object BtLyrics {
             val trackOk = nt.isNotEmpty() && (track.contains(nt) || (track.length >= 2 && nt.contains(track)))
             // 제목만으로 찾았으면 곡 이름이 맞아야 함 (비슷한 다른 노래 가사가 붙지 않게)
             if ((artist == null || needTrack) && nt.isNotEmpty() && !trackOk) continue
-            val text = o.optString("syncedLyrics").ifBlank { o.optString("plainLyrics") }
+            val text = o.str("syncedLyrics").ifBlank { o.str("plainLyrics") }
             if (text.isBlank()) continue
             val an = norm(o.optString("artistName"))
             val artistOk = na.length >= 2 && an.length >= 2 && (na.contains(an) || an.contains(na))
@@ -676,8 +760,10 @@ object BtLyrics {
             var score = 0
             if (durationSec > 0 && d > 0) score += if (kotlin.math.abs(d - durationSec) <= 6) 50
                 else if (!strictLength && kotlin.math.abs(d - durationSec) <= 40) 10 else if (strictLength) -30 else -5
-            if (o.optString("syncedLyrics").isNotBlank()) score += 20
-            if (o.optString("plainLyrics").isNotBlank()) score += 5
+            if (o.str("syncedLyrics").isNotBlank()) score += 20
+            if (o.str("plainLyrics").isNotBlank()) score += 5
+            // 곡 이름에 'JP ver.' 같은 다른 말 판 표시가 있는데 이 영상 제목엔 없으면 뒤로 ('To My Youth' 에 일본어판 가사가 붙던 것)
+            if (langVerRx.containsMatchIn(o.optString("trackName") + " " + o.str("albumName")) && !langVerRx.containsMatchIn(meta)) score -= 40
             if (track.contains(nt)) score += 10
             if (artistOk) score += 10
             if (artist == null) score += minOf(25, ((dup[an] ?: 1) - 1) * 5)
@@ -716,12 +802,12 @@ object BtLyrics {
         val d = o.optDouble("duration", 0.0)
         val loose = cover || durationSec <= 0 || d <= 0 || kotlin.math.abs(d - durationSec) > 3
         val name = o.optString("artistName") + " - " + o.optString("trackName")
-        val synced = o.optString("syncedLyrics")
+        val synced = o.str("syncedLyrics")
         if (synced.isNotBlank()) {
             val lines = syncedLines(synced)
             if (lines.isNotEmpty()) return Lyrics(lines, true, "LRCLIB", loose = loose, name = name)
         }
-        val plain = o.optString("plainLyrics")
+        val plain = o.str("plainLyrics")
         if (plain.isNotBlank()) return Lyrics(plain.lines().map { Line(-1, it) }, false, "LRCLIB", name = name)
         return null
     }
