@@ -61,7 +61,6 @@ import org.schabi.newpipe.player.Player;
 import org.schabi.newpipe.player.event.PlayerServiceEventListener;
 import org.schabi.newpipe.player.gesture.BasePlayerGestureListener;
 import org.schabi.newpipe.player.gesture.MainPlayerGestureListener;
-import org.schabi.newpipe.player.helper.PlaybackParameterDialog;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
@@ -888,11 +887,9 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
 
     @Override
     protected void onPlaybackSpeedClicked() {
+        // 귤튜브: 유튜브 앱 같은 속도 창 (막대·−/+·1.0~3.0 단추)
         getParentActivity().ifPresent(activity ->
-                PlaybackParameterDialog.newInstance(player.getPlaybackSpeed(),
-                                player.getPlaybackPitch(), player.getPlaybackSkipSilence(),
-                                player::setPlaybackParameters)
-                        .show(activity.getSupportFragmentManager(), null));
+                org.schabi.newpipe.backtube.BtSpeedSheet.show(activity, player));
     }
 
     @Override

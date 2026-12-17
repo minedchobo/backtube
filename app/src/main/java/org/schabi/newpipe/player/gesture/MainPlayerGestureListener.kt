@@ -35,13 +35,43 @@ class MainPlayerGestureListener(
     private var exitStartY = 0f
     /** 귤튜브: 꾹 누르는 동안 2배속 (손 떼면 원래 속도) */
     private var boostFrom = -1f
+    /**
+     * 귤튜브: 2배속 고정 — 꾹 누른 채 아래로 당기면 손을 떼도 2배속 그대로 (쇼츠와 같게).
+     * 예전엔 아래로 당기면 영상이 작아지면서 2배속도 풀렸음. 풀기: '2x' 표시를 누르거나 다시 꾹.
+     */
+    private var boostLocked = false
+    private var downRawY = 0f
 
     override fun onLongPress(e: MotionEvent) {
+        if (boostLocked) {
+            // 고정된 2배속에서 다시 꾹 → 풀기
+            unlockBoost()
+            binding.root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            return
+        }
         if (isMoving || player.playQueue == null || playerUi.isSomePopupMenuVisible) return
         boostFrom = player.playbackSpeed
         player.setPlaybackSpeed(2f)
+        // 누르고 있는 동안은 아래로 끌어도 영상이 작아지지 않게 (바깥 화면이 끌기를 가로채지 않음)
+        binding.root.parent?.requestDisallowInterceptTouchEvent(true)
         binding.root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         showBoostPill()
+    }
+
+    private fun lockBoost() {
+        boostLocked = true
+        binding.root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        pill?.text = "2x  ▶▶  고정됨 · 눌러서 풀기"
+        android.widget.Toast.makeText(binding.root.context, "2배속으로 고정했어요", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun unlockBoost() {
+        if (!boostLocked) return
+        boostLocked = false
+        // 그 사이 사용자가 속도를 직접 바꿨으면 그대로 둠
+        if (boostFrom > 0f && player.playbackSpeed == 2f) player.setPlaybackSpeed(boostFrom)
+        boostFrom = -1f
+        hideBoostPill()
     }
 
     /** 영상 위쪽 가운데 작은 '2x ▶▶' 표시 (누르고 있는 동안만) */
@@ -61,6 +91,8 @@ class MainPlayerGestureListener(
             setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
             elevation = 20 * d
         }.also { pill = it }
+        t.text = "2x  ▶▶"
+        t.setOnClickListener { unlockBoost() }
         if (t.parent == null) {
             root.addView(t, android.widget.RelativeLayout.LayoutParams(-2, -2).apply {
                 addRule(android.widget.RelativeLayout.ALIGN_PARENT_TOP)
@@ -78,7 +110,7 @@ class MainPlayerGestureListener(
     }
 
     private fun endBoost() {
-        if (boostFrom <= 0f) return
+        if (boostFrom <= 0f || boostLocked) return
         hideBoostPill()
         player.setPlaybackSpeed(boostFrom)
         boostFrom = -1f
@@ -86,6 +118,12 @@ class MainPlayerGestureListener(
 
     override fun onTouch(v: View, event: MotionEvent): Boolean {
         super.onTouch(v, event)
+        if (event.action == MotionEvent.ACTION_DOWN) downRawY = event.rawY
+        if (event.action == MotionEvent.ACTION_MOVE && boostFrom > 0f && !boostLocked) {
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            binding.root.parent?.requestDisallowInterceptTouchEvent(true)
+            if (event.rawY - downRawY > 56 * v.resources.displayMetrics.density) lockBoost()
+        }
         if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) endBoost()
         if (event.action == MotionEvent.ACTION_UP && isMoving) {
             isMoving = false
@@ -98,7 +136,7 @@ class MainPlayerGestureListener(
         }
         return when (event.action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                v.parent?.requestDisallowInterceptTouchEvent(playerUi.isFullscreen)
+                v.parent?.requestDisallowInterceptTouchEvent(playerUi.isFullscreen || (boostFrom > 0f && !boostLocked))
                 true
             }
 
