@@ -63,6 +63,43 @@ object BtMusicHistory {
         RegexOption.IGNORE_CASE
     )
 
+    /** 음악 분류가 아님이 분명한 것 (영어·한국어 이름 둘 다) */
+    private val nonMusicCats = setOf(
+        "News & Politics", "Education", "Gaming", "Science & Technology", "Howto & Style", "Sports",
+        "Autos & Vehicles", "Travel & Events", "Pets & Animals", "Nonprofits & Activism", "Comedy",
+        "뉴스/정치", "교육", "게임", "과학기술", "노하우/스타일", "스포츠", "자동차/교통", "여행/이벤트",
+        "애완동물/동물", "비영리/사회운동", "코미디"
+    )
+
+    /**
+     * 음악 재생(음악 탭·믹스·재생목록·'음악으로 듣기')으로 튼 것 중 노래만 '최근 들은 음악'에.
+     * 좋아요 표시한 동영상·내 재생목록·'음악으로 듣기'로는 예능·강의도 음악 재생으로 돌아서
+     * '흑백요리사×저스트 메이크업'(예능 29분) 같은 게 남았음.
+     *  - 20분 넘으면 노래 아님 (노래 모음·방송)
+     *  - 분류가 뉴스·게임·교육 등이고 제목·채널로도 노래 같지 않으면 아님
+     *  - 분류가 엔터테인먼트 등 애매하면 8분 넘는 건 아님 (커버 노래는 보통 그보다 짧음)
+     */
+    fun playedMusic(c: Context, p: org.schabi.newpipe.player.Player, posMs: Long) {
+        if (posMs < 10_000) return
+        val item = p.playQueue?.item ?: return
+        val id = YtApi.videoIdFromUrl(item.url) ?: return
+        if (id == lastId) return
+        val info = p.currentStreamInfo.orElse(null)?.takeIf { YtApi.videoIdFromUrl(it.url) == id }
+        val dur = info?.duration?.takeIf { it > 0 } ?: item.duration
+        if (!songLike(info?.category, info?.name ?: item.title, info?.uploaderName ?: item.uploader, dur)) return
+        played(c, item, posMs)
+    }
+
+    fun songLike(category: String?, title: String?, uploader: String?, durSec: Long): Boolean {
+        if (durSec >= 20 * 60) return false
+        val cat = category.orEmpty().trim()
+        val musicish = cat.equals("Music", true) || cat == "음악" || cat == "音楽" ||
+            songTitleRx.containsMatchIn(title.orEmpty()) || uploader.orEmpty().endsWith(" - Topic")
+        if (musicish) return true
+        if (cat.isNotEmpty() && nonMusicCats.any { it.equals(cat, true) }) return false
+        return durSec <= 8 * 60
+    }
+
     fun playedVideo(c: Context, p: org.schabi.newpipe.player.Player, posMs: Long) {
         if (posMs < 30_000) return
         val item = p.playQueue?.item ?: return
@@ -93,7 +130,10 @@ object BtMusicHistory {
     @Synchronized
     fun remove(c: Context, id: String) {
         val l = (cache ?: list(c).toMutableList()).also { cache = it }
-        if (l.removeAll { it.id == id }) save(c, l.toList())
+        if (l.removeAll { it.id == id }) {
+            save(c, l.toList())
+            listeners.forEach { r -> android.os.Handler(android.os.Looper.getMainLooper()).post(r) }
+        }
     }
 
     @Synchronized

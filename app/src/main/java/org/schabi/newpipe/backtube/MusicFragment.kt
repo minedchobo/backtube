@@ -99,6 +99,16 @@ class MusicFragment : BaseFragment() {
                 LinearLayout.LayoutParams(dp(w), WRAP_CONTENT))
             // 누르면 그 곡부터 (비슷한 곡이 이어지는 믹스)
             BtUi.clickable(card) { BtMix.start(requireActivity(), e.id, e.title, e.artist, e.thumb) }
+            // 꾹 누르면 기록에서 지우기 (노래가 아닌 게 남았을 때 등)
+            card.setOnLongClickListener {
+                BtSheet.show(requireActivity(), e.title) { sheet, d ->
+                    sheet.addView(BtSheet.row(requireActivity(), R.drawable.ic_delete, "음악 기록에서 지우기", "영상 기록은 그대로") {
+                        d.dismiss()
+                        BtMusicHistory.remove(c, e.id)
+                    })
+                }
+                true
+            }
             strip.addView(card)
         }
         box.addView(BtHScroll(c).apply {
