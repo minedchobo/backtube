@@ -474,6 +474,10 @@ class QueuePanel(
         panelSub = BtUi.text(a, subText(q), 13f, alpha = 0.65f)
         titles.addView(panelTitle); titles.addView(panelSub)
         head.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        // 재생목록 통째로 새 재생목록에 저장
+        val save = FrameLayout(a).apply { setPadding(dp(10), dp(10), dp(10), dp(10)); addView(BtUi.icon(a, R.drawable.ic_playlist_add, 26)) }
+        BtUi.clickable(save) { BtSaveQueue.show(a, queue, titleOf(queue)) }
+        head.addView(save)
         val close = FrameLayout(a).apply { setPadding(dp(10), dp(10), dp(10), dp(10)); addView(BtUi.icon(a, R.drawable.ic_close, 26)) }
         BtUi.clickable(close) { if (panelSide) sideClosedFor = queue; closePanel(); refresh() }
         head.addView(close)

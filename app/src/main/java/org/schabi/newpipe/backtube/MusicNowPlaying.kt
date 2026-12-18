@@ -1345,6 +1345,19 @@ class MusicNowPlaying private constructor(
         }
         names.addView(hTitle); names.addView(hSub)
         head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        // 재생목록(믹스) 통째로 새 재생목록에 저장
+        if (!editMode && (q?.size() ?: 0) > 1) {
+            val save = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = BtUi.rounded(0x26FFFFFF, dp(18).toFloat())
+                setPadding(dp(10), dp(6), dp(14), dp(6))
+                addView(ImageView(a).apply { setImageResource(R.drawable.ic_playlist_add); imageTintList = ColorStateList.valueOf(white) },
+                    LinearLayout.LayoutParams(dp(22), dp(22)))
+                addView(BtUi.text(a, "저장", 14f, bold = true).apply { setTextColor(white); setPadding(dp(6), 0, 0, 0) })
+            }
+            BtUi.clickable(save) { BtSaveQueue.show(a, player()?.playQueue, from) }
+            head.addView(save)
+        }
         // (지우기·수정 버튼은 뺌 — 곡은 옆으로 밀어 빼기·다음에 재생, 길게 눌러 끌어 순서 바꾸기로 충분)
         var barRef: View? = null
         wrap.addView(head)
