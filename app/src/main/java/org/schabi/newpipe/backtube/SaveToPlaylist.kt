@@ -28,6 +28,14 @@ object SaveToPlaylist {
     /** 재생목록 목록은 10분 기억 (두 번째부터 바로 뜸) */
     @Volatile private var cached: Pair<Long, List<YtApi.Playlist>>? = null
 
+    /** 내 재생목록 (10분 기억) — 재생목록 통째로 저장([BtSaveQueue])에서도 씀 */
+    internal fun playlistsCached(api: YtApi): List<YtApi.Playlist> =
+        cached?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000 }?.second
+            ?: api.playlists().also { cached = System.currentTimeMillis() to it }
+
+    /** 재생목록이 바뀌었음 (곡 수·새 재생목록이 다음에 바로 보이게) */
+    internal fun forget() { cached = null }
+
     @JvmStatic
     fun show(a: Activity, videoUrl: String, thumbs: List<Image>?) {
         val videoId = YtApi.videoIdFromUrl(videoUrl) ?: return
